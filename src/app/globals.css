@@ -1,0 +1,276 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+@layer base {
+  :root {
+    --background: 0 0% 96.1%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --primary: 261 51% 54%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 261 34% 92%;
+    --secondary-foreground: 261 51% 30%;
+    --muted: 0 0% 90%;
+    --muted-foreground: 240 3.8% 46.1%;
+    --accent: 261 34% 84%;
+    --accent-foreground: 261 51% 30%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 0 0% 89.8%;
+    --input: 0 0% 89.8%;
+    --ring: 261 51% 54%;
+    --chart-1: 261 51% 54%;
+    --chart-2: 261 34% 84%;
+    --chart-3: 261 51% 74%;
+    --chart-4: 261 51% 44%;
+    --chart-5: 261 34% 64%;
+    --radius: 0.5rem;
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 240 5.3% 26.1%;
+    --sidebar-primary: 240 5.9% 10%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 240 4.8% 95.9%;
+    --sidebar-accent-foreground: 240 5.9% 10%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+  .dark {
+    --background: 240 6% 10%;
+    --foreground: 0 0% 98%;
+    --card: 240 5% 14%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 5% 14%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 261 51% 64%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 5% 20%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 5% 20%;
+    --muted-foreground: 0 0% 63.9%;
+    --accent: 240 5% 26%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5% 20%;
+    --input: 240 5% 20%;
+    --ring: 261 34% 84%;
+    --chart-1: 261 51% 64%;
+    --chart-2: 261 34% 74%;
+    --chart-3: 261 51% 54%;
+    --chart-4: 261 51% 84%;
+    --chart-5: 261 34% 54%;
+    --sidebar-background: 240 6% 10%;
+    --sidebar-foreground: 0 0% 98%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 5% 14%;
+    --sidebar-accent-foreground: 0 0% 98%;
+    --sidebar-border: 240 5% 20%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ============================================
+   Кастомные стили для react-day-picker v9
+   ============================================ */
+
+/* Переопределяем переменные react-day-picker */
+.rdp-root,
+.rdp-calendar {
+  --rdp-accent-color: hsl(var(--primary));
+  --rdp-accent-background-color: hsl(var(--accent));
+  --rdp-day-height: 36px;
+  --rdp-day-width: 36px;
+  --rdp-day_button-height: 36px;
+  --rdp-day_button-width: 36px;
+  --rdp-day_button-border-radius: 0.375rem;
+  --rdp-selected-border: none;
+  --rdp-range_start-date-background-color: hsl(var(--primary));
+  --rdp-range_end-date-background-color: hsl(var(--primary));
+  --rdp-range_middle-background-color: hsl(var(--accent));
+  --rdp-range_start-color: hsl(var(--primary-foreground));
+  --rdp-range_end-color: hsl(var(--primary-foreground));
+  --rdp-today-color: hsl(var(--accent-foreground));
+  --rdp-weekday-opacity: 1;
+}
+
+/* Сетка календаря - фиксированные размеры ячеек */
+.rdp-weekday,
+.rdp-day {
+  width: 36px !important;
+  min-width: 36px !important;
+  max-width: 36px !important;
+  height: 36px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 0 !important;
+}
+
+/* Строки */
+.rdp-weekdays,
+.rdp-week {
+  display: flex !important;
+  width: 100% !important;
+}
+
+/* Заголовки дней недели */
+.rdp-weekday {
+  color: hsl(var(--muted-foreground));
+  font-weight: 500;
+  font-size: 0.8rem;
+}
+
+/* Кнопка дня */
+.rdp-day_button {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 0.375rem;
+  border: none !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rdp-day_button:hover:not(:disabled) {
+  background-color: hsl(var(--accent));
+  color: hsl(var(--accent-foreground));
+}
+
+/* Выбранные даты */
+.rdp-selected .rdp-day_button {
+  background-color: hsl(var(--primary)) !important;
+  color: hsl(var(--primary-foreground)) !important;
+  font-weight: 600;
+}
+
+/* Начало диапазона */
+.rdp-range_start {
+  background: linear-gradient(90deg, transparent 50%, hsl(var(--accent)) 50%) !important;
+  border-radius: 0.375rem 0 0 0.375rem;
+}
+
+.rdp-range_start .rdp-day_button {
+  background-color: hsl(var(--primary)) !important;
+  color: hsl(var(--primary-foreground)) !important;
+  font-weight: 600;
+  border-radius: 0.375rem !important;
+}
+
+/* Конец диапазона */
+.rdp-range_end {
+  background: linear-gradient(90deg, hsl(var(--accent)) 50%, transparent 50%) !important;
+  border-radius: 0 0.375rem 0.375rem 0;
+}
+
+.rdp-range_end .rdp-day_button {
+  background-color: hsl(var(--primary)) !important;
+  color: hsl(var(--primary-foreground)) !important;
+  font-weight: 600;
+  border-radius: 0.375rem !important;
+}
+
+/* Если начало и конец - одна дата */
+.rdp-range_start.rdp-range_end {
+  background: transparent !important;
+  border-radius: 0.375rem;
+}
+
+/* Середина диапазона */
+.rdp-range_middle {
+  background-color: hsl(var(--accent)) !important;
+  border-radius: 0;
+}
+
+.rdp-range_middle .rdp-day_button {
+  background-color: transparent !important;
+  color: hsl(var(--accent-foreground)) !important;
+  font-weight: normal;
+  border-radius: 0 !important;
+}
+
+/* Сегодня */
+.rdp-today:not(.rdp-selected):not(.rdp-range_middle) .rdp-day_button {
+  background-color: hsl(var(--accent));
+  color: hsl(var(--accent-foreground));
+  font-weight: 600;
+}
+
+/* Дни вне текущего месяца */
+.rdp-outside .rdp-day_button {
+  opacity: 0.4;
+}
+
+.rdp-outside.rdp-range_middle {
+  background-color: hsl(var(--accent) / 0.5) !important;
+}
+
+/* Отключенные дни */
+.rdp-disabled .rdp-day_button {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* Навигация */
+.rdp-nav {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 2.75rem;
+  z-index: 10;
+}
+
+.rdp-button_previous,
+.rdp-button_next {
+  cursor: pointer !important;
+  pointer-events: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 0.375rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  opacity: 0.7;
+  transition: opacity 0.15s ease;
+}
+
+.rdp-button_previous:hover,
+.rdp-button_next:hover {
+  opacity: 1;
+  background: hsl(var(--accent));
+}
+
+.rdp-button_previous:disabled,
+.rdp-button_next:disabled {
+  opacity: 0.3;
+  cursor: not-allowed !important;
+}
+
+.rdp-chevron {
+  width: 16px;
+  height: 16px;
+}

@@ -1,0 +1,118 @@
+"""
+API роуты для аутентификации
+"""
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.schemas.auth import UserRegister, UserLogin, Token, UserResponse
+from app.schemas.user import ProfileUpdate
+from app.services.auth_service import AuthService
+from app.api.dependencies import get_current_active_user
+from app.models.user import User
+from app.utils.auth import get_password_hash
+
+router = APIRouter()
+
+
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    user_data: UserRegister,
+    db: Session = Depends(get_db)
+):
+    """Регистрация нового пользователя"""
+    user = AuthService.register_user(db, user_data)
+    return user
+
+
+@router.post("/login", response_model=Token)
+async def login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db)
+):
+    """Вход пользователя и получение токена"""
+    user = AuthService.authenticate_user(db, form_data.username, form_data.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Неверный email или пароль",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    access_token = AuthService.create_token_for_user(user)
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_current_user_info(
+    current_user: User = Depends(get_current_active_user)
+):
+    """Получение информации о текущем пользователе"""
+    return current_user
+
+
+@router.post("/logout")
+async def logout(
+    current_user: User = Depends(get_current_active_user)
+):
+    """Выход пользователя (на клиенте нужно удалить токен)"""
+    return {"message": "Выход выполнен успешно"}
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_profile(
+    profile_update: ProfileUpdate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """Обновление профиля текущего пользователя"""
+    if profile_update.email is not None:
+        # Проверяем, не занят ли email другим пользователем
+        existing_user = db.query(User).filter(
+            User.email == profile_update.email,
+            User.id != current_user.id
+        ).first()
+        if existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email уже используется другим пользователем"
+            )
+        current_user.email = profile_update.email
+    
+    if profile_update.nickname is not None:
+        current_user.nickname = profile_update.nickname
+    
+    if profile_update.tax_accounting is not None:
+        # Проверяем, что значение из допустимых вариантов
+        valid_values = ['none', 'simplified_6_no_vat', 'simplified_6_vat_22', 'general_vat_22']
+        if profile_update.tax_accounting not in valid_values:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Недопустимое значение налогового учета. Допустимые значения: {', '.join(valid_values)}"
+            )
+        current_user.tax_accounting = profile_update.tax_accounting
+    
+    if profile_update.telegram_id is not None:
+        # Проверяем, не занят ли telegram_id другим пользователем
+        existing_user = db.query(User).filter(
+            User.telegram_id == profile_update.telegram_id,
+            User.id != current_user.id
+        ).first()
+        if existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Telegram ID уже используется другим пользователем"
+            )
+        current_user.telegram_id = profile_update.telegram_id
+    
+    if profile_update.password is not None:
+        if len(profile_update.password) < 6:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Пароль должен содержать минимум 6 символов"
+            )
+        current_user.password_hash = get_password_hash(profile_update.password)
+    
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+

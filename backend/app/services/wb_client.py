@@ -1,0 +1,869 @@
+"""
+Клиент для работы с Wildberries API
+"""
+import httpx
+import warnings
+import base64
+import json
+from typing import List, Dict, Optional
+from datetime import datetime, date
+from app.config import settings
+from tenacity import retry, stop_after_attempt, wait_exponential
+from fastapi import HTTPException, status
+
+# Подавляем предупреждения о небезопасных SSL запросах
+# Это необходимо из-за проблемы с SSL сертификатом Wildberries
+# (сертификат выдан на *.wildberries.global, а API доступен на api.wildberries.ru)
+warnings.filterwarnings('ignore', message='Unverified HTTPS request')
+
+
+def is_test_token(api_key: str) -> bool:
+    """
+    Проверяет, является ли токен тестовым
+    
+    Args:
+        api_key: API токен Wildberries (JWT)
+        
+    Returns:
+        True если токен тестовый, False иначе
+    """
+    try:
+        # JWT токен состоит из трех частей, разделенных точками
+        parts = api_key.split('.')
+        if len(parts) != 3:
+            return False
+        
+        # Декодируем payload (вторая часть)
+        payload = parts[1]
+        # Добавляем padding если нужно
+        padding = len(payload) % 4
+        if padding:
+            payload += '=' * (4 - padding)
+        
+        decoded = base64.urlsafe_b64decode(payload)
+        data = json.loads(decoded)
+        
+        # Тестовый токен имеет поле "t": true
+        return data.get("t", False) is True
+    except Exception:
+        # Если не удалось декодировать, считаем что это не тестовый токен
+        return False
+
+
+class WildberriesClient:
+    """Клиент для взаимодействия с Wildberries API"""
+
+    # URL для статистики продаж
+    BASE_URL = "https://statistics-api.wildberries.ru"
+    BASE_URL_SANDBOX = "https://statistics-api-sandbox.wildberries.ru"
+    COMMON_API_URL = "https://common-api.wildberries.ru"
+
+    def __init__(self, api_key: str):
+        """
+        Инициализация клиента
+        
+        Args:
+            api_key: API токен Wildberries
+        """
+        self.api_key = api_key
+        self.is_test = is_test_token(api_key)
+        # Для тестовых токенов используем sandbox URL
+        self.base_url = self.BASE_URL_SANDBOX if self.is_test else self.BASE_URL
+        # Увеличиваем таймауты для более надежного подключения
+        timeout = httpx.Timeout(
+            connect=10.0,  # Таймаут на подключение
+            read=30.0,      # Таймаут на чтение
+            write=10.0,     # Таймаут на запись
+            pool=5.0        # Таймаут на получение соединения из пула
+        )
+        # Отключаем проверку SSL сертификата из-за несоответствия имени хоста
+        # Сертификат выдан на *.wildberries.global, а мы подключаемся к api.wildberries.ru
+        # Это известная проблема API Wildberries
+        self.session = httpx.AsyncClient(
+            base_url=self.base_url,
+            headers={"Authorization": api_key},
+            timeout=timeout,
+            follow_redirects=True,
+            verify=False,  # Отключаем проверку SSL из-за проблемы с сертификатом WB
+        )
+
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
+    async def _make_request(self, method: str, endpoint: str, **kwargs) -> Dict:
+        """
+        Выполнение HTTP запроса с retry логикой
+        
+        Args:
+            method: HTTP метод (GET, POST, etc.)
+            endpoint: Endpoint API
+            **kwargs: Дополнительные параметры запроса
+            
+        Returns:
+            Ответ от API в виде словаря
+        """
+        response = await self.session.request(method, endpoint, **kwargs)
+        if response.status_code == 404:
+            # Детальная информация об ошибке 404
+            error_text = response.text
+            error_url = str(response.url)
+            raise httpx.HTTPStatusError(
+                f"404 Not Found: {endpoint}. URL: {error_url}. Response: {error_text}",
+                request=response.request,
+                response=response
+            )
+        response.raise_for_status()
+        return response.json()
+    
+    async def ping(self) -> Dict:
+        """
+        Проверка подключения к API Wildberries
+        
+        Используется для проверки валидности токена и доступности API.
+        Идеально подходит для токенов только на чтение данных.
+        
+        Для тестовых токенов использует endpoint статистики вместо ping.
+        
+        Returns:
+            Ответ от API (обычно {"status": "ok"})
+        """
+        if self.is_test:
+            # Для тестовых токенов пробуем использовать endpoint статистики
+            # Вместо ping, так как common-api может не работать для тестовых токенов
+            try:
+                # Пробуем получить отчет за последние дни (минимальный запрос)
+                from datetime import date, timedelta
+                date_to = date.today().isoformat()
+                date_from = (date.today() - timedelta(days=1)).isoformat()
+                
+                # Используем endpoint отчетов для проверки
+                endpoint = "/api/v1/supplier/reportDetailByPeriod"
+                params = {
+                    "dateFrom": date_from,
+                    "dateTo": date_to,
+                    "limit": 1,
+                    "rrdid": 0,
+                }
+                response = await self.session.request("GET", endpoint, params=params)
+                # Если получили ответ (даже пустой), токен валиден
+                if response.status_code in (200, 404):
+                    # 404 может означать что данных нет, но токен валиден
+                    return {"status": "ok", "test": True}
+                response.raise_for_status()
+                return {"status": "ok", "test": True}
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 401:
+                    # Неверный токен
+                    raise
+                # Для других ошибок считаем что токен валиден (может быть просто нет данных)
+                return {"status": "ok", "test": True}
+        
+        # Для обычных токенов используем common-api ping
+        timeout = httpx.Timeout(
+            connect=10.0,
+            read=30.0,
+            write=10.0,
+            pool=5.0
+        )
+        async with httpx.AsyncClient(
+            base_url=self.COMMON_API_URL,
+            headers={"Authorization": self.api_key},
+            timeout=timeout,
+            follow_redirects=True,
+            verify=False,
+        ) as client:
+            response = await client.get("/ping")
+            response.raise_for_status()
+            return response.json()
+
+    async def get_sales(
+        self, date_from: str, date_to: str, flag: int = 1
+    ) -> List[Dict]:
+        """
+        Получение данных о продажах за период
+        
+        Сначала пробует стандартный endpoint /api/v1/supplier/sales,
+        затем reportDetailByPeriod для получения полных финансовых данных.
+        
+        Args:
+            date_from: Дата начала периода (формат: YYYY-MM-DD)
+            date_to: Дата окончания периода (формат: YYYY-MM-DD)
+            flag: Флаг (0 - все продажи, 1 - только оплаченные)
+            
+        Returns:
+            Список продаж с финансовыми данными
+        """
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # Сначала пробуем стандартный endpoint sales (он более надежный)
+        endpoint = "/api/v1/supplier/sales"
+        params = {
+            "dateFrom": date_from,
+            "dateTo": date_to,
+            "flag": flag,
+        }
+        
+        try:
+            logger.info(f"WB API: Пробуем endpoint /api/v1/supplier/sales для периода {date_from} - {date_to}")
+            response = await self.session.request("GET", endpoint, params=params)
+            if response.status_code == 200:
+                sales = response.json()
+                logger.info(f"WB API: Получено {len(sales)} продаж из /api/v1/supplier/sales")
+                
+                if sales and len(sales) > 0:
+                    first_sale = sales[0]
+                    logger.info(f"WB API: Первая продажа содержит поля: {list(first_sale.keys())[:10]}")
+                    
+                    # Проверяем наличие финансовых данных
+                    has_commission = "commissionAmount" in first_sale or first_sale.get("commissionAmount", 0) != 0
+                    has_delivery = "deliveryRub" in first_sale or first_sale.get("deliveryRub", 0) != 0
+                    
+                    if has_commission or has_delivery:
+                        logger.info(f"WB API: Найдены финансовые данные в /api/v1/supplier/sales")
+                        return sales
+                    else:
+                        logger.warning(f"WB API: В /api/v1/supplier/sales нет финансовых данных, пробуем reportDetailByPeriod")
+                        # Пробуем reportDetailByPeriod для получения финансовых данных
+                        try:
+                            return await self.get_sales_from_report(date_from, date_to)
+                        except Exception as e:
+                            logger.warning(f"WB API: reportDetailByPeriod не работает: {e}, используем данные без финансов")
+                            # Возвращаем данные без финансовых полей (лучше что-то, чем ничего)
+                            return sales
+                return sales
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as e:
+            error_text = e.response.text[:500] if hasattr(e.response, 'text') else "Нет текста ошибки"
+            logger.warning(f"WB API: /api/v1/supplier/sales вернул {e.response.status_code}: {error_text}")
+            
+            # Если sales не работает, пробуем reportDetailByPeriod
+            if e.response.status_code == 404:
+                logger.info(f"WB API: /api/v1/supplier/sales не найден (404), пробуем reportDetailByPeriod")
+                try:
+                    return await self.get_sales_from_report(date_from, date_to)
+                except Exception as report_error:
+                    logger.error(f"WB API: reportDetailByPeriod тоже не работает: {report_error}")
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=f"Оба endpoint не работают. Sales: {e.response.status_code}, ReportDetail: {str(report_error)}"
+                    )
+            raise
+        except Exception as e:
+            logger.error(f"WB API: Ошибка при получении продаж: {type(e).__name__}: {str(e)}")
+            # Последняя попытка - reportDetailByPeriod
+            try:
+                logger.info(f"WB API: Пробуем reportDetailByPeriod как fallback")
+                return await self.get_sales_from_report(date_from, date_to)
+            except Exception as report_error:
+                logger.error(f"WB API: reportDetailByPeriod тоже не работает: {report_error}")
+                raise
+
+    async def get_orders(
+        self, date_from: str, date_to: str, flag: int = 0
+    ) -> List[Dict]:
+        """
+        Получение заказов за период
+        
+        Args:
+            date_from: Дата начала периода (формат: YYYY-MM-DD)
+            date_to: Дата окончания периода (формат: YYYY-MM-DD)
+            flag: Флаг (0 - все заказы, 1 - только новые)
+            
+        Returns:
+            Список заказов
+        """
+        endpoint = "/api/v1/supplier/orders"
+        params = {
+            "dateFrom": date_from,
+            "dateTo": date_to,
+            "flag": flag,
+        }
+        return await self._make_request("GET", endpoint, params=params)
+
+    async def get_payments(
+        self, date_from: str, date_to: str
+    ) -> List[Dict]:
+        """
+        Получение начислений за период
+        
+        Args:
+            date_from: Дата начала периода (формат: YYYY-MM-DD)
+            date_to: Дата окончания периода (формат: YYYY-MM-DD)
+            
+        Returns:
+            Список начислений
+        """
+        endpoint = "/api/v1/supplier/payment"
+        params = {
+            "dateFrom": date_from,
+            "dateTo": date_to,
+        }
+        return await self._make_request("GET", endpoint, params=params)
+
+    async def get_stocks(self, warehouse_id: Optional[int] = None) -> List[Dict]:
+        """
+        Получение остатков товаров
+        
+        Args:
+            warehouse_id: ID склада (опционально)
+            
+        Returns:
+            Список остатков
+        """
+        # Используем правильный endpoint согласно документации WB API
+        endpoint = "/api/v1/supplier/stocks"
+        params = {}
+        if warehouse_id:
+            params["warehouseId"] = warehouse_id
+        if params:
+            return await self._make_request("GET", endpoint, params=params)
+        else:
+            return await self._make_request("GET", endpoint)
+    
+    async def get_incomes(
+        self, date_from: str, date_to: str
+    ) -> List[Dict]:
+        """
+        Получение поступлений товаров за период
+        
+        Args:
+            date_from: Дата начала периода (формат: YYYY-MM-DD)
+            date_to: Дата окончания периода (формат: YYYY-MM-DD)
+            
+        Returns:
+            Список поступлений
+        """
+        endpoint = "/api/v1/supplier/incomes"
+        params = {
+            "dateFrom": date_from,
+            "dateTo": date_to,
+        }
+        return await self._make_request("GET", endpoint, params=params)
+
+    async def get_sales_from_report(
+        self, date_from: str, date_to: str
+    ) -> List[Dict]:
+        """
+        Получение данных о продажах через reportDetailByPeriod
+        (альтернативный метод для токенов только на чтение)
+        
+        Args:
+            date_from: Дата начала периода (формат: YYYY-MM-DD)
+            date_to: Дата окончания периода (формат: YYYY-MM-DD)
+            
+        Returns:
+            Список продаж в формате, совместимом с get_sales
+        """
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        all_sales = []
+        rrdid = 0
+        limit = 100000  # Максимальный лимит для получения всех данных
+        
+        try:
+            # API v5 возвращает все данные за период сразу, без пагинации через rrdid
+            # Пробуем сначала получить все данные через v5
+            report = await self.get_report_detail_by_period(
+                date_from, date_to, limit=limit, rrdid=rrdid
+            )
+            
+            # API v5 может возвращать данные как:
+            # 1. Массив напрямую: [...]
+            # 2. Объект с данными: {"data": [...]} или просто список
+            if isinstance(report, list):
+                data = report
+            else:
+                data = report if isinstance(report, list) else report.get("data", report)
+                if isinstance(data, dict):
+                    data = []
+            
+            # Если v5 вернул данные, обрабатываем их
+            if data and len(data) > 0:
+                logger.info(f"WB API: Получено {len(data)} записей из reportDetailByPeriod (v5) для периода {date_from} - {date_to}")
+                
+                # Проверяем диапазон дат в полученных данных
+                dates_in_data = []
+                for item in data[:10]:  # Проверяем первые 10 записей
+                    sale_date = (
+                        item.get("rr_dt") or 
+                        item.get("date_from") or 
+                        item.get("dateFrom") or
+                        item.get("sale_dt") or
+                        item.get("saleDt") or
+                        ""
+                    )
+                    if sale_date:
+                        dates_in_data.append(sale_date)
+                if dates_in_data:
+                    logger.info(f"WB API v5: Примеры дат в данных: {dates_in_data[:5]}")
+                
+                # Преобразуем данные отчета в формат продаж
+                # API v5 reportDetailByPeriod возвращает детальные финансовые данные
+                for idx, item in enumerate(data):
+                    # Логируем первый элемент для отладки
+                    if idx == 0 and len(all_sales) == 0:
+                        logger.info(f"WB API: Первая запись из reportDetailByPeriod. Доступные поля: {list(item.keys())}")
+                        logger.info(f"WB API: Пример значений: retail_amount={item.get('retail_amount')}, "
+                                 f"ppvz_for_pay={item.get('ppvz_for_pay')}, delivery_rub={item.get('delivery_rub')}, "
+                                 f"storage_fee={item.get('storage_fee')}, penalty={item.get('penalty')}, "
+                                 f"acceptance={item.get('acceptance')}")
+                    
+                    # Расчёт расходов из финансового отчёта:
+                    # API v5 может использовать snake_case или camelCase, проверяем оба варианта
+                    # Также проверяем альтернативные названия полей
+                    retail_amount = float(
+                        item.get("retail_amount", 0) or 
+                        item.get("retailAmount", 0) or 
+                        item.get("retail_price_withdisc_rub", 0) or
+                        item.get("retailPriceWithdiscRub", 0) or 0
+                    )
+                    ppvz_for_pay = float(
+                        item.get("ppvz_for_pay", 0) or 
+                        item.get("ppvzForPay", 0) or 
+                        item.get("ppvz_for_pay", 0) or 0
+                    )
+                    delivery_rub = float(
+                        item.get("delivery_rub", 0) or 
+                        item.get("deliveryRub", 0) or 
+                        item.get("delivery_rub", 0) or 0
+                    )
+                    storage_fee = float(
+                        item.get("storage_fee", 0) or 
+                        item.get("storageFee", 0) or 
+                        item.get("paid_storage", 0) or 0
+                    )
+                    penalty = float(
+                        item.get("penalty", 0) or 
+                        item.get("penalty", 0) or 0
+                    )
+                    acceptance = float(
+                        item.get("acceptance", 0) or 
+                        item.get("acceptance", 0) or 
+                        item.get("paid_acceptance", 0) or 0
+                    )
+                    # Эквайринг (платежная комиссия)
+                    acquiring_fee = float(
+                        item.get("acquiring_fee", 0) or 
+                        item.get("acquiringFee", 0) or 
+                        item.get("payment_processing", 0) or 0
+                    )
+                    # Реклама (промо-акции)
+                    supplier_promo = float(
+                        item.get("supplier_promo", 0) or 
+                        item.get("supplierPromo", 0) or 0
+                    )
+                    
+                    # Комиссия WB = retail_amount - ppvz_for_pay
+                    commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else 0
+                    # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
+                    logistics = delivery_rub + acceptance
+                    
+                    # Логируем расчет для первой записи
+                    if idx == 0 and len(all_sales) == 0:
+                        logger.info(f"WB API: Расчет расходов для первой записи: "
+                                 f"commission={commission}, logistics={logistics}, "
+                                 f"retail_amount={retail_amount}, ppvz_for_pay={ppvz_for_pay}")
+                    
+                    # Определение типа доставки из отчета
+                    # В reportDetailByPeriod тип доставки может быть в поле saleType или определяться по warehouse_name
+                    sale_type = item.get("saleType") or item.get("sale_type")
+                    warehouse_name = item.get("warehouse_name") or item.get("warehouseName")
+                    
+                    if sale_type is not None:
+                        delivery_type = "FBO" if sale_type == 1 else "FBS"
+                    elif warehouse_name:
+                        delivery_type = "FBO"
+                    else:
+                        delivery_type = "FBS"
+                    
+                    # Определяем дату продажи (API v5 может использовать разные поля)
+                    sale_date = (
+                        item.get("rr_dt") or 
+                        item.get("date_from") or 
+                        item.get("dateFrom") or
+                        item.get("sale_dt") or
+                        item.get("saleDt") or
+                        ""
+                    )
+                    
+                    # Определяем количество (может быть в разных полях)
+                    quantity = int(
+                        item.get("quantity", 1) or 
+                        item.get("quantity", 1) or 1
+                    )
+                    
+                    sale = {
+                        "nmId": str(item.get("nm_id", "") or item.get("nmId", "")),
+                        "supplierArticle": (
+                            item.get("sa_name", "") or 
+                            item.get("saName", "") or 
+                            item.get("supplier_article", "") or
+                            item.get("supplierArticle", "")
+                        ),
+                        "date": sale_date,
+                        "priceWithDisc": retail_amount or item.get("retail_price_withdisc_rub", 0) or 0,
+                        "quantity": quantity,
+                        "commissionAmount": commission,
+                        "deliveryRub": logistics,
+                        # Передаем дополнительные расходы отдельно
+                        "storageFee": storage_fee,
+                        "penalty": penalty,
+                        "acquiringFee": acquiring_fee,
+                        "supplierPromo": supplier_promo,
+                        "category": (
+                            item.get("subject_name", "") or 
+                            item.get("subjectName", "") or 
+                            item.get("category", "")
+                        ),
+                        "brand": (
+                            item.get("brand_name", "") or 
+                            item.get("brandName", "") or 
+                            item.get("brand", "")
+                        ),
+                        "saleType": sale_type,
+                        "warehouseName": warehouse_name,
+                    }
+                    all_sales.append(sale)
+                
+                logger.info(f"WB API: Всего получено {len(all_sales)} продаж из reportDetailByPeriod (v5) для периода {date_from} - {date_to}")
+                
+                # Проверяем диапазон дат в преобразованных данных
+                if all_sales:
+                    sales_dates = [s.get("date", "") for s in all_sales[:10]]
+                    logger.info(f"WB API v5: Примеры дат в преобразованных продажах: {sales_dates[:5]}")
+                    # Проверяем, все ли даты попадают в запрошенный период
+                    from datetime import datetime
+                    try:
+                        date_from_dt = datetime.strptime(date_from, "%Y-%m-%d")
+                        date_to_dt = datetime.strptime(date_to, "%Y-%m-%d")
+                        dates_in_range = 0
+                        dates_out_of_range = 0
+                        for sale in all_sales[:100]:  # Проверяем первые 100
+                            sale_date_str = sale.get("date", "")
+                            if sale_date_str:
+                                try:
+                                    sale_date_dt = datetime.fromisoformat(sale_date_str.replace("Z", "+00:00"))
+                                    if date_from_dt.date() <= sale_date_dt.date() <= date_to_dt.date():
+                                        dates_in_range += 1
+                                    else:
+                                        dates_out_of_range += 1
+                                except:
+                                    pass
+                        logger.info(f"WB API v5: Дат в диапазоне {date_from} - {date_to}: {dates_in_range}, вне диапазона: {dates_out_of_range}")
+                    except Exception as e:
+                        logger.warning(f"WB API v5: Ошибка проверки диапазона дат: {e}")
+                
+                return all_sales
+            
+            # Если v5 не вернул данные, пробуем v1 с пагинацией
+            logger.info(f"WB API: v5 не вернул данные, пробуем v1 с пагинацией")
+            rrdid = 0
+            while True:
+                # Для v1 используем явно v1 endpoint
+                endpoint_v1 = "/api/v1/supplier/reportDetailByPeriod"
+                params_v1 = {
+                    "dateFrom": date_from,
+                    "dateTo": date_to,
+                    "limit": limit,
+                    "rrdid": rrdid,
+                }
+                
+                try:
+                    report = await self._make_request("GET", endpoint_v1, params=params_v1)
+                except Exception as e:
+                    logger.warning(f"WB API v1: Ошибка {e}")
+                    break
+                
+                # API v1 может возвращать данные в разных форматах
+                if isinstance(report, list):
+                    data = report
+                else:
+                    data = report if isinstance(report, list) else report.get("data", report)
+                    if isinstance(data, dict):
+                        data = []
+                
+                if not data:
+                    logger.info(f"WB API: Нет данных в reportDetailByPeriod (v1) для периода {date_from} - {date_to}")
+                    break
+                
+                logger.info(f"WB API: Получено {len(data)} записей из reportDetailByPeriod (v1)")
+                
+                # Преобразуем данные отчета в формат продаж (v1)
+                for idx, item in enumerate(data):
+                    # Логируем первый элемент для отладки
+                    if idx == 0 and len(all_sales) == 0:
+                        logger.info(f"WB API v1: Первая запись. Доступные поля: {list(item.keys())}")
+                    
+                    # Расчёт расходов из финансового отчёта (v1 формат)
+                    retail_amount = float(item.get("retail_amount", 0) or item.get("retailAmount", 0) or 0)
+                    ppvz_for_pay = float(item.get("ppvz_for_pay", 0) or item.get("ppvzForPay", 0) or 0)
+                    delivery_rub = float(item.get("delivery_rub", 0) or item.get("deliveryRub", 0) or 0)
+                    storage_fee = float(item.get("storage_fee", 0) or item.get("storageFee", 0) or 0)
+                    penalty = float(item.get("penalty", 0) or 0)
+                    acceptance = float(item.get("acceptance", 0) or 0)
+                    acquiring_fee = float(
+                        item.get("acquiring_fee", 0) or 
+                        item.get("acquiringFee", 0) or 
+                        item.get("payment_processing", 0) or 0
+                    )
+                    supplier_promo = float(
+                        item.get("supplier_promo", 0) or 
+                        item.get("supplierPromo", 0) or 0
+                    )
+                    
+                    commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else 0
+                    # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
+                    logistics = delivery_rub + acceptance
+                    
+                    sale_type = item.get("saleType") or item.get("sale_type")
+                    warehouse_name = item.get("warehouse_name") or item.get("warehouseName")
+                    
+                    if sale_type is not None:
+                        delivery_type = "FBO" if sale_type == 1 else "FBS"
+                    elif warehouse_name:
+                        delivery_type = "FBO"
+                    else:
+                        delivery_type = "FBS"
+                    
+                    sale = {
+                        "nmId": str(item.get("nm_id", "") or item.get("nmId", "")),
+                        "supplierArticle": (
+                            item.get("sa_name", "") or 
+                            item.get("saName", "") or 
+                            item.get("supplier_article", "") or
+                            item.get("supplierArticle", "")
+                        ),
+                        "date": (
+                            item.get("rr_dt") or 
+                            item.get("date_from") or 
+                            item.get("dateFrom") or
+                            item.get("sale_dt") or
+                            item.get("saleDt") or
+                            ""
+                        ),
+                        "priceWithDisc": retail_amount or item.get("retail_price_withdisc_rub", 0) or 0,
+                        "quantity": int(item.get("quantity", 1) or 1),
+                        "commissionAmount": commission,
+                        "deliveryRub": logistics,
+                        # Передаем дополнительные расходы отдельно
+                        "storageFee": storage_fee,
+                        "penalty": penalty,
+                        "acquiringFee": acquiring_fee,
+                        "supplierPromo": supplier_promo,
+                        "category": (
+                            item.get("subject_name", "") or 
+                            item.get("subjectName", "") or 
+                            item.get("category", "")
+                        ),
+                        "brand": (
+                            item.get("brand_name", "") or 
+                            item.get("brandName", "") or 
+                            item.get("brand", "")
+                        ),
+                        "saleType": sale_type,
+                        "warehouseName": warehouse_name,
+                    }
+                    all_sales.append(sale)
+                
+                # Проверяем, есть ли еще данные для загрузки (v1 пагинация)
+                cursor = report.get("cursor", {}) if isinstance(report, dict) else {}
+                next_rrdid = cursor.get("rrdid")
+                if not next_rrdid or next_rrdid == rrdid:
+                    break
+                rrdid = next_rrdid
+            
+            logger.info(f"WB API: Всего получено {len(all_sales)} продаж из reportDetailByPeriod")
+            return all_sales
+        except HTTPException as e:
+            logger.error(f"WB API: Ошибка HTTP при получении reportDetailByPeriod: {e.status_code} - {e.detail}")
+            raise
+        except httpx.HTTPStatusError as e:
+            error_text = e.response.text[:500] if hasattr(e.response, 'text') else "Нет текста ошибки"
+            logger.error(f"WB API: HTTP ошибка {e.response.status_code} при получении reportDetailByPeriod: {error_text}")
+            logger.error(f"WB API: URL запроса: {e.request.url if hasattr(e.request, 'url') else 'N/A'}")
+            raise
+        except Exception as e:
+            logger.error(f"WB API: Ошибка {type(e).__name__} при получении reportDetailByPeriod: {str(e)}")
+            import traceback
+            logger.error(f"WB API: Traceback: {traceback.format_exc()}")
+            raise
+
+    async def get_report_detail_by_period(
+        self, date_from: str, date_to: str, limit: int = 100, rrdid: int = 0
+    ) -> Dict:
+        """
+        Получение детального отчета за период (финансовый отчёт)
+        
+        Использует API v5 для получения полных финансовых данных.
+        Документация: https://dev.wildberries.ru/ru/openapi/financial-reports-and-accounting
+        
+        API v5 использует другой формат:
+        - Endpoint: /api/v5/supplier/reportDetailByPeriod
+        - Параметры: dateFrom (RFC3339), period (weekly/daily)
+        - Возвращает массив объектов напрямую
+        
+        Args:
+            date_from: Дата начала периода (формат: YYYY-MM-DD)
+            date_to: Дата окончания периода (формат: YYYY-MM-DD)
+            limit: Лимит записей (не используется в v5)
+            rrdid: ID для пагинации (не используется в v5)
+            
+        Returns:
+            Детальный отчет (массив объектов или словарь с данными)
+        """
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # Пробуем сначала API v5 (рекомендуемый)
+        endpoint_v5 = "/api/v5/supplier/reportDetailByPeriod"
+        # API v5 использует RFC3339 формат даты и параметр period
+        # Преобразуем YYYY-MM-DD в RFC3339
+        from datetime import datetime
+        try:
+            date_from_dt = datetime.strptime(date_from, "%Y-%m-%d")
+            date_to_dt = datetime.strptime(date_to, "%Y-%m-%d")
+            # Для v5 используем dateFrom и dateTo в формате RFC3339
+            # API v5 требует оба параметра согласно ошибке: "missing dateTo params"
+            # isoformat() уже возвращает формат с T, нужно только добавить время и Z
+            date_from_rfc3339 = date_from_dt.replace(hour=0, minute=0, second=0, microsecond=0).isoformat() + "Z"
+            date_to_rfc3339 = date_to_dt.replace(hour=23, minute=59, second=59, microsecond=0).isoformat() + "Z"
+            params_v5 = {
+                "dateFrom": date_from_rfc3339,
+                "dateTo": date_to_rfc3339,  # API v5 требует dateTo
+                "period": "daily"  # daily для детализации по дням, weekly для недель
+            }
+            logger.info(f"WB API v5: Запрос с параметрами dateFrom={date_from_rfc3339}, dateTo={date_to_rfc3339}, period=daily")
+        except Exception as e:
+            logger.warning(f"Ошибка преобразования даты для v5: {e}, используем v1")
+            params_v5 = None
+        
+        # Пробуем API v5
+        if params_v5:
+            try:
+                response = await self.session.request("GET", endpoint_v5, params=params_v5)
+                if response.status_code == 200:
+                    data = response.json()
+                    logger.info(f"WB API v5: Успешно получены данные, тип ответа: {type(data)}")
+                    # API v5 возвращает массив напрямую или может быть обёрнут
+                    if isinstance(data, list):
+                        # Фильтруем данные по датам, если API вернул больше чем запрошено
+                        filtered_data = []
+                        date_from_dt = datetime.strptime(date_from, "%Y-%m-%d").date()
+                        date_to_dt = datetime.strptime(date_to, "%Y-%m-%d").date()
+                        
+                        for item in data:
+                            # Пытаемся извлечь дату из записи
+                            sale_date_str = (
+                                item.get("rr_dt") or 
+                                item.get("date_from") or 
+                                item.get("dateFrom") or
+                                item.get("sale_dt") or
+                                item.get("saleDt") or
+                                ""
+                            )
+                            if sale_date_str:
+                                try:
+                                    # Парсим дату
+                                    if isinstance(sale_date_str, str):
+                                        if "T" in sale_date_str:
+                                            sale_date_dt = datetime.fromisoformat(sale_date_str.replace("Z", "+00:00")).date()
+                                        else:
+                                            sale_date_dt = datetime.strptime(sale_date_str, "%Y-%m-%d").date()
+                                    else:
+                                        sale_date_dt = sale_date_str
+                                    
+                                    # Проверяем, попадает ли дата в запрошенный диапазон
+                                    if date_from_dt <= sale_date_dt <= date_to_dt:
+                                        filtered_data.append(item)
+                                except Exception as e:
+                                    # Если не удалось распарсить дату, включаем запись (на всякий случай)
+                                    logger.warning(f"WB API v5: Не удалось распарсить дату {sale_date_str}: {e}")
+                                    filtered_data.append(item)
+                            else:
+                                # Если даты нет, включаем запись (на всякий случай)
+                                filtered_data.append(item)
+                        
+                        if len(filtered_data) != len(data):
+                            logger.info(f"WB API v5: Отфильтровано {len(data) - len(filtered_data)} записей вне диапазона {date_from} - {date_to}")
+                        
+                        return filtered_data
+                    elif isinstance(data, dict):
+                        # Может быть обёрнут в объект
+                        return data.get("data", data)
+                    return data
+                elif response.status_code == 204:
+                    # Нет данных за период
+                    logger.info(f"WB API v5: Нет данных за период {date_from} - {date_to}")
+                    return []
+                else:
+                    # Детальная информация об ошибке
+                    try:
+                        error_json = response.json()
+                        error_text = str(error_json)[:500]
+                    except:
+                        error_text = response.text[:500] if hasattr(response, 'text') else "Нет текста ошибки"
+                    logger.warning(f"WB API v5: Статус {response.status_code}, ошибка: {error_text}")
+                    logger.warning(f"WB API v5: URL запроса: {response.url if hasattr(response, 'url') else 'N/A'}")
+                    logger.warning(f"WB API v5: Пробуем v1")
+            except httpx.HTTPStatusError as e:
+                error_text = e.response.text[:500] if hasattr(e.response, 'text') else "Нет текста ошибки"
+                logger.error(f"WB API v5: HTTP ошибка {e.response.status_code}: {error_text}")
+                logger.error(f"WB API v5: URL запроса: {e.request.url if hasattr(e.request, 'url') else 'N/A'}")
+                logger.error(f"WB API v5: Параметры запроса: {params_v5}")
+            except Exception as e:
+                logger.error(f"WB API v5: Ошибка {type(e).__name__}: {str(e)}, пробуем v1")
+        
+        # Fallback на API v1 (для обратной совместимости)
+        endpoint_v1 = "/api/v1/supplier/reportDetailByPeriod"
+        params_v1 = {
+            "dateFrom": date_from,
+            "dateTo": date_to,
+            "limit": limit,
+            "rrdid": rrdid,
+        }
+        
+        # Для тестовых токенов делаем запрос напрямую к sandbox API
+        if self.is_test:
+            try:
+                response = await self.session.request("GET", endpoint_v1, params=params_v1)
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 404:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Sandbox API не поддерживает этот endpoint. Используйте реальный API-ключ Wildberries для синхронизации данных."
+                    )
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Ошибка Wildberries API: {e.response.status_code} - {e.response.text[:200]}"
+                )
+            except httpx.RequestError as e:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Ошибка подключения к Wildberries API: {str(e)}"
+                )
+        try:
+            return await self._make_request("GET", endpoint_v1, params=params_v1)
+        except httpx.HTTPStatusError as e:
+            error_text = e.response.text[:500] if hasattr(e.response, 'text') else "Нет текста ошибки"
+            logger.error(f"WB API v1: HTTP ошибка {e.response.status_code}: {error_text}")
+            logger.error(f"WB API v1: URL запроса: {e.request.url if hasattr(e.request, 'url') else 'N/A'}")
+            logger.error(f"WB API v1: Параметры запроса: {params_v1}")
+            raise
+        except Exception as e:
+            logger.error(f"WB API v1: Ошибка {type(e).__name__}: {str(e)}")
+            raise
+
+    async def close(self):
+        """Закрытие сессии"""
+        await self.session.aclose()
+
+    async def __aenter__(self):
+        """Контекстный менеджер - вход"""
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Контекстный менеджер - выход"""
+        await self.close()

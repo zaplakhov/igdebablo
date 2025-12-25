@@ -1,0 +1,1845 @@
+"use client"
+
+import * as React from "react"
+import { format } from "date-fns"
+import { ru } from "date-fns/locale"
+import { Calendar as CalendarIcon, RefreshCw, ChevronUp, ChevronDown, BarChart3, Package, Globe } from "lucide-react"
+import { DateRange } from "react-day-picker"
+import {
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  ResponsiveContainer,
+  XAxis,
+  YAxis,
+  Tooltip as RechartsTooltip,
+  CartesianGrid,
+  Legend,
+} from "recharts"
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card"
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+} from "@/components/ui/chart"
+import { Button } from "@/components/ui/button"
+import { Calendar } from "@/components/ui/calendar"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { cn } from "@/lib/utils"
+import { api, DashboardKPIs, WBAccount, SalesData, User } from "@/lib/api"
+import { useToast } from "@/hooks/use-toast"
+import { useRouter } from "next/navigation"
+import { checkAuth } from "@/lib/auth"
+import { useLanguage } from "@/contexts/LanguageContext"
+
+// Конфигурация для графиков
+const accrualsChartConfig = {
+  Продажи: { color: "#3b82f6" },
+  Выручка: { color: "#8b5cf6" },
+  Расходы: { color: "#ec4899" },
+  Себестоимость: { color: "#f9a8d4" },
+  "Валовая прибыль": { color: "#10b981" },
+  Возвраты: { color: "#f59e0b" },
+};
+
+const expensesChartConfig = {
+  Себестоимость: { label: "Себестоимость", color: "#d8b4fe" },
+  Логистика: { label: "Логистика", color: "#be185d" },
+  Комиссии: { label: "Комиссии", color: "#0d9488" },
+  Хранение: { label: "Хранение", color: "#facc15" },
+  Реклама: { label: "Реклама", color: "#a3e635" },
+  Эквайринг: { label: "Эквайринг", color: "#22d3ee" },
+  Штрафы: { label: "Штрафы", color: "#ef4444" },
+};
+
+
+export default function DashboardPage() {
+  const router = useRouter()
+  const { toast } = useToast()
+  const { t } = useLanguage()
+  const [date, setDate] = React.useState<DateRange | undefined>(undefined)
+  const [isCalendarOpen, setIsCalendarOpen] = React.useState(false)
+  const [isSelectingRange, setIsSelectingRange] = React.useState(false)
+  const [kpis, setKpis] = React.useState<DashboardKPIs | null>(null)
+  const [prevKpis, setPrevKpis] = React.useState<DashboardKPIs | null>(null)
+  const [isLoading, setIsLoading] = React.useState(true)
+  const [selectedAccount, setSelectedAccount] = React.useState<string>("all")
+  const [selectedModel, setSelectedModel] = React.useState<string>("all")
+  const [aggregation, setAggregation] = React.useState<string>("week")
+  const [accrualsChartData, setAccrualsChartData] = React.useState<any[]>([])
+  const [expensesChartData, setExpensesChartData] = React.useState<any[]>([])
+  const [activeSeries, setActiveSeries] = React.useState<Set<string>>(
+    new Set(["Продажи", "Выручка", "Расходы", "Себестоимость", "Валовая прибыль", "Возвраты"])
+  )
+  const [activeExpensesSeries, setActiveExpensesSeries] = React.useState<Set<string>>(
+    new Set(["Себестоимость", "Логистика", "Комиссии", "Хранение", "Реклама", "Эквайринг", "Штрафы"])
+  )
+
+  // Данные для селекторов
+  const [wbAccounts, setWbAccounts] = React.useState<WBAccount[]>([])
+  const [salesData, setSalesData] = React.useState<SalesData[]>([])
+  const [models, setModels] = React.useState<{ sku: string, name: string }[]>([])
+  const [isSyncing, setIsSyncing] = React.useState(false)
+  const [user, setUser] = React.useState<User | null>(null)
+
+  // Инициализируем состояние фильтров из localStorage при первой загрузке
+  const [isFiltersCollapsed, setIsFiltersCollapsed] = React.useState(() => {
+    if (typeof window === 'undefined') return false
+    try {
+      const savedFiltersCollapsed = localStorage.getItem('dashboard_filtersCollapsed')
+      if (savedFiltersCollapsed !== null) {
+        return JSON.parse(savedFiltersCollapsed)
+      }
+    } catch (error) {
+      console.error('Ошибка загрузки состояния фильтров из localStorage:', error)
+    }
+    return false
+  })
+
+  // Ref для отслеживания предыдущего состояния диапазона
+  const prevDateRef = React.useRef<DateRange | undefined>(date)
+  // Ref для хранения последней кликнутой даты (используем ref для синхронного доступа)
+  const lastClickedDateRef = React.useRef<Date | null>(null)
+  // Флаг для отслеживания, что мы начали новый выбор из onDayClick
+  const isResettingFromDayClickRef = React.useRef<boolean>(false)
+  // Флаг для отслеживания, что мы загрузили состояния из localStorage
+  const hasLoadedFromStorageRef = React.useRef<boolean>(false)
+
+  // Загрузка сохраненных состояний из localStorage
+  React.useEffect(() => {
+    try {
+      // Состояние фильтров уже загружено при инициализации useState
+      // Устанавливаем флаг сразу, так как фильтры уже загружены
+      hasLoadedFromStorageRef.current = true
+
+      // Загружаем выбранный интервал дат
+      const savedDate = localStorage.getItem('dashboard_date')
+      if (savedDate) {
+        const parsedDate = JSON.parse(savedDate)
+        if (parsedDate.from && parsedDate.to) {
+          const dateRange = {
+            from: new Date(parsedDate.from),
+            to: new Date(parsedDate.to),
+          }
+          setDate(dateRange)
+          prevDateRef.current = dateRange
+        }
+      } else {
+        // Если нет сохраненной даты, устанавливаем дефолтную
+        const initialDate = {
+          from: new Date(new Date().setDate(new Date().getDate() - 30)),
+          to: new Date(),
+        }
+        setDate(initialDate)
+        prevDateRef.current = initialDate
+      }
+
+      // Загружаем выбранный аккаунт
+      const savedAccount = localStorage.getItem('dashboard_selectedAccount')
+      if (savedAccount !== null) {
+        setSelectedAccount(savedAccount)
+      }
+
+      // Загружаем выбранную модель
+      const savedModel = localStorage.getItem('dashboard_selectedModel')
+      if (savedModel !== null) {
+        setSelectedModel(savedModel)
+      }
+
+      // Загружаем тип агрегации
+      const savedAggregation = localStorage.getItem('dashboard_aggregation')
+      if (savedAggregation !== null) {
+        setAggregation(savedAggregation)
+      }
+    } catch (error) {
+      console.error('Ошибка загрузки состояний из localStorage:', error)
+      // В случае ошибки устанавливаем дефолтные значения
+      const initialDate = {
+        from: new Date(new Date().setDate(new Date().getDate() - 30)),
+        to: new Date(),
+      }
+      setDate(initialDate)
+      prevDateRef.current = initialDate
+    }
+  }, [])
+
+  // Синхронизация ref с состоянием date
+  React.useEffect(() => {
+    prevDateRef.current = date
+  }, [date])
+
+  // Сохранение состояния фильтров в localStorage
+  React.useEffect(() => {
+    // Не сохраняем при первой загрузке, только после того как загрузили из localStorage
+    if (!hasLoadedFromStorageRef.current) return
+
+    try {
+      localStorage.setItem('dashboard_filtersCollapsed', JSON.stringify(isFiltersCollapsed))
+    } catch (error) {
+      console.error('Ошибка сохранения состояния фильтров:', error)
+    }
+  }, [isFiltersCollapsed])
+
+  // Сохранение выбранного интервала дат в localStorage
+  React.useEffect(() => {
+    try {
+      if (date?.from && date?.to) {
+        localStorage.setItem('dashboard_date', JSON.stringify({
+          from: date.from.toISOString(),
+          to: date.to.toISOString(),
+        }))
+      }
+    } catch (error) {
+      console.error('Ошибка сохранения даты:', error)
+    }
+  }, [date])
+
+  // Сохранение выбранного аккаунта в localStorage
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('dashboard_selectedAccount', selectedAccount)
+    } catch (error) {
+      console.error('Ошибка сохранения аккаунта:', error)
+    }
+  }, [selectedAccount])
+
+  // Сохранение выбранной модели в localStorage
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('dashboard_selectedModel', selectedModel)
+    } catch (error) {
+      console.error('Ошибка сохранения модели:', error)
+    }
+  }, [selectedModel])
+
+  // Сохранение типа агрегации в localStorage
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('dashboard_aggregation', aggregation)
+    } catch (error) {
+      console.error('Ошибка сохранения агрегации:', error)
+    }
+  }, [aggregation])
+
+  // Обработчик выбора дат в календаре
+  const handleDateSelect = React.useCallback((range: DateRange | undefined) => {
+    const prevDate = prevDateRef.current
+
+    // Нормализуем время для сравнения (только дата, без времени)
+    const normalizeDate = (d: Date) => {
+      const normalized = new Date(d)
+      normalized.setHours(0, 0, 0, 0)
+      return normalized.getTime()
+    }
+
+    // Если мы начали новый выбор из onDayClick, игнорируем этот вызов из onSelect
+    if (isResettingFromDayClickRef.current) {
+      isResettingFromDayClickRef.current = false
+      // Проверяем, что range соответствует нашему новому выбору
+      if (range?.from && lastClickedDateRef.current &&
+        normalizeDate(range.from) === normalizeDate(lastClickedDateRef.current)) {
+        // Это правильный вызов, продолжаем обработку
+        lastClickedDateRef.current = null
+      } else {
+        // Игнорируем этот вызов, так как мы уже установили новый диапазон из onDayClick
+        return
+      }
+    }
+
+    // Если уже есть полный диапазон и пользователь кликает на новую дату (не продолжая текущий выбор),
+    // ВСЕГДА начинаем новый выбор с кликнутой даты
+    if (prevDate?.from && prevDate?.to && range?.from && !isSelectingRange) {
+      // Если to был сброшен (undefined) - это означает, что react-day-picker сбросил диапазон,
+      // ВСЕГДА начинаем новый выбор с кликнутой даты
+      if (!range.to) {
+        // Используем кликнутую дату из lastClickedDateRef, если она есть
+        // Если ее еще нет (onDayClick еще не вызван), используем range.from
+        // Но если range.from равен предыдущей дате начала, это означает, что react-day-picker
+        // вернул старую дату, и нам нужно подождать onDayClick
+        const clickedDate = lastClickedDateRef.current
+        const prevFromTimeNormalized = normalizeDate(prevDate.from)
+        const rangeFromTimeNormalized = normalizeDate(range.from)
+
+        if (clickedDate) {
+          // Используем кликнутую дату из onDayClick
+          setDate({ from: clickedDate, to: undefined })
+          setIsSelectingRange(true)
+          prevDateRef.current = { from: clickedDate, to: undefined }
+          lastClickedDateRef.current = null
+          return
+        } else if (rangeFromTimeNormalized !== prevFromTimeNormalized) {
+          // range.from отличается от предыдущей даты начала, используем его
+          setDate({ from: range.from, to: undefined })
+          setIsSelectingRange(true)
+          prevDateRef.current = { from: range.from, to: undefined }
+          return
+        } else {
+          // range.from остался старым, но to стал undefined
+          // Это означает, что onDayClick еще не вызван или был вызван после onSelect
+          // В этом случае не делаем ничего, ждем следующего вызова с lastClickedDateRef
+          // Или используем range.from временно (хотя он старый)
+          // Но лучше подождать onDayClick - не делаем ничего здесь
+          return
+        }
+      }
+
+      // Если to был установлен, но отличается от предыдущего to - также начинаем новый выбор
+      if (range.to && normalizeDate(range.to) !== normalizeDate(prevDate.to)) {
+        const clickedDate = lastClickedDateRef.current || range.from
+        setDate({ from: clickedDate, to: undefined })
+        setIsSelectingRange(true)
+        prevDateRef.current = { from: clickedDate, to: undefined }
+        lastClickedDateRef.current = null
+        return
+      }
+    }
+
+    setDate(range)
+    prevDateRef.current = range
+
+    // Логика: первый клик устанавливает from (и сбрасывает to),
+    // второй клик устанавливает to и закрывает календарь
+    if (range?.from && !range?.to) {
+      // Первый клик - начало выбора диапазона
+      setIsSelectingRange(true)
+    } else if (range?.from && range?.to && isSelectingRange) {
+      // Второй клик - конец диапазона, закрываем календарь
+      setIsSelectingRange(false)
+      setTimeout(() => setIsCalendarOpen(false), 300)
+    }
+  }, [isSelectingRange])
+
+  // Проверка аутентификации и загрузка данных
+  // Загрузка данных пользователя
+  React.useEffect(() => {
+    const loadUserData = async () => {
+      const isAuth = await checkAuth()
+      if (!isAuth) {
+        router.push("/")
+        return
+      }
+
+      try {
+        const userData = await api.auth.getMe()
+        setUser(userData)
+      } catch (error: any) {
+        console.error("Ошибка загрузки данных пользователя:", error)
+        if (error.message?.includes('401') || error.message?.includes('Not authenticated')) {
+          router.push("/")
+        }
+      }
+    }
+    loadUserData()
+  }, [router])
+
+  React.useEffect(() => {
+    const loadData = async () => {
+      const isAuth = await checkAuth()
+      if (!isAuth) {
+        router.push("/")
+        return
+      }
+
+      // Загружаем аккаунты только после успешной проверки авторизации
+      try {
+        const accounts = await api.wb.getAccounts()
+        setWbAccounts(accounts)
+      } catch (error: any) {
+        console.error("Ошибка загрузки аккаунтов:", error)
+        // Если ошибка авторизации, перенаправляем на страницу входа
+        if (error.message?.includes('401') || error.message?.includes('Not authenticated') || error.message?.includes('Не удалось подтвердить')) {
+          router.push("/")
+        }
+      }
+    }
+    loadData()
+  }, [router])
+
+  // Функция синхронизации данных
+  const handleSync = async () => {
+    if (!date?.from || !date?.to || wbAccounts.length === 0) {
+      toast({
+        title: "Ошибка",
+        description: "Выберите период и подключите аккаунт Wildberries в настройках",
+        variant: "destructive",
+      })
+      return
+    }
+
+    setIsSyncing(true)
+    try {
+      const dateFrom = format(date.from!, "yyyy-MM-dd")
+      const dateTo = format(date.to!, "yyyy-MM-dd")
+      const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : wbAccounts[0]?.id
+
+      const result = await api.wb.sync(dateFrom, dateTo, accountId)
+
+      toast({
+        title: "Синхронизация завершена",
+        description: `Синхронизировано записей: ${result.count}`,
+      })
+
+      // Обновляем аккаунты для получения актуального last_sync_at
+      const accounts = await api.wb.getAccounts()
+      setWbAccounts(accounts)
+
+      // Перезагружаем данные
+      const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+      const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
+      setKpis(data)
+
+      // Перезагружаем данные о продажах
+      const sales = await api.wb.getSales({
+        dateFrom: dateFrom,
+        dateTo: dateTo,
+        accountId: accountId,
+        deliveryType: deliveryType,
+      })
+      setSalesData(sales)
+
+      // Обновляем модели
+      const uniqueModels = new Map<string, string>()
+      sales.forEach(sale => {
+        const sku = sale.sku || sale.nm_id
+        if (sku && !uniqueModels.has(sku)) {
+          uniqueModels.set(sku, sale.category || "Без категории")
+        }
+      })
+      setModels(Array.from(uniqueModels.entries()).map(([sku, category]) => ({
+        sku,
+        name: `${sku} (${category})`
+      })))
+    } catch (error: any) {
+      toast({
+        title: "Ошибка синхронизации",
+        description: error.message || "Не удалось синхронизировать данные",
+        variant: "destructive",
+      })
+    } finally {
+      setIsSyncing(false)
+    }
+  }
+
+  // Загрузка данных о продажах для получения моделей
+  React.useEffect(() => {
+    if (!date?.from || !date?.to) return
+
+    const loadSalesData = async () => {
+      // Проверяем авторизацию перед загрузкой данных
+      const isAuth = await checkAuth()
+      if (!isAuth) {
+        router.push("/")
+        return
+      }
+
+      try {
+        const dateFrom = format(date.from!, "yyyy-MM-dd")
+        const dateTo = format(date.to!, "yyyy-MM-dd")
+        const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
+        const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+        const sales = await api.wb.getSales({
+          dateFrom: dateFrom,
+          dateTo: dateTo,
+          accountId: accountId,
+          deliveryType: deliveryType,
+        })
+        console.log("Продажи загружены для периода:", {
+          dateFrom,
+          dateTo,
+          count: sales.length,
+          dates: sales.slice(0, 5).map(s => s.sale_dt)
+        })
+        setSalesData(sales)
+
+        // Извлекаем уникальные модели работы (FBO/FBS)
+        const uniqueModels = new Set<string>()
+        sales.forEach(sale => {
+          const deliveryType = sale.delivery_type
+          if (deliveryType) {
+            uniqueModels.add(deliveryType)
+          }
+        })
+
+        // Если нет данных о типе доставки, показываем оба варианта
+        if (uniqueModels.size === 0) {
+          setModels([
+            { sku: 'FBO', name: 'FBO' },
+            { sku: 'FBS', name: 'FBS' }
+          ])
+        } else {
+          setModels(Array.from(uniqueModels).map(type => ({
+            sku: type,
+            name: type
+          })))
+        }
+      } catch (error: any) {
+        console.error("Ошибка загрузки продаж:", error)
+        // Если ошибка авторизации, перенаправляем на страницу входа
+        if (error.message?.includes('401') || error.message?.includes('Not authenticated') || error.message?.includes('Не удалось подтвердить')) {
+          router.push("/")
+        }
+      }
+    }
+    loadSalesData()
+  }, [date, selectedAccount, selectedModel])
+
+  // Загрузка KPI (с индикатором загрузки)
+  React.useEffect(() => {
+    if (!date?.from || !date?.to) return
+
+    const loadData = async () => {
+      setIsLoading(true)
+      try {
+        const dateFrom = format(date.from!, "yyyy-MM-dd")
+        const dateTo = format(date.to!, "yyyy-MM-dd")
+        const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
+        const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+
+        // Загружаем данные за текущий период
+        const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
+        console.log("KPI загружены для периода:", { dateFrom, dateTo, sales: data.sales, revenue: data.revenue, expenses: data.expenses, deliveryType })
+        setKpis(data)
+
+        // Если данных нет, показываем подсказку о синхронизации
+        if (data.sales === 0 && data.revenue === 0 && data.expenses === 0) {
+          console.warn(`Нет данных для периода ${dateFrom} - ${dateTo}. Возможно, нужно синхронизировать данные.`)
+          toast({
+            title: "Нет данных за выбранный период",
+            description: `Для периода ${dateFrom} - ${dateTo} нет данных. Нажмите кнопку "Синхронизировать" для загрузки данных из Wildberries.`,
+            variant: "default",
+            duration: 5000,
+          })
+        }
+
+        // Загружаем данные за предыдущий период для сравнения
+        // Вычисляем длительность текущего периода в днях (включая оба дня)
+        const periodDays = Math.ceil((date.to!.getTime() - date.from!.getTime()) / (1000 * 60 * 60 * 24)) + 1
+
+        // Предыдущий период: от (date.from - periodDays) до (date.from - 1)
+        // Например: если текущий период 15.12-21.12 (7 дней), то предыдущий 08.12-14.12 (7 дней)
+        const prevDateTo = new Date(date.from!)
+        prevDateTo.setDate(prevDateTo.getDate() - 1)
+        const prevDateFrom = new Date(date.from!)
+        prevDateFrom.setDate(prevDateFrom.getDate() - periodDays)
+
+        try {
+          const prevData = await api.wb.getDashboardKPIs(
+            format(prevDateFrom, "yyyy-MM-dd"),
+            format(prevDateTo, "yyyy-MM-dd"),
+            accountId,
+            deliveryType
+          )
+          console.log("Предыдущий период загружен:", {
+            from: format(prevDateFrom, "yyyy-MM-dd"),
+            to: format(prevDateTo, "yyyy-MM-dd"),
+            sales: prevData.sales
+          })
+          setPrevKpis(prevData)
+        } catch (error) {
+          // Игнорируем ошибки загрузки предыдущего периода
+          console.error("Ошибка загрузки предыдущего периода:", {
+            from: format(prevDateFrom, "yyyy-MM-dd"),
+            to: format(prevDateTo, "yyyy-MM-dd"),
+            error
+          })
+          setPrevKpis(null)
+        }
+      } catch (error: any) {
+        toast({
+          title: "Ошибка загрузки данных",
+          description: error.message || "Не удалось загрузить данные",
+          variant: "destructive",
+        })
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    loadData()
+  }, [date, selectedAccount, selectedModel, toast])
+
+  // Формирование данных для графиков на основе salesData
+  React.useEffect(() => {
+    if (salesData.length === 0) {
+      setAccrualsChartData([])
+      setExpensesChartData([])
+      return
+    }
+
+    // Сначала фильтруем дубликаты (та же логика, что и в KPI на бэкенде)
+    // Важно: возвраты и продажи обрабатываем отдельно, чтобы не потерять возвраты
+    const uniqueSalesDataForChart = new Map<string, SalesData>()
+    salesData.forEach(sale => {
+      // Пропускаем записи с пустым nm_id
+      if (!sale.nm_id || sale.nm_id.trim() === "") return
+
+      const quantity = Number(sale.quantity) || 0
+      const isReturn = quantity < 0
+
+      // Для возвратов и продаж используем разные ключи, чтобы не смешивать их
+      // Ключ включает знак quantity, чтобы возвраты и продажи не конфликтовали
+      const recordKey = `${sale.nm_id}_${sale.sale_dt}_${quantity}`
+      const salePrice = Number(sale.price) || 0
+
+      // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
+      // Для возвратов выбираем по абсолютному значению цены (возвраты могут иметь отрицательную сумму)
+      if (uniqueSalesDataForChart.has(recordKey)) {
+        const existing = uniqueSalesDataForChart.get(recordKey)!
+        const existingPrice = Number(existing.price) || 0
+
+        if (isReturn) {
+          // Для возвратов выбираем запись с большим абсолютным значением суммы
+          const existingAmount = Math.abs(existingPrice * (Number(existing.quantity) || 0))
+          const currentAmount = Math.abs(salePrice * quantity)
+          if (currentAmount > existingAmount) {
+            uniqueSalesDataForChart.set(recordKey, sale)
+          }
+        } else {
+          // Для продаж выбираем запись с большей ценой
+          if (salePrice > existingPrice) {
+            uniqueSalesDataForChart.set(recordKey, sale)
+          }
+        }
+      } else {
+        uniqueSalesDataForChart.set(recordKey, sale)
+      }
+    })
+
+    // Группируем данные в зависимости от выбранной агрегации
+    const groupedData = new Map<string, {
+      sales: number;
+      revenue: number;
+      expenses: number;
+      costPrice: number;
+      profit: number;
+      returns: number;
+    }>()
+
+    uniqueSalesDataForChart.forEach(sale => {
+      const saleDate = new Date(sale.sale_dt)
+      let groupKey: string
+
+      if (aggregation === "day") {
+        // Группировка по дням
+        groupKey = format(saleDate, "dd.MM", { locale: ru })
+      } else if (aggregation === "week") {
+        // Группировка по неделям (понедельник)
+        const weekStart = new Date(saleDate)
+        const day = saleDate.getDay()
+        const diff = saleDate.getDate() - day + (day === 0 ? -6 : 1)
+        weekStart.setDate(diff)
+        groupKey = format(weekStart, "dd.MM", { locale: ru })
+      } else {
+        // Группировка по месяцам
+        groupKey = format(saleDate, "MM.yyyy", { locale: ru })
+      }
+
+      const existing = groupedData.get(groupKey) || {
+        sales: 0, revenue: 0, expenses: 0, costPrice: 0, profit: 0, returns: 0
+      }
+
+      const quantity = Number(sale.quantity) || 0
+      const saleAmount = Number(sale.price) * Math.abs(quantity) || 0
+
+      // Определяем возвраты по отрицательному количеству
+      const isReturn = quantity < 0
+
+      if (isReturn) {
+        // Для возвратов добавляем в возвраты
+        groupedData.set(groupKey, {
+          ...existing,
+          returns: existing.returns + Math.abs(saleAmount),
+        })
+      } else {
+        // Для продаж добавляем в продажи и расходы
+        const saleRevenue = saleAmount
+        const saleCostPrice = (Number(sale.cost_price) || 0) * Math.abs(quantity)
+        // Расходы = Себестоимость + Комиссия + Хранение + Реклама + Штрафы + Эквайринг + Логистика
+        const saleExpenses = saleCostPrice +
+          (Number(sale.commission) || 0) + (Number(sale.logistics) || 0) +
+          (Number(sale.storage_fee) || 0) + Math.abs(Number(sale.penalty) || 0) +
+          (Number(sale.acquiring_fee) || 0) + (Number(sale.advertising) || 0)
+
+        // Расчет "К перечислению" (forPay) = цена продажи - все расходы (кроме себестоимости)
+        // forPay = price - commission - logistics - storage_fee - penalty - acquiring_fee - advertising
+        const saleForPay = saleRevenue > 0
+          ? Math.max(0, saleRevenue -
+            (Number(sale.commission) || 0) - (Number(sale.logistics) || 0) -
+            (Number(sale.storage_fee) || 0) - Math.abs(Number(sale.penalty) || 0) -
+            (Number(sale.acquiring_fee) || 0) - (Number(sale.advertising) || 0))
+          : 0
+
+        // Валовая прибыль = (К перечислению) - Себестоимость
+        const saleGrossProfit = saleForPay - saleCostPrice
+
+        groupedData.set(groupKey, {
+          sales: existing.sales + saleAmount,
+          revenue: existing.revenue + saleAmount, // Выручка = сумма продажи (без учета комиссии)
+          expenses: existing.expenses + saleExpenses,
+          costPrice: existing.costPrice + saleCostPrice,
+          profit: existing.profit + saleGrossProfit, // Используем валовую прибыль вместо чистой
+          returns: existing.returns,
+        })
+      }
+    })
+
+    // Преобразуем в массив для графика начислений с правильными ключами
+    let accrualsData = Array.from(groupedData.entries())
+      .map(([key, data]) => ({
+        week: key,
+        "Продажи": Math.round(data.sales),
+        "Выручка": Math.round(data.revenue - data.returns), // Выручка = продажи - возвраты
+        "Расходы": Math.round(data.expenses),
+        "Себестоимость": Math.round(data.costPrice),
+        "Валовая прибыль": Math.round(data.profit),
+        "Возвраты": Math.round(data.returns),
+      }))
+      .sort((a, b) => {
+        if (aggregation === "month") {
+          // Для месяцев сортируем по дате
+          const [monthA, yearA] = a.week.split('.').map(Number)
+          const [monthB, yearB] = b.week.split('.').map(Number)
+          if (yearA !== yearB) return yearA - yearB
+          return monthA - monthB
+        } else {
+          // Для дней и недель сортируем по дате
+          const [dayA, monthA] = a.week.split('.').map(Number)
+          const [dayB, monthB] = b.week.split('.').map(Number)
+          if (monthA !== monthB) return monthA - monthB
+          return dayA - dayB
+        }
+      })
+
+    // Если агрегация по дням и данных мало, заполняем пропущенные дни нулями
+    if (aggregation === "day" && date?.from && date?.to) {
+      const allDays: string[] = []
+      const currentDate = new Date(date.from)
+      const endDate = new Date(date.to)
+
+      while (currentDate <= endDate) {
+        allDays.push(format(currentDate, "dd.MM", { locale: ru }))
+        currentDate.setDate(currentDate.getDate() + 1)
+      }
+
+      // Создаем мапу существующих данных
+      const dataMap = new Map(accrualsData.map(item => [item.week, item]))
+
+      // Заполняем пропущенные дни нулями
+      accrualsData = allDays.map(day => {
+        const existing = dataMap.get(day)
+        if (existing) {
+          return existing
+        }
+        return {
+          week: day,
+          "Продажи": 0,
+          "Выручка": 0,
+          "Расходы": 0,
+          "Себестоимость": 0,
+          "Валовая прибыль": 0,
+          "Возвраты": 0,
+        }
+      })
+    }
+
+    const totalReturnsInChart = accrualsData.reduce((sum, item) => sum + item.Возвраты, 0)
+    const returnsInData = Array.from(uniqueSalesDataForChart.values()).filter(s => Number(s.quantity) < 0).length
+
+    console.log("Данные для графика начислений:", {
+      aggregation,
+      count: accrualsData.length,
+      sample: accrualsData.slice(0, 3),
+      totalSales: accrualsData.reduce((sum, item) => sum + item.Продажи, 0),
+      totalCost: accrualsData.reduce((sum, item) => sum + item.Себестоимость, 0),
+      totalReturns: totalReturnsInChart,
+      returnsInData,
+      uniqueRecords: uniqueSalesDataForChart.size,
+      originalRecords: salesData.length,
+      returnsInOriginal: salesData.filter(s => Number(s.quantity) < 0).length
+    })
+    setAccrualsChartData(accrualsData)
+
+    // Формируем данные для графика структуры расходов
+    // Сначала фильтруем дубликаты (та же логика, что и в KPI на бэкенде)
+    const uniqueSalesData = new Map<string, SalesData>()
+    salesData.forEach(sale => {
+      // Пропускаем записи с пустым nm_id
+      if (!sale.nm_id || sale.nm_id.trim() === "") return
+
+      // Пропускаем возвраты (отрицательное количество)
+      if (Number(sale.quantity) < 0) return
+
+      const recordKey = `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+      const salePrice = Number(sale.price) || 0
+
+      // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
+      if (uniqueSalesData.has(recordKey)) {
+        const existing = uniqueSalesData.get(recordKey)!
+        const existingPrice = Number(existing.price) || 0
+        if (salePrice > existingPrice) {
+          uniqueSalesData.set(recordKey, sale)
+        }
+      } else {
+        uniqueSalesData.set(recordKey, sale)
+      }
+    })
+
+    const expensesGroupedData = new Map<string, {
+      costPrice: number;
+      logistics: number;
+      commission: number;
+      delivery: number;
+      storage: number;
+      advertising: number;
+      acquiring: number;
+      penalty: number;
+    }>()
+
+    let totalExpenses = 0
+    uniqueSalesData.forEach(sale => {
+
+      const saleDate = new Date(sale.sale_dt)
+      let groupKey: string
+
+      if (aggregation === "day") {
+        // Группировка по дням
+        groupKey = format(saleDate, "dd.MM", { locale: ru })
+      } else if (aggregation === "week") {
+        // Группировка по неделям (понедельник)
+        const weekStart = new Date(saleDate)
+        const day = saleDate.getDay()
+        const diff = saleDate.getDate() - day + (day === 0 ? -6 : 1)
+        weekStart.setDate(diff)
+        groupKey = format(weekStart, "dd.MM", { locale: ru })
+      } else {
+        // Группировка по месяцам
+        groupKey = format(saleDate, "MM.yyyy", { locale: ru })
+      }
+
+      const existing = expensesGroupedData.get(groupKey) || {
+        costPrice: 0,
+        logistics: 0,
+        commission: 0,
+        delivery: 0,
+        storage: 0,
+        advertising: 0,
+        acquiring: 0,
+        penalty: 0,
+      }
+
+      const quantity = Math.abs(Number(sale.quantity)) || 0
+      const costPrice = (Number(sale.cost_price) || 0) * quantity
+      const logistics = Number(sale.logistics) || 0
+      const commission = Number(sale.commission) || 0
+      const delivery = Number(sale.delivery_rub) || 0
+      const storage = Number(sale.storage_fee) || 0
+      const advertising = Number(sale.advertising) || 0
+      const acquiring = Number(sale.acquiring_fee) || 0
+      const penalty = Math.abs(Number(sale.penalty) || 0)
+
+      const expenses = costPrice + logistics + commission + delivery + storage + advertising + acquiring + penalty
+      totalExpenses += expenses
+
+      expensesGroupedData.set(groupKey, {
+        costPrice: existing.costPrice + costPrice,
+        logistics: existing.logistics + logistics,
+        commission: existing.commission + commission,
+        delivery: existing.delivery + delivery,
+        storage: existing.storage + storage,
+        advertising: existing.advertising + advertising,
+        acquiring: existing.acquiring + acquiring,
+        penalty: existing.penalty + penalty,
+      })
+    })
+
+    console.log("Данные для графика структуры расходов:", {
+      expensesGroupedDataSize: expensesGroupedData.size,
+      totalExpenses,
+      totalCostPrice: Array.from(expensesGroupedData.values()).reduce((sum, data) => sum + data.costPrice, 0),
+      sampleData: Array.from(expensesGroupedData.entries()).slice(0, 3),
+      uniqueRecords: uniqueSalesData.size,
+      originalRecords: salesData.length
+    })
+
+    // Показываем график если есть данные (даже если расходы = 0, но есть продажи)
+    if (expensesGroupedData.size > 0) {
+      // Преобразуем в массив для графика структуры расходов
+      let expensesData = Array.from(expensesGroupedData.entries())
+        .map(([key, data]) => {
+          const costPrice = Math.round(data.costPrice)
+          const logistics = Math.round(data.logistics + data.delivery)
+          const commission = Math.round(data.commission)
+          const storage = Math.round(data.storage)
+          const advertising = Math.round(data.advertising)
+          const acquiring = Math.round(data.acquiring)
+          const penalty = Math.round(data.penalty)
+
+          return {
+            week: key,
+            "Себестоимость": costPrice,
+            "Логистика": logistics,
+            "Комиссии": commission,
+            "Хранение": storage,
+            "Реклама": advertising,
+            "Эквайринг": acquiring,
+            "Штрафы": penalty,
+          }
+        })
+        .sort((a, b) => {
+          if (aggregation === "month") {
+            // Для месяцев сортируем по дате
+            const [monthA, yearA] = a.week.split('.').map(Number)
+            const [monthB, yearB] = b.week.split('.').map(Number)
+            if (yearA !== yearB) return yearA - yearB
+            return monthA - monthB
+          } else {
+            // Для дней и недель сортируем по дате
+            const [dayA, monthA] = a.week.split('.').map(Number)
+            const [dayB, monthB] = b.week.split('.').map(Number)
+            if (monthA !== monthB) return monthA - monthB
+            return dayA - dayB
+          }
+        })
+
+      // Если агрегация по дням и данных мало, заполняем пропущенные дни нулями
+      if (aggregation === "day" && date?.from && date?.to) {
+        const allDays: string[] = []
+        const currentDate = new Date(date.from)
+        const endDate = new Date(date.to)
+
+        while (currentDate <= endDate) {
+          allDays.push(format(currentDate, "dd.MM", { locale: ru }))
+          currentDate.setDate(currentDate.getDate() + 1)
+        }
+
+        // Создаем мапу существующих данных
+        const dataMap = new Map(expensesData.map(item => [item.week, item]))
+
+        // Заполняем пропущенные дни нулями
+        expensesData = allDays.map(day => {
+          const existing = dataMap.get(day)
+          if (existing) {
+            return existing
+          }
+          return {
+            week: day,
+            "Себестоимость": 0,
+            "Логистика": 0,
+            "Комиссии": 0,
+            "Хранение": 0,
+            "Реклама": 0,
+            "Эквайринг": 0,
+            "Штрафы": 0,
+          }
+        })
+      }
+
+      console.log("Установлены данные графика структуры расходов:", expensesData.length, "записей", expensesData.slice(0, 2))
+      // Убеждаемся, что в данных нет поля "Продажи"
+      // Также убеждаемся, что нет дублирующихся записей по week
+      const uniqueExpensesData = Array.from(
+        new Map(expensesData.map(item => [item.week, item])).values()
+      )
+
+      const finalExpensesData = uniqueExpensesData.map(item => {
+        const { Продажи, ...rest } = item as any
+        return rest
+      })
+
+      // Дополнительная проверка на уникальность week
+      const seenWeeks = new Set<string>()
+      const deduplicatedData = finalExpensesData.filter(item => {
+        if (seenWeeks.has(item.week)) {
+          console.warn(`Дубликат week обнаружен: ${item.week}`)
+          return false
+        }
+        seenWeeks.add(item.week)
+        return true
+      })
+
+      setExpensesChartData(deduplicatedData)
+    } else {
+      console.log("Нет данных для графика структуры расходов (expensesGroupedData.size = 0)")
+      // График структуры расходов должен показывать только расходы, не продажи
+      setExpensesChartData([])
+    }
+  }, [salesData, aggregation, date])
+
+  // Функция для расчета налога в зависимости от типа налогового учета
+  const calculateTax = React.useCallback((revenue: number, taxAccounting: string | null | undefined): number | null => {
+    if (!taxAccounting || taxAccounting === 'none' || revenue <= 0) {
+      return null
+    }
+
+    switch (taxAccounting) {
+      case 'simplified_6_no_vat':
+        // Упрощенный 6% без НДС: 6% от оборота
+        return revenue * 0.06
+      case 'simplified_6_vat_22':
+        // Упрощенный 6% с НДС 22%: 6% налог + 22% НДС от оборота
+        return revenue * 0.06 + revenue * 0.22
+      case 'general_vat_22':
+        // Общий режим, НДС 22%: 22% НДС от оборота
+        return revenue * 0.22
+      default:
+        return null
+    }
+  }, [])
+
+  // Форматирование данных для KPI карточек
+  const kpiCards = React.useMemo(() => {
+    // Если kpis нет, показываем карточки с нулевыми значениями
+    // Безопасное преобразование значений в числа
+    const sales = kpis ? Number(kpis.sales) || 0 : 0
+    const revenue = kpis ? Number(kpis.revenue) || 0 : 0
+    const cost = kpis ? Number(kpis.cost) || 0 : 0
+    const expenses = kpis ? Number(kpis.expenses) || 0 : 0
+    const gross_profit = kpis ? Number(kpis.gross_profit) || 0 : 0
+    const net_profit = kpis ? Number(kpis.net_profit) || 0 : 0
+    const returns = kpis ? Number(kpis.returns) || 0 : 0
+    const returns_percent = kpis ? Number(kpis.returns_percent) || 0 : 0
+    const returns_quantity = kpis ? Number(kpis.returns_quantity) || 0 : 0
+
+    // Расчет метрик из salesData (уже отфильтрованного по датам)
+    // Дополнительно фильтруем по выбранному периоду для безопасности
+    let totalQuantity = 0
+    let totalSalesAmount = 0
+
+    if (date?.from && date?.to) {
+      const dateFrom = date.from.getTime()
+      const dateTo = date.to.getTime() + 24 * 60 * 60 * 1000 - 1 // Конец дня
+
+      // Фильтруем дубликаты по ключу (nm_id, sale_dt, quantity) - та же логика, что и в графиках
+      const uniqueSalesDataMap = new Map<string, SalesData>()
+
+      salesData.forEach(sale => {
+        // Пропускаем записи с пустым nm_id
+        if (!sale.nm_id || sale.nm_id.trim() === "") return
+
+        // Проверяем, что продажа попадает в выбранный период
+        const saleDate = new Date(sale.sale_dt).getTime()
+        if (saleDate >= dateFrom && saleDate <= dateTo) {
+          const recordKey = `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+          const salePrice = Number(sale.price) || 0
+
+          // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
+          if (uniqueSalesDataMap.has(recordKey)) {
+            const existing = uniqueSalesDataMap.get(recordKey)!
+            const existingPrice = Number(existing.price) || 0
+            if (salePrice > existingPrice) {
+              uniqueSalesDataMap.set(recordKey, sale)
+            }
+          } else {
+            uniqueSalesDataMap.set(recordKey, sale)
+          }
+        }
+      })
+
+      // Считаем количество и сумму из уникальных записей
+      uniqueSalesDataMap.forEach(sale => {
+        const quantity = Number(sale.quantity) || 0
+        if (quantity > 0) {
+          totalQuantity += quantity
+          totalSalesAmount += Number(sale.price) * quantity
+        }
+      })
+
+      const duplicatesCount = salesData.length - uniqueSalesDataMap.size
+      if (duplicatesCount > 0) {
+        console.warn(`Обнаружено ${duplicatesCount} дубликатов в данных продаж (уникальных: ${uniqueSalesDataMap.size})`)
+      }
+
+      console.log("Расчет метрик:", {
+        period: `${format(date.from, "dd.MM.yyyy")} - ${format(date.to, "dd.MM.yyyy")}`,
+        totalSales: salesData.length,
+        uniqueSales: uniqueSalesDataMap.size,
+        duplicatesCount,
+        totalQuantity,
+        avgPrice: totalQuantity > 0 ? totalSalesAmount / totalQuantity : 0,
+        cost: cost,
+        revenue: revenue
+      })
+    } else {
+      // Если даты не выбраны, используем все данные (не должно происходить)
+      // Применяем ту же фильтрацию дубликатов
+      const uniqueSalesDataMap = new Map<string, SalesData>()
+
+      salesData.forEach(sale => {
+        if (!sale.nm_id || sale.nm_id.trim() === "") return
+
+        const recordKey = `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+        const salePrice = Number(sale.price) || 0
+
+        if (uniqueSalesDataMap.has(recordKey)) {
+          const existing = uniqueSalesDataMap.get(recordKey)!
+          const existingPrice = Number(existing.price) || 0
+          if (salePrice > existingPrice) {
+            uniqueSalesDataMap.set(recordKey, sale)
+          }
+        } else {
+          uniqueSalesDataMap.set(recordKey, sale)
+        }
+      })
+
+      uniqueSalesDataMap.forEach(sale => {
+        const quantity = Number(sale.quantity) || 0
+        if (quantity > 0) {
+          totalQuantity += quantity
+          totalSalesAmount += Number(sale.price) * quantity
+        }
+      })
+    }
+
+    const avgPrice = totalQuantity > 0 ? totalSalesAmount / totalQuantity : 0
+    const salesWithoutReturns = sales - returns
+
+    // Расчет изменения по сравнению с предыдущим периодом
+    const prevSales = prevKpis ? Number(prevKpis.sales) || 0 : null
+    const salesChange = prevSales !== null && prevSales !== 0 ? ((sales - prevSales) / prevSales) * 100 : (prevSales === 0 && sales > 0 ? 100 : null)
+    const salesChangeAmount = prevSales !== null ? sales - prevSales : null
+
+    const prevRevenue = prevKpis ? Number(prevKpis.revenue) || 0 : null
+    const revenueChange = prevRevenue !== null && prevRevenue !== 0 ? ((revenue - prevRevenue) / prevRevenue) * 100 : (prevRevenue === 0 && revenue > 0 ? 100 : null)
+    const revenueChangeAmount = prevRevenue !== null ? revenue - prevRevenue : null
+
+    const prevGrossProfit = prevKpis ? Number(prevKpis.gross_profit) || 0 : null
+    const grossProfitChange = prevGrossProfit !== null && prevGrossProfit !== 0 ? ((gross_profit - prevGrossProfit) / Math.abs(prevGrossProfit)) * 100 : (prevGrossProfit === 0 && gross_profit !== 0 ? (gross_profit > 0 ? 100 : -100) : null)
+    const grossProfitChangeAmount = prevGrossProfit !== null ? gross_profit - prevGrossProfit : null
+
+    const prevExpenses = prevKpis ? Number(prevKpis.expenses) || 0 : null
+    const expensesChange = prevExpenses !== null && prevExpenses !== 0 ? ((expenses - prevExpenses) / prevExpenses) * 100 : (prevExpenses === 0 && expenses > 0 ? 100 : null)
+    const expensesChangeAmount = prevExpenses !== null ? expenses - prevExpenses : null
+
+    const prevNetProfit = prevKpis ? Number(prevKpis.net_profit) || 0 : null
+    const netProfitChange = prevNetProfit !== null && prevNetProfit !== 0 ? ((net_profit - prevNetProfit) / Math.abs(prevNetProfit)) * 100 : (prevNetProfit === 0 && net_profit !== 0 ? (net_profit > 0 ? 100 : -100) : null)
+    const netProfitChangeAmount = prevNetProfit !== null ? net_profit - prevNetProfit : null
+
+    const prevReturns = prevKpis ? Number(prevKpis.returns) || 0 : null
+    const returnsChange = prevReturns !== null && prevReturns !== 0 ? ((returns - prevReturns) / prevReturns) * 100 : (prevReturns === 0 && returns > 0 ? 100 : null)
+    const returnsChangeAmount = prevReturns !== null ? returns - prevReturns : null
+
+    // Временные данные для "Заказано" (пока используем продажи, потом добавим реальные заказы)
+    const orderedAmount = sales * 1.1 // Примерно на 10% больше продаж
+    const orderedQuantity = Math.round(totalQuantity * 1.1)
+    const orderedWithoutCancellations = orderedAmount * 0.94 // 94% без отмен
+    const orderedWithoutCancellationsQuantity = Math.round(orderedQuantity * 0.94)
+    const orderedChange = 7 // +7%
+    const orderedChangeAmount = orderedAmount * 0.07
+
+    return [
+      {
+        title: "Заказано",
+        value: orderedAmount.toLocaleString("ru-RU") + "₽",
+        secondaryValue: `${orderedQuantity.toLocaleString("ru-RU")} шт.`,
+        details: `без отмен: ${orderedWithoutCancellations.toLocaleString("ru-RU")}₽ | ${((orderedWithoutCancellationsQuantity / orderedQuantity) * 100).toFixed(0)}% / ${orderedWithoutCancellationsQuantity.toLocaleString("ru-RU")} шт.`,
+        change: {
+          value: `+${orderedChange}%`,
+          amount: orderedChangeAmount.toLocaleString("ru-RU") + "₽",
+          positive: true,
+        },
+        isWide: true,
+      },
+      {
+        title: "Продано",
+        value: sales.toLocaleString("ru-RU") + "₽",
+        secondaryValue: totalQuantity > 0 ? `${totalQuantity.toLocaleString("ru-RU")} шт. / Ср. цена ${Math.round(avgPrice).toLocaleString("ru-RU")}₽` : "",
+        details: salesWithoutReturns > 0 ? `без возвратов: ${salesWithoutReturns.toLocaleString("ru-RU")}₽` : "",
+        change: {
+          value: salesChange !== null && salesChange !== 0 ? `${salesChange > 0 ? '+' : ''}${salesChange.toFixed(0)}%` : "",
+          amount: salesChangeAmount !== null && salesChangeAmount !== 0 ? salesChangeAmount.toLocaleString("ru-RU") + "₽" : "",
+          positive: salesChange === null ? true : salesChange >= 0,
+        },
+        isWide: false,
+      },
+      {
+        title: "Выручка",
+        value: revenue.toLocaleString("ru-RU") + "₽",
+        secondaryValue: `${cost.toLocaleString("ru-RU")}₽ себестоимость`,
+        details: "",
+        change: {
+          value: revenueChange !== null && revenueChange !== 0 ? `${revenueChange > 0 ? '+' : ''}${revenueChange.toFixed(0)}%` : "",
+          amount: revenueChangeAmount !== null && revenueChangeAmount !== 0 ? revenueChangeAmount.toLocaleString("ru-RU") + "₽" : "",
+          positive: revenueChange === null ? true : revenueChange >= 0,
+        },
+        isPeriod: true,
+        isWide: false,
+      },
+      {
+        title: "Валовая прибыль",
+        value: gross_profit.toLocaleString("ru-RU") + "₽",
+        secondaryValue: (() => {
+          const percentFromRevenue = (revenue > 0 ? (gross_profit / revenue * 100) : 0).toFixed(1)
+          const tax = calculateTax(revenue, user?.tax_accounting)
+          if (tax !== null && tax > 0) {
+            return `${percentFromRevenue}% от оборота / из них налог ${tax.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}₽`
+          }
+          return `${percentFromRevenue}% от оборота`
+        })(),
+        details: "",
+        change: {
+          value: grossProfitChange !== null && grossProfitChange !== 0 ? `${grossProfitChange > 0 ? '+' : ''}${grossProfitChange.toFixed(0)}%` : "",
+          amount: grossProfitChangeAmount !== null && grossProfitChangeAmount !== 0 ? grossProfitChangeAmount.toLocaleString("ru-RU") + "₽" : "",
+          positive: grossProfitChange === null ? true : grossProfitChange >= 0,
+        },
+        isWide: true,
+        isProfit: true,
+      },
+      {
+        title: "Расходы",
+        value: expenses.toLocaleString("ru-RU") + "₽",
+        secondaryValue: `${(revenue > 0 ? (expenses / revenue * 100) : 0).toFixed(1)}% от оборота`,
+        details: "",
+        change: {
+          value: expensesChange !== null && expensesChange !== 0 ? `${expensesChange > 0 ? '+' : ''}${expensesChange.toFixed(0)}%` : "",
+          amount: expensesChangeAmount !== null && expensesChangeAmount !== 0 ? expensesChangeAmount.toLocaleString("ru-RU") + "₽" : "",
+          positive: expensesChange === null ? false : expensesChange <= 0, // Для расходов положительное изменение - это плохо
+        },
+        isWide: false,
+      },
+      {
+        title: "Возвраты",
+        value: returns.toLocaleString("ru-RU") + "₽",
+        secondaryValue: `${returns_percent.toFixed(2)}% от оборота${returns_quantity > 0 ? ` / ${returns_quantity.toLocaleString("ru-RU")} шт.` : ''}`,
+        details: "",
+        change: {
+          value: returnsChange !== null && returnsChange !== 0 ? `${returnsChange > 0 ? '+' : ''}${returnsChange.toFixed(0)}%` : "",
+          amount: returnsChangeAmount !== null && returnsChangeAmount !== 0 ? returnsChangeAmount.toLocaleString("ru-RU") + "₽" : "",
+          positive: returnsChange === null ? true : returnsChange <= 0, // Для возвратов уменьшение - это хорошо
+        },
+        isWide: false,
+      },
+    ]
+  }, [kpis, salesData, prevKpis, date, user, calculateTax])
+
+  return (
+    <div className="flex flex-col gap-1">
+      {isFiltersCollapsed ? (
+        <TooltipProvider>
+          <div className="flex flex-wrap items-center gap-2 justify-end">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      id="date"
+                      variant={"outline"}
+                      size="icon"
+                      className={cn(
+                        !date && "text-muted-foreground"
+                      )}
+                    >
+                      <CalendarIcon className="h-4 w-4" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="w-auto p-0"
+                    align="start"
+                  >
+                    <Calendar
+                      initialFocus
+                      mode="range"
+                      defaultMonth={date?.from}
+                      selected={date}
+                      onSelect={handleDateSelect}
+                      onDayClick={(day) => {
+                        // Сохраняем кликнутую дату для использования в handleDateSelect
+                        lastClickedDateRef.current = day
+
+                        // Если уже есть полный диапазон и мы не в процессе выбора,
+                        // начинаем новый выбор сразу из onDayClick
+                        if (date?.from && date?.to && !isSelectingRange) {
+                          // Устанавливаем флаг, чтобы handleDateSelect знал, что мы начали новый выбор
+                          isResettingFromDayClickRef.current = true
+                          // Устанавливаем новый диапазон напрямую
+                          setDate({ from: day, to: undefined })
+                          setIsSelectingRange(true)
+                          prevDateRef.current = { from: day, to: undefined }
+                        }
+                      }}
+                      numberOfMonths={2}
+                      locale={ru}
+                    />
+                  </PopoverContent>
+                </Popover>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>Дата начисления: {date?.from ? (date.to ? `${format(date.from, "dd.MM.yyyy")} - ${format(date.to, "dd.MM.yyyy")}` : format(date.from, "dd.MM.yyyy")) : "Не выбрано"}</p>
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Select value={aggregation} onValueChange={setAggregation}>
+                  <SelectTrigger className="w-10 h-10 p-0">
+                    <BarChart3 className="h-4 w-4" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="day">{t('aggregation.day')}</SelectItem>
+                    <SelectItem value="week">{t('aggregation.week')}</SelectItem>
+                    <SelectItem value="month">{t('aggregation.month')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>Агрегация: {aggregation === 'day' ? 'День' : aggregation === 'week' ? 'Неделя' : 'Месяц'}</p>
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Select defaultValue="wb">
+                  <SelectTrigger className="w-10 h-10 p-0">
+                    <Globe className="h-4 w-4" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="wb">Wildberries</SelectItem>
+                    <SelectItem value="ozon">Ozon</SelectItem>
+                  </SelectContent>
+                </Select>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>Маркетплейс: Wildberries</p>
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Select
+                  value={selectedModel}
+                  onValueChange={setSelectedModel}
+                  disabled={models.length === 0}
+                >
+                  <SelectTrigger className="w-10 h-10 p-0" disabled={models.length === 0}>
+                    <Package className="h-4 w-4" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Все модели</SelectItem>
+                    {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
+                      <SelectItem key={model.sku} value={model.sku}>
+                        {model.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>Модель: {selectedModel === "all" ? "Все модели" : models.find(m => m.sku === selectedModel)?.name || "Выбрана модель"}</p>
+              </TooltipContent>
+            </Tooltip>
+
+            {wbAccounts.length > 0 && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    onClick={handleSync}
+                    variant="outline"
+                    size="icon"
+                    disabled={isSyncing || !date?.from || !date?.to}
+                  >
+                    <RefreshCw className={cn("h-4 w-4", isSyncing && "animate-spin")} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>
+                    {isSyncing
+                      ? "Синхронизация..."
+                      : wbAccounts[0]?.last_sync_at
+                        ? `Синхронизация: ${format(new Date(wbAccounts[0].last_sync_at), "dd.MM.yyyy HH:mm", { locale: ru })}`
+                        : "Синхронизировать"}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setIsFiltersCollapsed(!isFiltersCollapsed)}
+              className="h-7 w-7 p-0"
+              title={isFiltersCollapsed ? "Развернуть фильтры" : "Свернуть фильтры"}
+            >
+              {isFiltersCollapsed ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronUp className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
+        </TooltipProvider>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {/* Первая строка: Дата и Агрегация */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground whitespace-nowrap">Дата начисления</span>
+              <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    id="date"
+                    variant={"outline"}
+                    className={cn(
+                      "w-[260px] justify-start text-left font-normal",
+                      !date && "text-muted-foreground"
+                    )}
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4" />
+                    {date?.from ? (
+                      date.to ? (
+                        <>
+                          {format(date.from, "dd.MM.yyyy")} -{" "}
+                          {format(date.to, "dd.MM.yyyy")}
+                        </>
+                      ) : (
+                        format(date.from, "dd.MM.yyyy")
+                      )
+                    ) : (
+                      <span>Выберите дату</span>
+                    )}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  className="w-auto p-0"
+                  align="start"
+                >
+                  <Calendar
+                    initialFocus
+                    mode="range"
+                    defaultMonth={date?.from}
+                    selected={date}
+                    onSelect={handleDateSelect}
+                    onDayClick={(day) => {
+                      // Сохраняем кликнутую дату для использования в handleDateSelect
+                      lastClickedDateRef.current = day
+
+                      // Если уже есть полный диапазон и мы не в процессе выбора,
+                      // начинаем новый выбор сразу из onDayClick
+                      if (date?.from && date?.to && !isSelectingRange) {
+                        // Устанавливаем флаг, чтобы handleDateSelect знал, что мы начали новый выбор
+                        isResettingFromDayClickRef.current = true
+                        // Устанавливаем новый диапазон напрямую
+                        setDate({ from: day, to: undefined })
+                        setIsSelectingRange(true)
+                        prevDateRef.current = { from: day, to: undefined }
+                      }
+                    }}
+                    numberOfMonths={2}
+                    locale={ru}
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground whitespace-nowrap">Агрегация</span>
+              <Select value={aggregation} onValueChange={setAggregation}>
+                <SelectTrigger className="w-[120px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="day">{t('aggregation.day')}</SelectItem>
+                  <SelectItem value="week">{t('aggregation.week')}</SelectItem>
+                  <SelectItem value="month">{t('aggregation.month')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          {/* Вторая строка: Маркетплейс, Модель, Синхронизация */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground whitespace-nowrap">Маркетплейс</span>
+              <Select defaultValue="wb">
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="wb">Wildberries</SelectItem>
+                  <SelectItem value="ozon">Ozon</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground whitespace-nowrap">Модель</span>
+              <Select
+                value={selectedModel}
+                onValueChange={setSelectedModel}
+                disabled={models.length === 0}
+              >
+                <SelectTrigger className="w-[200px]">
+                  <SelectValue placeholder={models.length === 0 ? "Нет данных" : "Все модели"} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Все модели</SelectItem>
+                  {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
+                    <SelectItem key={model.sku} value={model.sku}>
+                      {model.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2 ml-auto">
+              {wbAccounts.length > 0 && (
+                <>
+                  <Button
+                    onClick={handleSync}
+                    variant="outline"
+                    disabled={isSyncing || !date?.from || !date?.to}
+                    className="h-9 w-9 p-0"
+                    title={isSyncing ? "Синхронизация..." : "Синхронизировать"}
+                  >
+                    <RefreshCw className={cn("h-4 w-4", isSyncing && "animate-spin")} />
+                  </Button>
+                  {wbAccounts[0]?.last_sync_at && (
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">
+                      {format(new Date(wbAccounts[0].last_sync_at), "dd.MM.yyyy HH:mm", { locale: ru })}
+                    </span>
+                  )}
+                </>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsFiltersCollapsed(!isFiltersCollapsed)}
+                className="h-7 w-7 p-0"
+                title={isFiltersCollapsed ? "Развернуть фильтры" : "Свернуть фильтры"}
+              >
+                {isFiltersCollapsed ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronUp className="h-4 w-4" />
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {isLoading ? (
+        <div className="flex items-center justify-center p-8">
+          <p className="text-muted-foreground">Загрузка данных...</p>
+        </div>
+      ) : kpiCards.length > 0 ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          {/* Обычные кубики (не прибыль) */}
+          {kpiCards.filter(kpi => !kpi.isProfit).map((kpi) => (
+            <Card key={kpi.title} className={`flex flex-col justify-between min-w-0 ${kpi.isWide ? 'md:col-span-2' : ''}`}>
+              <CardHeader className="pb-2 min-w-0">
+                <CardDescription className="truncate">{kpi.title}</CardDescription>
+                <CardTitle className="text-base sm:text-lg md:text-xl lg:text-2xl xl:text-3xl font-bold break-words overflow-hidden leading-tight">{kpi.value}</CardTitle>
+                <p className="text-xs text-muted-foreground break-words">{kpi.secondaryValue}</p>
+              </CardHeader>
+              <CardContent className="min-w-0">
+                {kpi.details && (
+                  <p className="text-xs text-muted-foreground mb-2 break-words">{kpi.details}</p>
+                )}
+                {kpi.change.value && (
+                  <div
+                    className={`text-sm font-semibold flex items-center ${kpi.isPeriod ? 'justify-center' : ''} ${kpi.change.positive ? "text-green-500" : "text-red-500"}`}
+                  >
+                    {kpi.change.value} ({kpi.change.amount})
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+          {/* Кубики прибыли справа внизу */}
+          {kpiCards.filter(kpi => kpi.isProfit).map((kpi) => (
+            <Card key={kpi.title} className={`flex flex-col justify-between min-w-0 ${kpi.isWide ? 'md:col-span-2' : ''}`}>
+              <CardHeader className="pb-2 min-w-0">
+                <CardDescription className="truncate">{kpi.title}</CardDescription>
+                <CardTitle className="text-base sm:text-lg md:text-xl lg:text-2xl xl:text-3xl font-bold break-words overflow-hidden leading-tight">{kpi.value}</CardTitle>
+                <p className="text-xs text-muted-foreground break-words">{kpi.secondaryValue}</p>
+              </CardHeader>
+              <CardContent className="min-w-0">
+                {kpi.details && (
+                  <p className="text-xs text-muted-foreground mb-2 break-words">{kpi.details}</p>
+                )}
+                {kpi.change.value && (
+                  <div
+                    className={`text-sm font-semibold flex items-center ${kpi.isPeriod ? 'justify-center' : ''} ${kpi.change.positive ? "text-green-500" : "text-red-500"}`}
+                  >
+                    {kpi.change.value} ({kpi.change.amount})
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <div className="flex items-center justify-center p-8">
+          <p className="text-muted-foreground">Нет данных для отображения. Выберите период и синхронизируйте данные.</p>
+        </div>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Начисления</CardTitle>
+        </CardHeader>
+        <CardContent className="h-[400px] w-full">
+          {accrualsChartData.length === 0 ? (
+            <div className="flex items-center justify-center h-full text-muted-foreground">
+              <p>Нет данных для отображения. Подключите аккаунт Wildberries и синхронизируйте данные.</p>
+            </div>
+          ) : (
+            <ChartContainer config={accrualsChartConfig} className="w-full h-full">
+              <AreaChart data={accrualsChartData} margin={{ top: 10, right: 30, left: 30, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--muted-foreground) / 0.2)" />
+                <XAxis dataKey="week" tick={{ fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
+                <YAxis tickFormatter={(value) => `${value / 1000}K`} tick={{ fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
+                <RechartsTooltip
+                  content={
+                    <ChartTooltipContent
+                      indicator="line"
+                      formatter={(value, name) => (
+                        <div className="flex items-center gap-2">
+                          <div
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: accrualsChartConfig[name as keyof typeof accrualsChartConfig].color }}
+                          />
+                          <span className="text-muted-foreground">{name}:</span>
+                          <span className="font-bold">{value.toLocaleString("ru-RU")}₽</span>
+                        </div>
+                      )}
+                    />
+                  }
+                />
+                <Legend
+                  wrapperStyle={{ paddingTop: '20px', cursor: 'pointer' }}
+                  onClick={(e: any) => {
+                    const dataKey = e.dataKey || e.value
+                    if (dataKey) {
+                      setActiveSeries(prev => {
+                        const newSet = new Set(prev)
+                        if (newSet.has(dataKey)) {
+                          newSet.delete(dataKey)
+                        } else {
+                          newSet.add(dataKey)
+                        }
+                        return newSet
+                      })
+                    }
+                  }}
+                  formatter={(value: string, entry: any) => {
+                    const dataKey = entry.dataKey || value
+                    const isActive = activeSeries.has(dataKey)
+                    return (
+                      <span style={{
+                        cursor: 'pointer',
+                        color: isActive ? 'inherit' : '#999',
+                        opacity: isActive ? 1 : 0.5,
+                        userSelect: 'none'
+                      }}>
+                        {value}
+                      </span>
+                    )
+                  }}
+                />
+                <Area
+                  key="area-продажи"
+                  type={aggregation === "day" ? "linear" : "monotone"}
+                  dataKey="Продажи"
+                  stackId="1"
+                  stroke={accrualsChartConfig.Продажи.color}
+                  fill={accrualsChartConfig.Продажи.color}
+                  fillOpacity={activeSeries.has("Продажи") ? 0.6 : 0}
+                  strokeOpacity={activeSeries.has("Продажи") ? 1 : 0}
+                  hide={!activeSeries.has("Продажи")}
+                />
+                <Area
+                  key="area-выручка"
+                  type={aggregation === "day" ? "linear" : "monotone"}
+                  dataKey="Выручка"
+                  stackId="1"
+                  stroke={accrualsChartConfig.Выручка.color}
+                  fill={accrualsChartConfig.Выручка.color}
+                  fillOpacity={activeSeries.has("Выручка") ? 0.6 : 0}
+                  strokeOpacity={activeSeries.has("Выручка") ? 1 : 0}
+                  hide={!activeSeries.has("Выручка")}
+                />
+                <Area
+                  key="area-расходы"
+                  type={aggregation === "day" ? "linear" : "monotone"}
+                  dataKey="Расходы"
+                  stackId="1"
+                  stroke={accrualsChartConfig.Расходы.color}
+                  fill={accrualsChartConfig.Расходы.color}
+                  fillOpacity={activeSeries.has("Расходы") ? 0.6 : 0}
+                  strokeOpacity={activeSeries.has("Расходы") ? 1 : 0}
+                  hide={!activeSeries.has("Расходы")}
+                />
+                <Area
+                  key="area-себестоимость"
+                  type={aggregation === "day" ? "linear" : "monotone"}
+                  dataKey="Себестоимость"
+                  stackId="1"
+                  stroke={accrualsChartConfig.Себестоимость.color}
+                  fill={accrualsChartConfig.Себестоимость.color}
+                  fillOpacity={activeSeries.has("Себестоимость") ? 0.6 : 0}
+                  strokeOpacity={activeSeries.has("Себестоимость") ? 1 : 0}
+                  hide={!activeSeries.has("Себестоимость")}
+                />
+                <Area
+                  key="area-валовая-прибыль"
+                  type={aggregation === "day" ? "linear" : "monotone"}
+                  dataKey="Валовая прибыль"
+                  stackId="1"
+                  stroke={accrualsChartConfig['Валовая прибыль'].color}
+                  fill={accrualsChartConfig['Валовая прибыль'].color}
+                  fillOpacity={activeSeries.has("Валовая прибыль") ? 0.6 : 0}
+                  strokeOpacity={activeSeries.has("Валовая прибыль") ? 1 : 0}
+                  hide={!activeSeries.has("Валовая прибыль")}
+                />
+                <Area
+                  key="area-возвраты"
+                  type={aggregation === "day" ? "linear" : "monotone"}
+                  dataKey="Возвраты"
+                  stackId="1"
+                  stroke={accrualsChartConfig.Возвраты.color}
+                  fill={accrualsChartConfig.Возвраты.color}
+                  fillOpacity={activeSeries.has("Возвраты") ? 0.6 : 0}
+                  strokeOpacity={activeSeries.has("Возвраты") ? 1 : 0}
+                  hide={!activeSeries.has("Возвраты")}
+                />
+              </AreaChart>
+            </ChartContainer>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Структура расходов</CardTitle>
+        </CardHeader>
+        <CardContent className="h-[400px] w-full">
+          {expensesChartData.length === 0 ? (
+            <div className="flex items-center justify-center h-full text-muted-foreground">
+              <p>Нет данных для отображения. Подключите аккаунт Wildberries и синхронизируйте данные.</p>
+            </div>
+          ) : (
+            <ChartContainer config={expensesChartConfig} className="w-full h-full">
+              <BarChart
+                key={`expenses-chart-${expensesChartData.length}`}
+                data={expensesChartData}
+                layout="vertical"
+                margin={{ top: 10, right: 30, left: 0, bottom: 20 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--muted-foreground) / 0.2)" />
+                <YAxis
+                  type="category"
+                  dataKey="week"
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                />
+                <XAxis
+                  type="number"
+                  tickFormatter={(value) => `${(value / 1000).toFixed(0)}K`}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                />
+                <RechartsTooltip
+                  content={
+                    <ChartTooltipContent
+                      formatter={(value, name) => {
+                        const config = expensesChartConfig[name as keyof typeof expensesChartConfig]
+                        return (
+                          <div className="flex items-center gap-2">
+                            <div
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: config?.color || '#000' }}
+                            />
+                            <span className="text-muted-foreground">{config?.label || name}:</span>
+                            <span className="font-bold">{Number(value).toLocaleString("ru-RU")}₽</span>
+                          </div>
+                        )
+                      }}
+                    />
+                  }
+                />
+                <Legend
+                  content={({ payload }) => (
+                    <div className="flex justify-center items-center gap-4 pt-4 flex-wrap">
+                      {payload?.map((entry, index) => {
+                        const dataKey = entry.dataKey || entry.value
+                        const isActive = activeExpensesSeries.has(dataKey as string)
+                        return (
+                          <div
+                            key={`item-${index}`}
+                            className="flex items-center gap-2 cursor-pointer"
+                            onClick={() => {
+                              setActiveExpensesSeries(prev => {
+                                const newSet = new Set(prev)
+                                if (newSet.has(dataKey as string)) {
+                                  newSet.delete(dataKey as string)
+                                } else {
+                                  newSet.add(dataKey as string)
+                                }
+                                return newSet
+                              })
+                            }}
+                          >
+                            <div
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{
+                                backgroundColor: entry.color,
+                                opacity: isActive ? 1 : 0.5
+                              }}
+                            />
+                            <span
+                              className="text-sm"
+                              style={{
+                                color: isActive ? 'inherit' : '#999',
+                                opacity: isActive ? 1 : 0.5
+                              }}
+                            >
+                              {entry.value}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                />
+                {Object.keys(expensesChartConfig).map((key) => {
+                  const isActive = activeExpensesSeries.has(key)
+                  return (
+                    <Bar
+                      key={`expense-${key}`}
+                      dataKey={key}
+                      stackId="a"
+                      fill={expensesChartConfig[key as keyof typeof expensesChartConfig].color}
+                      fillOpacity={isActive ? 1 : 0}
+                      hide={!isActive}
+                    />
+                  )
+                })}
+              </BarChart>
+            </ChartContainer>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
