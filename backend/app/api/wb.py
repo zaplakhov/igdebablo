@@ -14,6 +14,7 @@ from app.api.dependencies import get_current_active_user
 from app.schemas.wb import (
     WBAccountCreate,
     WBAccountResponse,
+    WBAccountCreateResponse,
     SyncRequest,
     SalesDataResponse,
     UnitEconomicsResponse,
@@ -21,26 +22,80 @@ from app.schemas.wb import (
     WBCommissionCreate,
     WBCommissionResponse,
     CommissionSyncResponse,
+    SyncTaskResponse,
 )
 from app.services.wb_service import WBService
 from app.services.commission_service import CommissionService
 from app.models.wb_account import WBAccount
 from app.models.wb_commission import WBCommission
+from app.models.sync_task import SyncTask
 
 router = APIRouter()
 
 
-@router.post("/accounts", response_model=WBAccountResponse, status_code=status.HTTP_201_CREATED)
-async def create_wb_account(
+@router.post("/accounts", response_model=WBAccountCreateResponse, status_code=status.HTTP_201_CREATED)
+async def create_wb_account_with_sync(
     account_data: WBAccountCreate,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Подключение аккаунта Wildberries"""
+    """Создание аккаунта Wildberries с автоматической полной синхронизацией"""
+    from app.tasks.wb_history_sync import sync_wb_full_history
+
     wb_account = await WBService.create_account(
         db, current_user.id, account_data.api_key, account_data.seller_id
     )
-    return wb_account
+
+    sync_task = SyncTask(
+        user_id=current_user.id,
+        wb_account_id=wb_account.id,
+        task_type="full_history",
+        status="pending",
+    )
+    db.add(sync_task)
+    db.commit()
+    db.refresh(sync_task)
+
+    sync_wb_full_history.delay(sync_task.id, wb_account.id)
+
+    return WBAccountCreateResponse(
+        account=wb_account,
+        sync_task_id=sync_task.id
+    )
+
+
+@router.get("/sync-tasks/{task_id}", response_model=SyncTaskResponse)
+async def get_sync_task_status(
+    task_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Получение статуса задачи синхронизации"""
+    task = db.query(SyncTask).filter(
+        SyncTask.id == task_id,
+        SyncTask.user_id == current_user.id
+    ).first()
+
+    if not task:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Задача не найдена"
+        )
+
+    return task
+
+
+@router.get("/sync-tasks", response_model=List[SyncTaskResponse])
+async def get_sync_tasks(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Получение всех задач синхронизации пользователя"""
+    tasks = db.query(SyncTask).filter(
+        SyncTask.user_id == current_user.id
+    ).order_by(SyncTask.created_at.desc()).limit(10).all()
+
+    return tasks
 
 
 @router.get("/accounts", response_model=List[WBAccountResponse])

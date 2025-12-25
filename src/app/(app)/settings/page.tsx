@@ -12,8 +12,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Upload, MessageSquare, Lock, Copy, Check, ExternalLink } from "lucide-react"
+import { Progress } from "@/components/ui/progress"
 import * as React from "react"
-import { api, WBAccount, User } from "@/lib/api"
+import { api, WBAccount, User, WBAccountCreateResponse, SyncTask } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
@@ -54,6 +55,8 @@ export default function SettingsPage() {
   const [csvFile, setCsvFile] = React.useState<File | null>(null)
   const [lastCostPriceUpload, setLastCostPriceUpload] = React.useState<Date | null>(null)
   const [lastCostPriceFileName, setLastCostPriceFileName] = React.useState<string | null>(null)
+  const [syncTask, setSyncTask] = React.useState<SyncTask | null>(null)
+  const [isPolling, setIsPolling] = React.useState(false)
 
   // Профиль
   const [email, setEmail] = React.useState("")
@@ -228,14 +231,16 @@ export default function SettingsPage() {
 
     setIsLoading(true)
     try {
-      await api.wb.createAccount(wbApiKey)
-      toast({
-        title: t('common.success'),
-        description: "Аккаунт Wildberries подключен",
-      })
+      const result = await api.wb.createAccount(wbApiKey)
+      setSyncTask({ id: result.sync_task_id, status: 'pending', progress: 0, message: 'Подготовка...', date_from: null, date_to: null, records_imported: 0, total_records: 0, error_message: null })
+      pollSyncTask(result.sync_task_id)
       setWbApiKey("")
       const accounts = await api.wb.getAccounts()
       setWbAccounts(accounts)
+      toast({
+        title: t('common.success'),
+        description: "Аккаунт Wildberries подключен. Начинается загрузка истории...",
+      })
     } catch (error: any) {
       toast({
         title: t('common.error'),
@@ -245,6 +250,39 @@ export default function SettingsPage() {
     } finally {
       setIsLoading(false)
     }
+  }
+
+  const pollSyncTask = (taskId: number) => {
+    if (isPolling) return
+    setIsPolling(true)
+
+    const pollInterval = setInterval(async () => {
+      try {
+        const task = await api.wb.getSyncTask(taskId)
+        setSyncTask(task)
+
+        if (task.status === 'completed') {
+          clearInterval(pollInterval)
+          setIsPolling(false)
+          toast({
+            title: t('common.success'),
+            description: `Загружено ${task.records_imported.toLocaleString()} записей истории продаж`,
+          })
+          setSyncTask(null)
+        } else if (task.status === 'failed') {
+          clearInterval(pollInterval)
+          setIsPolling(false)
+          toast({
+            title: t('common.error'),
+            description: task.error_message || 'Не удалось загрузить историю',
+            variant: "destructive",
+          })
+          setSyncTask(null)
+        }
+      } catch (error) {
+        console.error('Ошибка при проверке статуса задачи:', error)
+      }
+    }, 3000)
   }
 
   const handleUploadCSV = async () => {
@@ -671,6 +709,32 @@ export default function SettingsPage() {
               </Button>
             </CardFooter>
           </Card>
+
+          {syncTask && (
+            <Card>
+              <CardContent className="pt-6">
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3">
+                    <div className="h-4 w-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                    <div>
+                      <p className="font-medium">{syncTask.message || 'Загрузка данных...'}</p>
+                      {syncTask.status === 'running' && (
+                        <p className="text-sm text-muted-foreground">
+                          Загружено {syncTask.records_imported.toLocaleString()} записей
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <Progress value={syncTask.progress} className="h-2" />
+                  {syncTask.status === 'running' && syncTask.date_from && syncTask.date_to && (
+                    <p className="text-xs text-muted-foreground">
+                      Период: {new Date(syncTask.date_from).toLocaleDateString('ru-RU')} - {new Date(syncTask.date_to).toLocaleDateString('ru-RU')}
+                    </p>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader>

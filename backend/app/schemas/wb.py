@@ -122,3 +122,22 @@ class CommissionSyncResponse(BaseModel):
     """Схема ответа при синхронизации комиссий"""
     updated_count: int
     message: str
+
+
+class SyncTaskResponse(BaseModel):
+    """Схема ответа для задачи синхронизации"""
+    id: int
+    status: str
+    progress: int
+    message: Optional[str] = None
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    records_imported: int
+    total_records: int
+    error_message: Optional[str] = None
+
+
+class WBAccountCreateResponse(BaseModel):
+    """Схема ответа при создании аккаунта с задачей синхронизации"""
+    account: WBAccountResponse
+    sync_task_id: int

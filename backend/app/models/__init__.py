@@ -12,6 +12,7 @@ from app.models.shop import Shop
 from app.models.wb_sales_report import WBSalesReport
 from app.models.wb_storage import WBStorage
 from app.models.wb_commission import WBCommission
+from app.models.sync_task import SyncTask
 
 __all__ = [
     "User",
@@ -26,5 +27,6 @@ __all__ = [
     "WBSalesReport",
     "WBStorage",
     "WBCommission",
+    "SyncTask",
 ]
 
