@@ -67,7 +67,7 @@ const translations: Record<Language, Record<string, string>> = {
     "settings.connected": "Подключен",
     "settings.sync": "Синхронизация",
     "settings.costPrice": "Себестоимость товаров",
-    "settings.costPriceDescription": "Загрузите CSV файл с себестоимостью для каждого из ваших товаров",
+    "settings.costPriceDescription": "Загрузите CSV файл с колонками: SKU, CostPrice",
     "settings.uploadCsv": "Загрузить CSV файл",
     "settings.csvFormat": "Файл должен быть в формате CSV с колонками: SKU, CostPrice",
     "settings.fileSelected": "Выбран файл",

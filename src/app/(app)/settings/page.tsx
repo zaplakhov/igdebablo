@@ -695,7 +695,7 @@ export default function SettingsPage() {
         </TabsContent>
 
         {/* Вкладка Wildberries */}
-        <TabsContent value="wildberries" className="space-y-4">
+        <TabsContent value="wildberries" className="!mt-4 space-y-4">
           <Card>
             <CardHeader>
               <CardTitle>{t('settings.wbApi')}</CardTitle>
@@ -860,7 +860,6 @@ export default function SettingsPage() {
             <CardContent>
               <div className="grid w-full max-w-lg items-center gap-4">
                 <div className="grid w-full items-center gap-2">
-                  <Label htmlFor="csv-upload">{t('settings.uploadCsv')}</Label>
                   <div className="flex items-center gap-3">
                     <Input
                       id="csv-upload"
@@ -871,9 +870,6 @@ export default function SettingsPage() {
                       disabled={isLoading}
                     />
                   </div>
-                  <p className="text-sm text-muted-foreground">
-                    {t('settings.csvFormat')}
-                  </p>
                   {csvFile && (
                     <p className="text-sm text-green-600">
                       {t('settings.fileSelected')}: {csvFile.name}
@@ -884,14 +880,15 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between p-3 border rounded-lg">
                     <div>
                       {lastCostPriceFileName ? (
-                        <p className="text-sm text-green-600 font-medium">
-                          Загружен файл: {lastCostPriceFileName}
+                        <p className="text-sm">
+                          <span className="font-medium">Файл </span>
+                          <span className="text-green-600 font-medium">{lastCostPriceFileName}</span>
                         </p>
                       ) : (
                         <p className="font-medium">Себестоимость</p>
                       )}
                       <p className="text-sm text-muted-foreground">
-                        Загружено: {lastCostPriceUpload.toLocaleDateString("ru-RU")} • {lastCostPriceUpload.toLocaleTimeString("ru-RU", { hour: '2-digit', minute: '2-digit' })}
+                        Загружено: {lastCostPriceUpload.toLocaleDateString("ru-RU")}, {lastCostPriceUpload.toLocaleTimeString("ru-RU", { hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
                   </div>
