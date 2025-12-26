@@ -1693,7 +1693,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <Card>
+      <Card className="mt-4">
         <CardHeader>
           <CardTitle>Начисления</CardTitle>
         </CardHeader>
@@ -1828,7 +1828,7 @@ export default function DashboardPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="mt-4">
         <CardHeader>
           <CardTitle>Структура расходов</CardTitle>
         </CardHeader>
