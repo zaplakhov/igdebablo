@@ -744,8 +744,9 @@ class WBService:
 
         # Добавляем расходы на рекламу из WBAdvertStats к общим расходам
         total_expenses += total_advertising_from_stats
-        logger.info(f"WB KPI: Добавлены расходы на рекламу из WBAdvertStats: {total_advertising_from_stats}. "
-                   f"Общие расходы: {total_expenses}")
+        logger.info(f"WB KPI: Период {date_from} - {date_to}. "
+                   f"Добавлены расходы на рекламу из WBAdvertStats: {total_advertising_from_stats}. "
+                   f"Расходы за период: {total_expenses}")
         
         # Валовая прибыль = Выручка - Все расходы
         # Это самая простая и правильная формула

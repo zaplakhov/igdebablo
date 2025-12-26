@@ -3,7 +3,7 @@
 import * as React from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
-import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package } from "lucide-react"
+import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package, RefreshCw } from "lucide-react"
 import { DateRange } from "react-day-picker"
 import {
   AreaChart,
@@ -127,6 +127,10 @@ export default function DashboardPage() {
   const isResettingFromDayClickRef = React.useRef<boolean>(false)
   // Флаг для отслеживания, что мы загрузили состояния из localStorage
   const hasLoadedFromStorageRef = React.useRef<boolean>(false)
+  // Ref для хранения времени последнего обновления данных
+  const lastUpdateTimeRef = React.useRef<number>(Date.now())
+  // Флаг для отслеживания процесса обновления
+  const [isRefreshing, setIsRefreshing] = React.useState(false)
 
   // Загрузка сохраненных состояний из localStorage
   React.useEffect(() => {
@@ -408,6 +412,8 @@ export default function DashboardPage() {
           dates: sales.slice(0, 5).map(s => s.sale_dt)
         })
         setSalesData(sales)
+        // Обновляем время последнего обновления
+        lastUpdateTimeRef.current = Date.now()
 
         // Извлекаем уникальные модели работы (FBO/FBS)
         const uniqueModels = new Set<string>()
@@ -455,16 +461,18 @@ export default function DashboardPage() {
 
         // Загружаем данные за текущий период
         const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
-        console.log("KPI загружены для периода:", { 
-          dateFrom, 
-          dateTo, 
+        console.log("KPI загружены для периода:", {
+          dateFrom,
+          dateTo,
           accountId,
           deliveryType,
-          sales: data.sales, 
-          revenue: data.revenue, 
-          expenses: data.expenses 
+          sales: data.sales,
+          revenue: data.revenue,
+          expenses: data.expenses
         })
         setKpis(data)
+        // Обновляем время последнего обновления
+        lastUpdateTimeRef.current = Date.now()
 
         // Если данных нет, показываем подсказку о синхронизации
         if (data.sales === 0 && data.revenue === 0 && data.expenses === 0) {
@@ -523,6 +531,96 @@ export default function DashboardPage() {
 
     loadData()
   }, [date, selectedAccount, selectedModel, toast])
+
+  // Функция для перезагрузки всех данных
+  const refreshData = React.useCallback(async () => {
+    if (!date?.from || !date?.to) return
+
+    setIsRefreshing(true)
+    try {
+      const dateFrom = format(date.from!, "yyyy-MM-dd")
+      const dateTo = format(date.to!, "yyyy-MM-dd")
+      const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
+      const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+
+      // Загружаем KPI и продажи параллельно
+      const [kpiData, sales] = await Promise.all([
+        api.wb.getDashboardKPIs(dateFrom, dateTo, accountId),
+        api.wb.getSales({
+          date_from: dateFrom,
+          date_to: dateTo,
+          wb_account_id: accountId,
+        })
+      ])
+
+      // Фильтруем продажи по delivery_type на клиенте, если нужно
+      const filteredSales = deliveryType
+        ? sales.filter(sale => sale.delivery_type === deliveryType)
+        : sales
+
+      console.log("Обновление данных через refreshData:", {
+        kpiData,
+        advertising: kpiData?.advertising,
+        expenses: kpiData?.expenses,
+        salesCount: filteredSales.length
+      })
+      
+      setKpis(kpiData)
+      setSalesData(filteredSales)
+
+      // Загружаем данные за предыдущий период для сравнения
+      const periodDays = Math.ceil((date.to!.getTime() - date.from!.getTime()) / (1000 * 60 * 60 * 24)) + 1
+      const prevDateTo = new Date(date.from!)
+      prevDateTo.setDate(prevDateTo.getDate() - 1)
+      const prevDateFrom = new Date(date.from!)
+      prevDateFrom.setDate(prevDateFrom.getDate() - periodDays)
+
+      try {
+        const prevData = await api.wb.getDashboardKPIs(
+          format(prevDateFrom, "yyyy-MM-dd"),
+          format(prevDateTo, "yyyy-MM-dd"),
+          accountId
+        )
+        setPrevKpis(prevData)
+      } catch (error) {
+        console.error("Ошибка загрузки предыдущего периода:", error)
+        setPrevKpis(null)
+      }
+
+      // Обновляем время последнего обновления
+      lastUpdateTimeRef.current = Date.now()
+
+      toast({
+        title: "Данные обновлены",
+        description: "KPI и графики обновлены с последними данными",
+        variant: "default",
+        duration: 2000,
+      })
+    } catch (error: any) {
+      console.error("Ошибка обновления данных:", error)
+      toast({
+        title: "Ошибка обновления",
+        description: error.message || "Не удалось обновить данные",
+        variant: "destructive",
+      })
+    } finally {
+      setIsRefreshing(false)
+    }
+  }, [date, selectedAccount, selectedModel, toast])
+
+  // Автоматическое обновление при фокусе на вкладку (если прошло более 30 секунд)
+  React.useEffect(() => {
+    const handleFocus = () => {
+      const timeSinceLastUpdate = Date.now() - lastUpdateTimeRef.current
+      // Обновляем только если прошло более 30 секунд с последнего обновления
+      if (timeSinceLastUpdate > 30000) {
+        refreshData()
+      }
+    }
+
+    window.addEventListener('focus', handleFocus)
+    return () => window.removeEventListener('focus', handleFocus)
+  }, [refreshData])
 
   // Формирование данных для графиков на основе salesData
   React.useEffect(() => {
@@ -602,9 +700,47 @@ export default function DashboardPage() {
         const day = saleDate.getDay()
         const diff = saleDate.getDate() - day + (day === 0 ? -6 : 1)
         weekStart.setDate(diff)
+        weekStart.setHours(0, 0, 0, 0)
+        // Вычисляем конец недели (воскресенье)
+        const weekEnd = new Date(weekStart)
+        weekEnd.setDate(weekStart.getDate() + 6)
+        weekEnd.setHours(23, 59, 59, 999)
+
+        // Фильтруем: включаем только те недели, которые пересекаются с выбранным интервалом
+        if (date?.from && date?.to) {
+          const dateFrom = new Date(date.from)
+          dateFrom.setHours(0, 0, 0, 0)
+          const dateTo = new Date(date.to)
+          dateTo.setHours(23, 59, 59, 999)
+
+          // Проверяем пересечение: неделя пересекается с интервалом, если
+          // weekStart <= dateTo && weekEnd >= dateFrom
+          if (weekStart > dateTo || weekEnd < dateFrom) {
+            return // Пропускаем эту запись, так как неделя не пересекается с выбранным интервалом
+          }
+        }
+
+        // Формат: только дата начала недели (старый формат)
         groupKey = format(weekStart, "dd.MM", { locale: ru })
       } else {
         // Группировка по месяцам
+        const saleMonth = new Date(saleDate.getFullYear(), saleDate.getMonth(), 1)
+        const saleMonthEnd = new Date(saleDate.getFullYear(), saleDate.getMonth() + 1, 0, 23, 59, 59, 999)
+
+        // Фильтруем: включаем только те месяцы, которые пересекаются с выбранным интервалом
+        if (date?.from && date?.to) {
+          const dateFrom = new Date(date.from)
+          dateFrom.setHours(0, 0, 0, 0)
+          const dateTo = new Date(date.to)
+          dateTo.setHours(23, 59, 59, 999)
+
+          // Проверяем пересечение: месяц пересекается с интервалом, если
+          // saleMonth <= dateTo && saleMonthEnd >= dateFrom
+          if (saleMonth > dateTo || saleMonthEnd < dateFrom) {
+            return // Пропускаем эту запись, так как месяц не пересекается с выбранным интервалом
+          }
+        }
+
         groupKey = format(saleDate, "MM.yyyy", { locale: ru })
       }
 
@@ -685,8 +821,14 @@ export default function DashboardPage() {
           const [monthB, yearB] = b.week.split('.').map(Number)
           if (yearA !== yearB) return yearA - yearB
           return monthA - monthB
+        } else if (aggregation === "week") {
+          // Для недель сортируем по дате начала недели
+          const [dayA, monthA] = a.week.split('.').map(Number)
+          const [dayB, monthB] = b.week.split('.').map(Number)
+          if (monthA !== monthB) return monthA - monthB
+          return dayA - dayB
         } else {
-          // Для дней и недель сортируем по дате
+          // Для дней сортируем по дате
           const [dayA, monthA] = a.week.split('.').map(Number)
           const [dayB, monthB] = b.week.split('.').map(Number)
           if (monthA !== monthB) return monthA - monthB
@@ -716,6 +858,106 @@ export default function DashboardPage() {
         }
         return {
           week: day,
+          "Продажи": 0,
+          "Выручка": 0,
+          "Расходы": 0,
+          "Себестоимость": 0,
+          "Валовая прибыль": 0,
+          "Возвраты": 0,
+        }
+      })
+    }
+
+    // Если агрегация по неделям, заполняем пропущенные недели нулями в выбранном интервале
+    if (aggregation === "week" && date?.from && date?.to) {
+      const allWeeks: string[] = []
+      const dateFrom = new Date(date.from)
+      dateFrom.setHours(0, 0, 0, 0)
+      const dateTo = new Date(date.to)
+      dateTo.setHours(23, 59, 59, 999)
+
+      // Находим начало первой недели, которая пересекается с интервалом
+      let currentWeekStart = new Date(dateFrom)
+      const day = currentWeekStart.getDay()
+      const diff = currentWeekStart.getDate() - day + (day === 0 ? -6 : 1)
+      currentWeekStart.setDate(diff)
+      currentWeekStart.setHours(0, 0, 0, 0)
+
+      // Генерируем все недели, которые пересекаются с выбранным интервалом
+      while (currentWeekStart <= dateTo) {
+        const weekEnd = new Date(currentWeekStart)
+        weekEnd.setDate(currentWeekStart.getDate() + 6)
+        weekEnd.setHours(23, 59, 59, 999)
+
+        // Включаем неделю только если она пересекается с интервалом
+        if (currentWeekStart <= dateTo && weekEnd >= dateFrom) {
+          // Формат: только дата начала недели (старый формат)
+          const weekKey = format(currentWeekStart, "dd.MM", { locale: ru })
+          allWeeks.push(weekKey)
+        }
+
+        // Переходим к следующей неделе
+        currentWeekStart.setDate(currentWeekStart.getDate() + 7)
+      }
+
+      // Создаем мапу существующих данных
+      const dataMap = new Map(accrualsData.map(item => [item.week, item]))
+
+      // Заполняем пропущенные недели нулями
+      accrualsData = allWeeks.map(week => {
+        const existing = dataMap.get(week)
+        if (existing) {
+          return existing
+        }
+        return {
+          week: week,
+          "Продажи": 0,
+          "Выручка": 0,
+          "Расходы": 0,
+          "Себестоимость": 0,
+          "Валовая прибыль": 0,
+          "Возвраты": 0,
+        }
+      })
+    }
+
+    // Если агрегация по месяцам, заполняем пропущенные месяцы нулями в выбранном интервале
+    if (aggregation === "month" && date?.from && date?.to) {
+      const allMonths: string[] = []
+      const dateFrom = new Date(date.from)
+      dateFrom.setHours(0, 0, 0, 0)
+      const dateTo = new Date(date.to)
+      dateTo.setHours(23, 59, 59, 999)
+
+      // Находим первый месяц, который пересекается с интервалом
+      let currentMonth = new Date(dateFrom.getFullYear(), dateFrom.getMonth(), 1)
+      currentMonth.setHours(0, 0, 0, 0)
+
+      // Генерируем все месяцы, которые пересекаются с выбранным интервалом
+      while (currentMonth <= dateTo) {
+        const monthEnd = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0, 23, 59, 59, 999)
+
+        // Включаем месяц только если он пересекается с интервалом
+        if (currentMonth <= dateTo && monthEnd >= dateFrom) {
+          const monthKey = format(currentMonth, "MM.yyyy", { locale: ru })
+          allMonths.push(monthKey)
+        }
+
+        // Переходим к следующему месяцу
+        currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1)
+      }
+
+      // Создаем мапу существующих данных
+      const dataMap = new Map(accrualsData.map(item => [item.week, item]))
+
+      // Заполняем пропущенные месяцы нулями
+      accrualsData = allMonths.map(month => {
+        const existing = dataMap.get(month)
+        if (existing) {
+          return existing
+        }
+        return {
+          week: month,
           "Продажи": 0,
           "Выручка": 0,
           "Расходы": 0,
@@ -804,9 +1046,47 @@ export default function DashboardPage() {
         const day = saleDate.getDay()
         const diff = saleDate.getDate() - day + (day === 0 ? -6 : 1)
         weekStart.setDate(diff)
+        weekStart.setHours(0, 0, 0, 0)
+        // Вычисляем конец недели (воскресенье)
+        const weekEnd = new Date(weekStart)
+        weekEnd.setDate(weekStart.getDate() + 6)
+        weekEnd.setHours(23, 59, 59, 999)
+
+        // Фильтруем: включаем только те недели, которые пересекаются с выбранным интервалом
+        if (date?.from && date?.to) {
+          const dateFrom = new Date(date.from)
+          dateFrom.setHours(0, 0, 0, 0)
+          const dateTo = new Date(date.to)
+          dateTo.setHours(23, 59, 59, 999)
+
+          // Проверяем пересечение: неделя пересекается с интервалом, если
+          // weekStart <= dateTo && weekEnd >= dateFrom
+          if (weekStart > dateTo || weekEnd < dateFrom) {
+            return // Пропускаем эту запись, так как неделя не пересекается с выбранным интервалом
+          }
+        }
+
+        // Формат: только дата начала недели (старый формат)
         groupKey = format(weekStart, "dd.MM", { locale: ru })
       } else {
         // Группировка по месяцам
+        const saleMonth = new Date(saleDate.getFullYear(), saleDate.getMonth(), 1)
+        const saleMonthEnd = new Date(saleDate.getFullYear(), saleDate.getMonth() + 1, 0, 23, 59, 59, 999)
+
+        // Фильтруем: включаем только те месяцы, которые пересекаются с выбранным интервалом
+        if (date?.from && date?.to) {
+          const dateFrom = new Date(date.from)
+          dateFrom.setHours(0, 0, 0, 0)
+          const dateTo = new Date(date.to)
+          dateTo.setHours(23, 59, 59, 999)
+
+          // Проверяем пересечение: месяц пересекается с интервалом, если
+          // saleMonth <= dateTo && saleMonthEnd >= dateFrom
+          if (saleMonth > dateTo || saleMonthEnd < dateFrom) {
+            return // Пропускаем эту запись, так как месяц не пересекается с выбранным интервалом
+          }
+        }
+
         groupKey = format(saleDate, "MM.yyyy", { locale: ru })
       }
 
@@ -873,12 +1153,12 @@ export default function DashboardPage() {
     if (expensesGroupedData.size > 0) {
       // Получаем расходы на рекламу из KPI (из WBAdvertStats)
       const totalAdvertisingFromStats = kpis ? Number(kpis.advertising) || 0 : 0
-      
+
       // Вычисляем общую выручку по периодам для пропорционального распределения рекламы
       // Используем вычисленный accrualsData для более точного расчета
       let totalRevenueByPeriod = 0
       const revenueByPeriod = new Map<string, number>()
-      
+
       if (accrualsData.length > 0) {
         // Используем данные из графика начислений для более точного расчета
         accrualsData.forEach(item => {
@@ -890,13 +1170,13 @@ export default function DashboardPage() {
       } else {
         // Приблизительная выручка = себестоимость + комиссия + логистика + хранение + эквайринг + штрафы
         expensesGroupedData.forEach((data, key) => {
-          const periodRevenue = data.costPrice + data.commission + data.logistics + data.delivery + 
-                                data.storage + data.acquiring + data.penalty
+          const periodRevenue = data.costPrice + data.commission + data.logistics + data.delivery +
+            data.storage + data.acquiring + data.penalty
           revenueByPeriod.set(key, periodRevenue)
           totalRevenueByPeriod += periodRevenue
         })
       }
-      
+
       // Преобразуем в массив для графика структуры расходов
       let expensesData = Array.from(expensesGroupedData.entries())
         .map(([key, data]) => {
@@ -906,11 +1186,11 @@ export default function DashboardPage() {
           const storage = Math.round(data.storage)
           const acquiring = Math.round(data.acquiring)
           const penalty = Math.round(data.penalty)
-          
+
           // Добавляем расходы на рекламу из WBAdvertStats пропорционально выручке периода
           const advertisingFromSales = Math.round(data.advertising) // Из SalesData (старые данные)
           let advertisingFromStats = 0
-          
+
           if (totalAdvertisingFromStats > 0) {
             if (totalRevenueByPeriod > 0) {
               // Используем выручку из revenueByPeriod если доступна, иначе вычисляем из данных
@@ -922,7 +1202,7 @@ export default function DashboardPage() {
               advertisingFromStats = Math.round(totalAdvertisingFromStats / expensesGroupedData.size)
             }
           }
-          
+
           const advertising = advertisingFromSales + advertisingFromStats
 
           return {
@@ -943,8 +1223,14 @@ export default function DashboardPage() {
             const [monthB, yearB] = b.week.split('.').map(Number)
             if (yearA !== yearB) return yearA - yearB
             return monthA - monthB
+          } else if (aggregation === "week") {
+            // Для недель сортируем по дате начала недели
+            const [dayA, monthA] = a.week.split('.').map(Number)
+            const [dayB, monthB] = b.week.split('.').map(Number)
+            if (monthA !== monthB) return monthA - monthB
+            return dayA - dayB
           } else {
-            // Для дней и недель сортируем по дате
+            // Для дней сортируем по дате
             const [dayA, monthA] = a.week.split('.').map(Number)
             const [dayB, monthB] = b.week.split('.').map(Number)
             if (monthA !== monthB) return monthA - monthB
@@ -974,6 +1260,108 @@ export default function DashboardPage() {
           }
           return {
             week: day,
+            "Себестоимость": 0,
+            "Логистика": 0,
+            "Комиссии": 0,
+            "Хранение": 0,
+            "Реклама": 0,
+            "Эквайринг": 0,
+            "Штрафы": 0,
+          }
+        })
+      }
+
+      // Если агрегация по неделям, заполняем пропущенные недели нулями в выбранном интервале
+      if (aggregation === "week" && date?.from && date?.to) {
+        const allWeeks: string[] = []
+        const dateFrom = new Date(date.from)
+        dateFrom.setHours(0, 0, 0, 0)
+        const dateTo = new Date(date.to)
+        dateTo.setHours(23, 59, 59, 999)
+
+        // Находим начало первой недели, которая пересекается с интервалом
+        let currentWeekStart = new Date(dateFrom)
+        const day = currentWeekStart.getDay()
+        const diff = currentWeekStart.getDate() - day + (day === 0 ? -6 : 1)
+        currentWeekStart.setDate(diff)
+        currentWeekStart.setHours(0, 0, 0, 0)
+
+        // Генерируем все недели, которые пересекаются с выбранным интервалом
+        while (currentWeekStart <= dateTo) {
+          const weekEnd = new Date(currentWeekStart)
+          weekEnd.setDate(currentWeekStart.getDate() + 6)
+          weekEnd.setHours(23, 59, 59, 999)
+
+          // Включаем неделю только если она пересекается с интервалом
+          if (currentWeekStart <= dateTo && weekEnd >= dateFrom) {
+            // Формат: только дата начала недели (старый формат)
+            const weekKey = format(currentWeekStart, "dd.MM", { locale: ru })
+            allWeeks.push(weekKey)
+          }
+
+          // Переходим к следующей неделе
+          currentWeekStart.setDate(currentWeekStart.getDate() + 7)
+        }
+
+        // Создаем мапу существующих данных
+        const dataMap = new Map(expensesData.map(item => [item.week, item]))
+
+        // Заполняем пропущенные недели нулями
+        expensesData = allWeeks.map(week => {
+          const existing = dataMap.get(week)
+          if (existing) {
+            return existing
+          }
+          return {
+            week: week,
+            "Себестоимость": 0,
+            "Логистика": 0,
+            "Комиссии": 0,
+            "Хранение": 0,
+            "Реклама": 0,
+            "Эквайринг": 0,
+            "Штрафы": 0,
+          }
+        })
+      }
+
+      // Если агрегация по месяцам, заполняем пропущенные месяцы нулями в выбранном интервале
+      if (aggregation === "month" && date?.from && date?.to) {
+        const allMonths: string[] = []
+        const dateFrom = new Date(date.from)
+        dateFrom.setHours(0, 0, 0, 0)
+        const dateTo = new Date(date.to)
+        dateTo.setHours(23, 59, 59, 999)
+
+        // Находим первый месяц, который пересекается с интервалом
+        let currentMonth = new Date(dateFrom.getFullYear(), dateFrom.getMonth(), 1)
+        currentMonth.setHours(0, 0, 0, 0)
+
+        // Генерируем все месяцы, которые пересекаются с выбранным интервалом
+        while (currentMonth <= dateTo) {
+          const monthEnd = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0, 23, 59, 59, 999)
+
+          // Включаем месяц только если он пересекается с интервалом
+          if (currentMonth <= dateTo && monthEnd >= dateFrom) {
+            const monthKey = format(currentMonth, "MM.yyyy", { locale: ru })
+            allMonths.push(monthKey)
+          }
+
+          // Переходим к следующему месяцу
+          currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1)
+        }
+
+        // Создаем мапу существующих данных
+        const dataMap = new Map(expensesData.map(item => [item.week, item]))
+
+        // Заполняем пропущенные месяцы нулями
+        expensesData = allMonths.map(month => {
+          const existing = dataMap.get(month)
+          if (existing) {
+            return existing
+          }
+          return {
+            week: month,
             "Себестоимость": 0,
             "Логистика": 0,
             "Комиссии": 0,
@@ -1049,7 +1437,68 @@ export default function DashboardPage() {
     const returns = kpis ? Number(kpis.returns) || 0 : 0
     const returns_percent = kpis ? Number(kpis.returns_percent) || 0 : 0
     const returns_quantity = kpis ? Number(kpis.returns_quantity) || 0 : 0
-    const advertising = kpis ? Number(kpis.advertising) || 0 : 0  // Расходы на рекламу из WBAdvertStats
+
+    // Вычисляем общую сумму рекламы: из SalesData + из WBAdvertStats (как в графике)
+    const advertisingFromStats = kpis ? Number(kpis.advertising) || 0 : 0  // Расходы на рекламу из WBAdvertStats
+    // Суммируем рекламу из SalesData за выбранный период (используем ту же логику фильтрации, что и в графике)
+    let advertisingFromSales = 0
+    
+    console.log("Расчет рекламы для KPI карточки:", {
+      advertisingFromStats,
+      kpis: kpis ? { ...kpis, advertising: (kpis as any).advertising } : null,
+      salesDataLength: salesData.length
+    })
+    if (date?.from && date?.to && salesData.length > 0) {
+      const dateFrom = date.from.getTime()
+      const dateTo = date.to.getTime() + 24 * 60 * 60 * 1000 - 1
+
+      // Используем ту же логику фильтрации дубликатов, что и в графике расходов
+      const uniqueSalesDataMap = new Map<string, SalesData>()
+
+      salesData.forEach(sale => {
+        if (!sale.nm_id || sale.nm_id.trim() === "") return
+
+        const saleDate = new Date(sale.sale_dt).getTime()
+        if (saleDate >= dateFrom && saleDate <= dateTo) {
+          const opType = sale.operation_type
+          const isSale = opType === 'sale'
+          const isLogisticsDelivery = opType === 'logistics_delivery'
+
+          // Пропускаем возвраты (как в графике расходов)
+          if (opType === 'return') return
+
+          // Используем тот же ключ, что и в графике расходов
+          const recordKey = isSale || isLogisticsDelivery
+            ? `${sale.nm_id}_${sale.sale_dt}_${opType}`
+            : `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+          const salePrice = Number(sale.price) || 0
+
+          // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
+          if (uniqueSalesDataMap.has(recordKey)) {
+            const existing = uniqueSalesDataMap.get(recordKey)!
+            const existingPrice = Number(existing.price) || 0
+            if (salePrice > existingPrice) {
+              uniqueSalesDataMap.set(recordKey, sale)
+            }
+          } else {
+            uniqueSalesDataMap.set(recordKey, sale)
+          }
+        }
+      })
+
+      // Суммируем рекламу из уникальных записей
+      uniqueSalesDataMap.forEach(sale => {
+        advertisingFromSales += Number((sale as any).advertising) || 0
+      })
+    }
+    const advertising = advertisingFromSales + advertisingFromStats  // Общая сумма рекламы
+    
+    console.log("Итоговая реклама для карточки:", {
+      advertisingFromSales,
+      advertisingFromStats,
+      advertising,
+      total: advertising.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    })
 
     // Расчет метрик из salesData (уже отфильтрованного по датам)
     // Дополнительно фильтруем по выбранному периоду для безопасности
@@ -1367,6 +1816,24 @@ export default function DashboardPage() {
               </TooltipContent>
             </Tooltip>
 
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={refreshData}
+                  disabled={isRefreshing || !date?.from || !date?.to}
+                  className="h-7 w-7 p-0"
+                  title="Обновить данные"
+                >
+                  <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>Обновить данные</p>
+              </TooltipContent>
+            </Tooltip>
+
             <Button
               variant="ghost"
               size="sm"
@@ -1478,6 +1945,23 @@ export default function DashboardPage() {
               </Select>
             </div>
             <div className="flex items-center gap-2 ml-auto">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={refreshData}
+                    disabled={isRefreshing || !date?.from || !date?.to}
+                    className="h-7 w-7 p-0"
+                    title="Обновить данные"
+                  >
+                    <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>Обновить данные</p>
+                </TooltipContent>
+              </Tooltip>
               <Button
                 variant="ghost"
                 size="sm"
@@ -1565,7 +2049,13 @@ export default function DashboardPage() {
             <ChartContainer config={accrualsChartConfig} className="w-full h-full">
               <AreaChart data={accrualsChartData} margin={{ top: 10, right: 30, left: 30, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--muted-foreground) / 0.2)" />
-                <XAxis dataKey="week" tick={{ fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
+                <XAxis
+                  dataKey="week"
+                  tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={aggregation === "day" ? 0 : aggregation === "week" ? 0 : "preserveStartEnd"}
+                />
                 <YAxis tickFormatter={(value) => `${value / 1000}K`} tick={{ fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
                 <RechartsTooltip
                   content={
@@ -1710,7 +2200,8 @@ export default function DashboardPage() {
                   dataKey="week"
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                  tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+                  width={80}
                 />
                 <XAxis
                   type="number"
