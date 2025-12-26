@@ -28,6 +28,7 @@ class User(Base):
     shops = relationship("Shop", back_populates="user")
     cost_prices = relationship("CostPrice", back_populates="user")
     sales_data = relationship("SalesData", back_populates="user")
+    wb_advert_stats = relationship("WBAdvertStats", back_populates="user")
     notifications = relationship("Notification", back_populates="user")
     notification_logs = relationship("NotificationLog", back_populates="user")
 

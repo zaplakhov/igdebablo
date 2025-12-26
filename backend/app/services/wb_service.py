@@ -543,6 +543,22 @@ class WBService:
             logger.info(f"WB KPI: Пример возврата из БД: nm_id={sample_return.nm_id}, date={sample_return.sale_dt}, "
                        f"quantity={sample_return.quantity}, price={sample_return.price}")
 
+        # Получаем расходы на рекламу из WBAdvertStats
+        from app.models.wb_advert_stats import WBAdvertStats
+        from sqlalchemy import func
+        
+        advertising_expenses_query = db.query(
+            func.sum(WBAdvertStats.spend)
+        ).filter(
+            WBAdvertStats.user_id == user_id,
+            WBAdvertStats.wb_account_id.in_(wb_account_ids),
+            WBAdvertStats.date >= date_from,
+            WBAdvertStats.date <= date_to
+        )
+        
+        total_advertising_from_stats = advertising_expenses_query.scalar() or Decimal(0)
+        logger.info(f"WB KPI: Расходы на рекламу из WBAdvertStats за период: {total_advertising_from_stats}")
+        
         total_sales = Decimal(0)
         total_revenue = Decimal(0)
         total_for_pay = Decimal(0)  # Сумма "К перечислению" (forPay)
@@ -726,9 +742,14 @@ class WBService:
             logger.warning(f"WB KPI: ВНИМАНИЕ! Себестоимость ({total_cost}) больше суммы 'К перечислению' ({total_for_pay}). "
                          f"Валовая прибыль будет отрицательной.")
 
-        # Валовая прибыль = (К перечислению) - Себестоимость
-        # К перечислению = сумма всех forPay (цена продажи - все расходы кроме себестоимости)
-        gross_profit = total_for_pay - total_cost
+        # Добавляем расходы на рекламу из WBAdvertStats к общим расходам
+        total_expenses += total_advertising_from_stats
+        logger.info(f"WB KPI: Добавлены расходы на рекламу из WBAdvertStats: {total_advertising_from_stats}. "
+                   f"Общие расходы: {total_expenses}")
+        
+        # Валовая прибыль = Выручка - Все расходы
+        # Это самая простая и правильная формула
+        gross_profit = total_revenue - total_expenses
         returns_percent = (total_returns / total_sales * 100) if total_sales > 0 else Decimal(0)
 
         return {
@@ -740,6 +761,7 @@ class WBService:
             "returns": total_returns,
             "returns_percent": returns_percent,
             "returns_quantity": total_quantity_returned,
+            "advertising": total_advertising_from_stats,  # Расходы на рекламу из WBAdvertStats
         }
 
     @staticmethod

@@ -95,6 +95,7 @@ class DashboardKPIs(BaseModel):
     returns: Decimal
     returns_percent: Decimal
     returns_quantity: int = 0  # Количество возвращенных товаров (штук)
+    advertising: Decimal = Decimal(0)  # Расходы на рекламу из WBAdvertStats
 
 
 class WBCommissionCreate(BaseModel):
