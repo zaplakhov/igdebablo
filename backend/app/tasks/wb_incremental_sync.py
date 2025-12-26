@@ -11,6 +11,7 @@ from app.database import SessionLocal
 from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.services.wb_service import WBService
+from app.services.advertising_sync_service import AdvertisingSyncService
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +159,31 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             for s in unclassified[:5]:
                 logger.warning(f"  - nm_id={s.nm_id}, payment_reason={s.payment_reason}")
 
+        # Синхронизация рекламных расходов после синхронизации продаж
+        try:
+            logger.info(f"[sync_wb_incremental] Начало синхронизации рекламных расходов за период {date_from} - {date_to}")
+            
+            # Синхронизируем рекламу за тот же период, что и продажи
+            advertising_stats = asyncio.run(
+                AdvertisingSyncService.sync_advertising_expenses(
+                    db=db,
+                    wb_account=wb_account,
+                    date_from=date_from,
+                    date_to=date_to,
+                )
+            )
+            
+            logger.info(
+                f"[sync_wb_incremental] Синхронизация рекламы завершена: "
+                f"кампаний={advertising_stats['campaigns_found']}, "
+                f"записей={advertising_stats['stats_records']}, "
+                f"сохранено={advertising_stats['records_saved']}, "
+                f"сумма рекламы={advertising_stats['total_advertising']}"
+            )
+        except Exception as e:
+            logger.warning(f"[sync_wb_incremental] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
+            # Не прерываем процесс, если синхронизация рекламы не удалась
+
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = datetime.utcnow()
         db.commit()
@@ -228,6 +254,31 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
             logger.warning(f"[sync_wb_check_corrections] Странно: количество записей уменьшилось! Было: {count_before}, стало: {count_after}")
         else:
             logger.info(f"[sync_wb_check_corrections] Новых записей нет")
+
+        # Синхронизация рекламных расходов после проверки корректировок
+        try:
+            logger.info(f"[sync_wb_check_corrections] Начало синхронизации рекламных расходов за период {date_from} - {date_to}")
+            
+            # Синхронизируем рекламу за тот же период, что и продажи
+            advertising_stats = asyncio.run(
+                AdvertisingSyncService.sync_advertising_expenses(
+                    db=db,
+                    wb_account=wb_account,
+                    date_from=date_from,
+                    date_to=date_to,
+                )
+            )
+            
+            logger.info(
+                f"[sync_wb_check_corrections] Синхронизация рекламы завершена: "
+                f"кампаний={advertising_stats['campaigns_found']}, "
+                f"записей={advertising_stats['stats_records']}, "
+                f"сохранено={advertising_stats['records_saved']}, "
+                f"сумма рекламы={advertising_stats['total_advertising']}"
+            )
+        except Exception as e:
+            logger.warning(f"[sync_wb_check_corrections] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
+            # Не прерываем процесс, если синхронизация рекламы не удалась
 
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = datetime.utcnow()
