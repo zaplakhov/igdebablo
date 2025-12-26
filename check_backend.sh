@@ -48,3 +48,4 @@ echo "   или"
 echo ""
 echo "   docker-compose up backend"
 
+

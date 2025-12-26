@@ -499,6 +499,11 @@ class WildberriesClient:
                         item.get("quantity", 1) or 
                         item.get("quantity", 1) or 1
                     )
+                    if quantity == 0:
+                        quantity = 1
+                    
+                    # retail_price_withdisc_rub может быть общей суммой операции, делим на количество для получения цены за единицу
+                    retail_price_per_unit = (retail_amount or item.get("retail_price_withdisc_rub", 0) or 0) / quantity if quantity > 0 else 0
                     
                     sale = {
                         "nmId": str(item.get("nm_id", "") or item.get("nmId", "")),
@@ -509,7 +514,7 @@ class WildberriesClient:
                             item.get("supplierArticle", "")
                         ),
                         "date": sale_date,
-                        "priceWithDisc": retail_amount or item.get("retail_price_withdisc_rub", 0) or 0,
+                        "priceWithDisc": retail_price_per_unit,
                         "quantity": quantity,
                         "commissionAmount": commission,
                         "deliveryRub": logistics,
@@ -634,6 +639,14 @@ class WildberriesClient:
                     # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
                     logistics = delivery_rub + acceptance
                     
+                    # Определяем количество (может быть в разных полях)
+                    quantity = int(item.get("quantity", 1) or 1)
+                    if quantity == 0:
+                        quantity = 1
+                    
+                    # retail_price_withdisc_rub может быть общей суммой операции, делим на количество для получения цены за единицу
+                    retail_price_per_unit = (retail_amount or item.get("retail_price_withdisc_rub", 0) or 0) / quantity if quantity > 0 else 0
+                    
                     sale_type = item.get("saleType") or item.get("sale_type")
                     warehouse_name = item.get("warehouse_name") or item.get("warehouseName")
                     
@@ -660,8 +673,8 @@ class WildberriesClient:
                             item.get("saleDt") or
                             ""
                         ),
-                        "priceWithDisc": retail_amount or item.get("retail_price_withdisc_rub", 0) or 0,
-                        "quantity": int(item.get("quantity", 1) or 1),
+                        "priceWithDisc": retail_price_per_unit,
+                        "quantity": quantity,
                         "commissionAmount": commission,
                         "deliveryRub": logistics,
                         # Передаем дополнительные расходы отдельно
