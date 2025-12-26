@@ -812,6 +812,7 @@ export default function DashboardPage() {
     setAccrualsChartData(accrualsData)
 
     // Формируем данные для графика структуры расходов
+    // Используем вычисленный accrualsData для распределения расходов на рекламу
     // Используем operation_type для правильной фильтрации
     const uniqueSalesData = new Map<string, SalesData>()
     salesData.forEach(sale => {
@@ -938,6 +939,32 @@ export default function DashboardPage() {
 
     // Показываем график если есть данные (даже если расходы = 0, но есть продажи)
     if (expensesGroupedData.size > 0) {
+      // Получаем расходы на рекламу из KPI (из WBAdvertStats)
+      const totalAdvertisingFromStats = kpis ? Number(kpis.advertising) || 0 : 0
+      
+      // Вычисляем общую выручку по периодам для пропорционального распределения рекламы
+      // Используем вычисленный accrualsData для более точного расчета
+      let totalRevenueByPeriod = 0
+      const revenueByPeriod = new Map<string, number>()
+      
+      if (accrualsData.length > 0) {
+        // Используем данные из графика начислений для более точного расчета
+        accrualsData.forEach(item => {
+          const week = item.week || ''
+          const itemRevenue = Number(item.Выручка) || 0
+          revenueByPeriod.set(week, itemRevenue)
+          totalRevenueByPeriod += itemRevenue
+        })
+      } else {
+        // Приблизительная выручка = себестоимость + комиссия + логистика + хранение + эквайринг + штрафы
+        expensesGroupedData.forEach((data, key) => {
+          const periodRevenue = data.costPrice + data.commission + data.logistics + data.delivery + 
+                                data.storage + data.acquiring + data.penalty
+          revenueByPeriod.set(key, periodRevenue)
+          totalRevenueByPeriod += periodRevenue
+        })
+      }
+      
       // Преобразуем в массив для графика структуры расходов
       let expensesData = Array.from(expensesGroupedData.entries())
         .map(([key, data]) => {
@@ -945,9 +972,26 @@ export default function DashboardPage() {
           const logistics = Math.round(data.logistics + data.delivery)
           const commission = Math.round(data.commission)
           const storage = Math.round(data.storage)
-          const advertising = Math.round(data.advertising)
           const acquiring = Math.round(data.acquiring)
           const penalty = Math.round(data.penalty)
+          
+          // Добавляем расходы на рекламу из WBAdvertStats пропорционально выручке периода
+          const advertisingFromSales = Math.round(data.advertising) // Из SalesData (старые данные)
+          let advertisingFromStats = 0
+          
+          if (totalAdvertisingFromStats > 0) {
+            if (totalRevenueByPeriod > 0) {
+              // Используем выручку из revenueByPeriod если доступна, иначе вычисляем из данных
+              const periodRevenue = revenueByPeriod.get(key) || (costPrice + commission + logistics + storage + acquiring + penalty)
+              // Распределяем пропорционально выручке периода
+              advertisingFromStats = Math.round((totalAdvertisingFromStats * periodRevenue) / totalRevenueByPeriod)
+            } else {
+              // Распределяем равномерно по всем периодам
+              advertisingFromStats = Math.round(totalAdvertisingFromStats / expensesGroupedData.size)
+            }
+          }
+          
+          const advertising = advertisingFromSales + advertisingFromStats
 
           return {
             week: key,
@@ -1038,7 +1082,7 @@ export default function DashboardPage() {
       // График структуры расходов должен показывать только расходы, не продажи
       setExpensesChartData([])
     }
-  }, [salesData, aggregation, date])
+  }, [salesData, aggregation, date, kpis])
 
   // Функция для расчета налога в зависимости от типа налогового учета
   const calculateTax = React.useCallback((revenue: number, taxAccounting: string | null | undefined): number | null => {
@@ -1073,6 +1117,7 @@ export default function DashboardPage() {
     const returns = kpis ? Number(kpis.returns) || 0 : 0
     const returns_percent = kpis ? Number(kpis.returns_percent) || 0 : 0
     const returns_quantity = kpis ? Number(kpis.returns_quantity) || 0 : 0
+    const advertising = kpis ? Number(kpis.advertising) || 0 : 0  // Расходы на рекламу из WBAdvertStats
 
     // Расчет метрик из salesData (уже отфильтрованного по датам)
     // Дополнительно фильтруем по выбранному периоду для безопасности
@@ -1259,7 +1304,15 @@ export default function DashboardPage() {
       {
         title: "Расходы",
         value: expenses.toLocaleString("ru-RU") + "₽",
-        secondaryValue: `${(revenue > 0 ? (expenses / revenue * 100) : 0).toFixed(1)}% от оборота`,
+        secondaryValue: (() => {
+          const expensesPercent = (revenue > 0 ? (expenses / revenue * 100) : 0).toFixed(1)
+          const expensesPercentStr = `${expensesPercent}% от оборота`
+          if (advertising > 0 && revenue > 0) {
+            const advertisingPercent = ((advertising / revenue) * 100).toFixed(1)
+            return `${expensesPercentStr} / из них ${advertisingPercent}% реклама ${advertising.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}₽`
+          }
+          return expensesPercentStr
+        })(),
         details: "",
         change: {
           value: expensesChange !== null && expensesChange !== 0 ? `${expensesChange > 0 ? '+' : ''}${expensesChange.toFixed(0)}%` : "",

@@ -23,4 +23,5 @@ class WBAccount(Base):
 
     user = relationship("User", back_populates="wb_accounts")
     sales_data = relationship("SalesData", back_populates="wb_account")
+    wb_advert_stats = relationship("WBAdvertStats", back_populates="wb_account")
 

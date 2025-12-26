@@ -8,7 +8,7 @@ import json
 from typing import List, Dict, Optional
 from datetime import datetime, date
 from app.config import settings
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
 from fastapi import HTTPException, status
 
 # Подавляем предупреждения о небезопасных SSL запросах
@@ -57,6 +57,8 @@ class WildberriesClient:
     BASE_URL = "https://statistics-api.wildberries.ru"
     BASE_URL_SANDBOX = "https://statistics-api-sandbox.wildberries.ru"
     COMMON_API_URL = "https://common-api.wildberries.ru"
+    # URL для рекламного API
+    ADV_API_URL = "https://advert-api.wildberries.ru"
 
     def __init__(self, api_key: str):
         """
@@ -85,6 +87,14 @@ class WildberriesClient:
             timeout=timeout,
             follow_redirects=True,
             verify=False,  # Отключаем проверку SSL из-за проблемы с сертификатом WB
+        )
+        # Отдельный клиент для Adv API (использует тот же токен)
+        self.adv_session = httpx.AsyncClient(
+            base_url=self.ADV_API_URL,
+            headers={"Authorization": api_key},
+            timeout=timeout,
+            follow_redirects=True,
+            verify=False,
         )
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
@@ -892,9 +902,191 @@ class WildberriesClient:
             logger.error(f"WB API v1: Ошибка {type(e).__name__}: {str(e)}")
             raise
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
+    async def get_advertising_balance(self) -> Dict:
+        """
+        Получение баланса рекламного счета
+        
+        Returns:
+            Словарь с данными баланса: {"balance": float, "net": float}
+        """
+        try:
+            response = await self.adv_session.get("/adv/v1/balance")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 401:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Токен не имеет доступа к Adv API"
+                )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Ошибка Adv API при получении баланса: {e.response.status_code} - {e.response.text[:200]}"
+            )
+
+    @retry(
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=2, min=60, max=300),
+        retry=retry_if_exception(lambda e: isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429)
+    )
+    async def get_advertising_campaigns(self) -> List[Dict]:
+        """
+        Получает список всех рекламных кампаний через POST /adv/v1/promotion/adverts
+        
+        Статусы: 9 - идут показы, 11 - пауза, 7 - завершена (архив).
+        Берем 7, 9, 11, чтобы не потерять исторические расходы.
+        
+        Returns:
+            Список словарей с данными о кампаниях, включая advertId
+        """
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        try:
+            # Используем правильный эндпоинт POST /adv/v1/promotion/adverts
+            # API ожидает параметры в query string, а не в body
+            params = {
+                "status": "7,9,11",  # 7 - завершена, 9 - активна, 11 - на паузе (строка через запятую)
+                "type": "4,5,6,7,8,9"  # Различные типы кампаний (Поиск, Карточка, Каталог, Авто и т.д.)
+            }
+            
+            response = await self.adv_session.post(
+                "/adv/v1/promotion/adverts",
+                params=params
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                logger.info(f"Adv API: Получено {len(data) if isinstance(data, list) else 'N/A'} кампаний")
+                return data if isinstance(data, list) else []
+            elif response.status_code == 429:
+                # Rate limit - пробрасываем исключение для обработки на верхнем уровне
+                raise Exception(f"429 Too Many Requests: {response.text[:200]}")
+            else:
+                response.raise_for_status()
+                
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 401:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Токен не имеет доступа к Adv API"
+                )
+            elif e.response.status_code == 429:
+                # Rate limit - пробрасываем исключение для обработки на верхнем уровне
+                raise Exception(f"429 Too Many Requests: {e.response.text[:200]}")
+            logger.error(f"Adv API: Ошибка при получении списка кампаний: {e.response.status_code} - {e.response.text[:200]}")
+            return []
+        except Exception as e:
+            logger.error(f"Adv API: Неожиданная ошибка при получении списка кампаний: {e}")
+            return []
+
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
+    @retry(
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=2, min=60, max=300),
+        retry=retry_if_exception(lambda e: isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429)
+    )
+    async def get_advertising_stats(self, campaign_ids: List[int], date_from: str, date_to: str) -> List[Dict]:
+        """
+        Запрашивает статистику по списку ID через POST /adv/v2/fullstats
+        
+        Args:
+            campaign_ids: Список ID кампаний (максимум 100 за запрос, разбивается на батчи)
+            date_from: Дата начала периода (YYYY-MM-DD)
+            date_to: Дата окончания периода (YYYY-MM-DD)
+        
+        Returns:
+            Список словарей со статистикой по кампаниям
+        """
+        import logging
+        import asyncio
+        logger = logging.getLogger(__name__)
+        
+        if not campaign_ids:
+            logger.info("Adv API: Список ID кампаний пуст, возвращаем пустой список")
+            return []
+        
+        # Разбиваем на батчи по 50-100 кампаний (лимит API)
+        batch_size = 50
+        all_stats = []
+        
+        for i in range(0, len(campaign_ids), batch_size):
+            batch = campaign_ids[i:i + batch_size]
+            
+            # Формируем payload для POST запроса
+            payload = [
+                {
+                    "id": advert_id,
+                    "interval": {
+                        "begin": date_from,
+                        "end": date_to
+                    }
+                } for advert_id in batch
+            ]
+            
+            try:
+                # Задержка между запросами для избежания rate limit
+                if i > 0:
+                    await asyncio.sleep(1)
+                
+                response = await self.adv_session.post(
+                    "/adv/v2/fullstats",
+                    json=payload,
+                    headers={"Content-Type": "application/json"}
+                )
+                
+                if response.status_code == 429:
+                    # Rate limit - пробрасываем исключение для обработки на верхнем уровне
+                    raise Exception(f"429 Too Many Requests: {response.text[:200]}")
+                
+                response.raise_for_status()
+                
+                data = response.json()
+                if isinstance(data, list):
+                    all_stats.extend(data)
+                    logger.info(f"Adv API: Получено статистики по {len(data)} кампаниям (батч {i // batch_size + 1})")
+                else:
+                    logger.warning(f"Adv API: Неожиданный формат ответа для батча {i // batch_size + 1}: {type(data)}")
+                    
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 401:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Токен не имеет доступа к Adv API"
+                    )
+                elif e.response.status_code == 429:
+                    # Rate limit - пробрасываем исключение для обработки на верхнем уровне
+                    raise Exception(f"429 Too Many Requests: {e.response.text[:200]}")
+                elif e.response.status_code == 400:
+                    # Ошибка 400 может означать, что для кампаний нет данных за указанный период
+                    error_text = e.response.text[:200] if e.response.text else ""
+                    if "no companies with correct intervals" in error_text.lower() or "invalid params" in error_text.lower():
+                        logger.info(
+                            f"Adv API: Нет данных для батча {i // batch_size + 1} за период {date_from} - {date_to}. "
+                            f"Это нормально, если кампании не были активны в этот период."
+                        )
+                        # Продолжаем с следующим батчем - это не критичная ошибка
+                        continue
+                    else:
+                        logger.warning(f"Adv API: Ошибка 400 при получении статистики для батча {i // batch_size + 1}: {error_text}")
+                        # Продолжаем с следующим батчем
+                        continue
+                logger.error(f"Adv API: Ошибка при получении статистики для батча {i // batch_size + 1}: {e.response.status_code} - {e.response.text[:200]}")
+                # Продолжаем с следующим батчем
+                continue
+            except Exception as e:
+                logger.error(f"Adv API: Неожиданная ошибка при получении статистики для батча {i // batch_size + 1}: {e}")
+                # Продолжаем с следующим батчем
+                continue
+        
+        logger.info(f"Adv API: Всего получено статистики по {len(all_stats)} кампаниям")
+        return all_stats
+
     async def close(self):
-        """Закрытие сессии"""
+        """Закрытие сессий"""
         await self.session.aclose()
+        await self.adv_session.aclose()
 
     async def __aenter__(self):
         """Контекстный менеджер - вход"""

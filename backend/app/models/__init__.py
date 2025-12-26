@@ -13,6 +13,7 @@ from app.models.wb_sales_report import WBSalesReport
 from app.models.wb_storage import WBStorage
 from app.models.wb_commission import WBCommission
 from app.models.sync_task import SyncTask
+from app.models.wb_advert_stats import WBAdvertStats
 
 __all__ = [
     "User",
@@ -28,5 +29,6 @@ __all__ = [
     "WBStorage",
     "WBCommission",
     "SyncTask",
+    "WBAdvertStats",
 ]
 

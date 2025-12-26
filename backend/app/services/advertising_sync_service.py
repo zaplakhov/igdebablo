@@ -1,0 +1,369 @@
+"""
+Сервис для синхронизации рекламных расходов из Adv API Wildberries
+"""
+from sqlalchemy.orm import Session
+from sqlalchemy.dialects.postgresql import insert
+from datetime import date, datetime
+from typing import List, Dict, Optional
+from decimal import Decimal
+import logging
+
+from app.models.wb_advert_stats import WBAdvertStats
+from app.models.wb_account import WBAccount
+from app.services.wb_client import WildberriesClient
+from app.utils.encryption import decrypt_token
+
+logger = logging.getLogger(__name__)
+
+
+class AdvertisingSyncService:
+    """Сервис для синхронизации рекламных расходов"""
+
+    @staticmethod
+    async def sync_advertising_expenses(
+        db: Session,
+        wb_account: WBAccount,
+        date_from: date,
+        date_to: date,
+    ) -> Dict[str, int]:
+        """
+        Синхронизация рекламных расходов из Adv API и связывание с продажами
+        
+        Args:
+            db: Сессия БД
+            wb_account: Аккаунт WB
+            date_from: Дата начала периода
+            date_to: Дата окончания периода
+            
+        Returns:
+            Словарь со статистикой: {
+                "campaigns_found": int,
+                "stats_records": int,
+                "records_saved": int,
+                "total_advertising": Decimal
+            }
+        """
+        # Расшифровываем API ключ
+        decrypted_api_key = decrypt_token(wb_account.api_key)
+        
+        stats = {
+            "campaigns_found": 0,
+            "stats_records": 0,
+            "records_saved": 0,
+            "total_advertising": Decimal(0),
+        }
+        
+        try:
+            async with WildberriesClient(decrypted_api_key) as client:
+                # 1. Получаем список всех рекламных кампаний (без параметров даты)
+                # С обработкой rate limiting (429 Too Many Requests)
+                logger.info(f"Adv Sync: Получение списка всех кампаний")
+                max_retries = 5
+                retry_delay = 60  # Начальная задержка 60 секунд
+                
+                campaigns = []
+                for attempt in range(max_retries):
+                    try:
+                        campaigns = await client.get_advertising_campaigns()
+                        break  # Успешно получили данные
+                    except Exception as e:
+                        error_str = str(e)
+                        if "429" in error_str or "too many requests" in error_str.lower():
+                            if attempt < max_retries - 1:
+                                wait_time = retry_delay * (2 ** attempt)  # Экспоненциальная задержка
+                                wait_time = min(wait_time, 300)  # Максимум 5 минут
+                                logger.warning(
+                                    f"Adv Sync: Rate limit (429), попытка {attempt + 1}/{max_retries}, "
+                                    f"ожидание {wait_time} сек..."
+                                )
+                                import time
+                                time.sleep(wait_time)
+                                continue
+                            else:
+                                logger.error(f"Adv Sync: Превышено количество попыток из-за rate limit")
+                                return stats
+                        else:
+                            # Другая ошибка - пробрасываем дальше
+                            raise
+                
+                if not campaigns:
+                    logger.info(
+                        f"Adv Sync: Кампании не найдены. "
+                        f"Возможные причины: "
+                        f"1) У аккаунта нет активных рекламных кампаний (нормально), "
+                        f"2) Токен не имеет доступа к Adv API"
+                    )
+                    return stats
+                
+                stats["campaigns_found"] = len(campaigns)
+                logger.info(f"Adv Sync: Найдено {len(campaigns)} кампаний")
+                
+                # 2. Извлекаем ID кампаний
+                campaign_ids = []
+                for campaign in campaigns:
+                    # Пробуем разные варианты ключей для ID
+                    campaign_id = (
+                        campaign.get("advertId") or
+                        campaign.get("advert_id") or
+                        campaign.get("id") or
+                        campaign.get("campaignId") or
+                        campaign.get("campaign_id")
+                    )
+                    if campaign_id:
+                        try:
+                            campaign_ids.append(int(campaign_id))
+                        except (ValueError, TypeError):
+                            logger.warning(f"Adv Sync: Не удалось преобразовать ID кампании в число: {campaign_id}")
+                
+                if not campaign_ids:
+                    logger.warning("Adv Sync: Не удалось извлечь ID кампаний")
+                    return stats
+                
+                logger.info(f"Adv Sync: Извлечено {len(campaign_ids)} ID кампаний")
+                
+                # 3. Получаем статистику по кампаниям
+                # С обработкой rate limiting (429 Too Many Requests)
+                logger.info(f"Adv Sync: Получение статистики по {len(campaign_ids)} кампаниям")
+                advertising_stats = []
+                max_retries = 5
+                retry_delay = 60
+                
+                for attempt in range(max_retries):
+                    try:
+                        advertising_stats = await client.get_advertising_stats(
+                            campaign_ids,
+                            date_from.isoformat(),
+                            date_to.isoformat()
+                        )
+                        break  # Успешно получили данные
+                    except Exception as e:
+                        error_str = str(e)
+                        if "429" in error_str or "too many requests" in error_str.lower():
+                            if attempt < max_retries - 1:
+                                wait_time = retry_delay * (2 ** attempt)  # Экспоненциальная задержка
+                                wait_time = min(wait_time, 300)  # Максимум 5 минут
+                                logger.warning(
+                                    f"Adv Sync: Rate limit (429) при получении статистики, "
+                                    f"попытка {attempt + 1}/{max_retries}, ожидание {wait_time} сек..."
+                                )
+                                import time
+                                time.sleep(wait_time)
+                                continue
+                            else:
+                                logger.error(f"Adv Sync: Превышено количество попыток из-за rate limit")
+                                return stats
+                        elif "400" in error_str and ("no companies with correct intervals" in error_str.lower() or "invalid params" in error_str.lower()):
+                            # Ошибка 400 "no companies with correct intervals" - это нормально, если для кампаний нет данных за период
+                            logger.info(
+                                f"Adv Sync: Нет данных о рекламе за период {date_from} - {date_to}. "
+                                f"Это нормально, если кампании не были активны в этот период."
+                            )
+                            # Возвращаем пустую статистику - это не ошибка
+                            return stats
+                        else:
+                            # Другая ошибка - пробрасываем дальше
+                            raise
+                
+                if not advertising_stats:
+                    logger.info("Adv Sync: Статистика по кампаниям не найдена")
+                    return stats
+                
+                stats["stats_records"] = len(advertising_stats)
+                logger.info(f"Adv Sync: Получено {len(advertising_stats)} записей статистики")
+                
+                # 4. Сохраняем статистику в таблицу WBAdvertStats
+                saved_count = await AdvertisingSyncService._save_advertising_stats(
+                    db=db,
+                    wb_account=wb_account,
+                    advertising_stats=advertising_stats,
+                    campaigns=campaigns,
+                    date_from=date_from,
+                    date_to=date_to,
+                    stats=stats
+                )
+                
+                stats["records_saved"] = saved_count
+                logger.info(f"Adv Sync: Сохранено {saved_count} записей рекламной статистики")
+                
+        except Exception as e:
+            logger.error(f"Adv Sync: Ошибка при синхронизации рекламных расходов: {e}", exc_info=True)
+            raise
+        
+        return stats
+
+    @staticmethod
+    async def _save_advertising_stats(
+        db: Session,
+        wb_account: WBAccount,
+        advertising_stats: List[Dict],
+        campaigns: List[Dict],
+        date_from: date,
+        date_to: date,
+        stats: Dict,
+    ) -> int:
+        """
+        Сохранение рекламной статистики в таблицу WBAdvertStats
+        
+        Парсит вложенную структуру ответа: campaign -> days -> apps -> nmId, spend, views, clicks, ctr
+        
+        Args:
+            db: Сессия БД
+            wb_account: Аккаунт WB
+            advertising_stats: Список статистики по кампаниям из API
+            campaigns: Список кампаний для получения названий
+            date_from: Дата начала периода
+            date_to: Дата окончания периода
+            stats: Словарь для статистики (обновляется внутри)
+            
+        Returns:
+            Количество сохраненных записей
+        """
+        saved_count = 0
+        
+        # Создаем словарь для быстрого поиска названий кампаний
+        campaign_names = {}
+        for campaign in campaigns:
+            advert_id = (
+                campaign.get("advertId") or
+                campaign.get("advert_id") or
+                campaign.get("id")
+            )
+            campaign_name = (
+                campaign.get("name") or
+                campaign.get("campaignName") or
+                campaign.get("campaign_name") or
+                f"Кампания {advert_id}"
+            )
+            if advert_id:
+                campaign_names[int(advert_id)] = campaign_name
+        
+        # Парсим вложенную структуру: campaign -> days -> apps
+        records_to_insert = []
+        
+        for campaign_stat in advertising_stats:
+            # Извлекаем ID кампании
+            advert_id = (
+                campaign_stat.get("advertId") or
+                campaign_stat.get("advert_id") or
+                campaign_stat.get("id")
+            )
+            
+            if not advert_id:
+                logger.warning(f"Adv Sync: Пропущена запись статистики без advert_id: {campaign_stat}")
+                continue
+            
+            try:
+                advert_id = int(advert_id)
+            except (ValueError, TypeError):
+                logger.warning(f"Adv Sync: Не удалось преобразовать advert_id в число: {advert_id}")
+                continue
+            
+            campaign_name = campaign_names.get(advert_id, f"Кампания {advert_id}")
+            
+            # Обрабатываем дни (days)
+            days = campaign_stat.get("days") or campaign_stat.get("Days") or []
+            
+            for day_stat in days:
+                # Извлекаем дату
+                date_str = day_stat.get("date") or day_stat.get("Date") or ""
+                
+                if not date_str:
+                    continue
+                
+                try:
+                    # Парсим дату (может быть в формате ISO с временем)
+                    if "T" in date_str:
+                        stat_date = datetime.fromisoformat(date_str.replace("Z", "+00:00")).date()
+                    else:
+                        stat_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+                    
+                    # Проверяем, что дата попадает в период
+                    if not (date_from <= stat_date <= date_to):
+                        continue
+                except (ValueError, TypeError) as e:
+                    logger.warning(f"Adv Sync: Не удалось распарсить дату {date_str}: {e}")
+                    continue
+                
+                # Обрабатываем приложения/артикулы (apps)
+                apps = day_stat.get("apps") or day_stat.get("Apps") or []
+                
+                if apps:
+                    # Есть разбивка по артикулам
+                    for app in apps:
+                        nm_id = app.get("nmId") or app.get("nm_id") or app.get("nmID")
+                        
+                        # Извлекаем метрики
+                        views = int(app.get("views") or app.get("Views") or 0)
+                        clicks = int(app.get("clicks") or app.get("Clicks") or 0)
+                        ctr = app.get("ctr") or app.get("CTR")
+                        spend = Decimal(str(app.get("spend") or app.get("Spend") or app.get("sum") or app.get("Sum") or 0))
+                        
+                        if spend > 0:
+                            records_to_insert.append({
+                                "user_id": wb_account.user_id,
+                                "wb_account_id": wb_account.id,
+                                "advert_id": advert_id,
+                                "campaign_name": campaign_name,
+                                "date": stat_date,
+                                "nm_id": int(nm_id) if nm_id else None,
+                                "views": views,
+                                "clicks": clicks,
+                                "ctr": Decimal(str(ctr)) if ctr is not None else None,
+                                "spend": spend,
+                            })
+                            stats["total_advertising"] += spend
+                else:
+                    # Нет разбивки по артикулам - общие расходы на кампанию за день
+                    views = int(day_stat.get("views") or day_stat.get("Views") or 0)
+                    clicks = int(day_stat.get("clicks") or day_stat.get("Clicks") or 0)
+                    ctr = day_stat.get("ctr") or day_stat.get("CTR")
+                    spend = Decimal(str(day_stat.get("spend") or day_stat.get("Spend") or day_stat.get("sum") or day_stat.get("Sum") or 0))
+                    
+                    if spend > 0:
+                        records_to_insert.append({
+                            "user_id": wb_account.user_id,
+                            "wb_account_id": wb_account.id,
+                            "advert_id": advert_id,
+                            "campaign_name": campaign_name,
+                            "date": stat_date,
+                            "nm_id": None,  # Общие расходы без привязки к артикулу
+                            "views": views,
+                            "clicks": clicks,
+                            "ctr": Decimal(str(ctr)) if ctr is not None else None,
+                            "spend": spend,
+                        })
+                        stats["total_advertising"] += spend
+        
+        # Сохраняем записи в БД
+        if records_to_insert:
+            logger.info(f"Adv Sync: Подготовлено {len(records_to_insert)} записей для сохранения")
+            
+            # Вставляем записи по одной для простоты (можно оптимизировать позже)
+            for record in records_to_insert:
+                # Проверяем существующую запись
+                existing = db.query(WBAdvertStats).filter(
+                    WBAdvertStats.user_id == record["user_id"],
+                    WBAdvertStats.wb_account_id == record["wb_account_id"],
+                    WBAdvertStats.advert_id == record["advert_id"],
+                    WBAdvertStats.date == record["date"],
+                    WBAdvertStats.nm_id == record["nm_id"]
+                ).first()
+                
+                if existing:
+                    # Обновляем существующую запись
+                    existing.spend = record["spend"]
+                    existing.views = record["views"]
+                    existing.clicks = record["clicks"]
+                    existing.ctr = record["ctr"]
+                    existing.campaign_name = record["campaign_name"]
+                else:
+                    # Создаем новую запись
+                    new_record = WBAdvertStats(**record)
+                    db.add(new_record)
+                    saved_count += 1
+            
+            db.commit()
+            logger.info(f"Adv Sync: Сохранено {saved_count} записей рекламной статистики")
+        
+        return saved_count
+

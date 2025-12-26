@@ -8,6 +8,7 @@ from app.models.wb_account import WBAccount
 from app.models.sync_task import SyncTask
 from app.models.sales_data import SalesData
 from app.services.wb_stats_client import WBStatsClient
+from app.services.advertising_sync_service import AdvertisingSyncService
 from app.utils.encryption import decrypt_token
 from app.utils.wb_parser import normalize_sales_data, classify_operation
 from decimal import Decimal
@@ -388,6 +389,85 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
             current_date = chunk_end
             chunk_index += 1
 
+        # Синхронизация рекламных расходов после синхронизации продаж
+        # Используем asyncio.run() для выполнения асинхронной функции в синхронном контексте
+        # Синхронизируем за тот же период, что и продажи, по чанкам
+        try:
+            import asyncio
+            logger.info(f"Начало синхронизации рекламных расходов для аккаунта {wb_account_id} за период {start_date} - {end_date}")
+            task.message = "Синхронизация рекламных расходов..."
+            db.commit()
+            
+            # Синхронизируем рекламу по чанкам (как и продажи) для больших периодов
+            # Разбиваем период на чанки по 30 дней для избежания проблем с API
+            advertising_chunk_size = 30
+            current_date = start_date
+            total_advertising_stats = {
+                "campaigns_found": 0,
+                "stats_records": 0,
+                "records_saved": 0,
+                "total_advertising": Decimal(0),
+            }
+            
+            chunk_index = 0
+            while current_date <= end_date:
+                chunk_end = min(current_date + timedelta(days=advertising_chunk_size), end_date)
+                logger.info(f"Синхронизация рекламы: чанк {chunk_index + 1} ({current_date} - {chunk_end})")
+                
+                try:
+                    advertising_stats = asyncio.run(
+                        AdvertisingSyncService.sync_advertising_expenses(
+                            db=db,
+                            wb_account=wb_account,
+                            date_from=current_date,
+                            date_to=chunk_end,
+                        )
+                    )
+                    
+                    # Суммируем статистику
+                    total_advertising_stats["campaigns_found"] = max(
+                        total_advertising_stats["campaigns_found"],
+                        advertising_stats["campaigns_found"]
+                    )
+                    total_advertising_stats["stats_records"] += advertising_stats["stats_records"]
+                    total_advertising_stats["records_saved"] += advertising_stats["records_saved"]
+                    total_advertising_stats["total_advertising"] += advertising_stats["total_advertising"]
+                    
+                    # Задержка между чанками (как в синхронизации продаж - 60 секунд)
+                    time.sleep(REQUEST_DELAY_SECONDS)
+                    
+                except Exception as e:
+                    error_str = str(e)
+                    if "429" in error_str or "too many requests" in error_str.lower():
+                        # Rate limit - используем экспоненциальную задержку
+                        backoff_delay = BACKOFF_INITIAL
+                        logger.warning(
+                            f"Rate limit при синхронизации рекламы за период {current_date} - {chunk_end}. "
+                            f"Ожидание {backoff_delay} сек..."
+                        )
+                        time.sleep(backoff_delay)
+                        # Повторяем попытку для этого чанка
+                        chunk_index -= 1
+                        current_date = current_date - timedelta(days=advertising_chunk_size)
+                        continue
+                    else:
+                        logger.warning(f"Ошибка при синхронизации рекламы за период {current_date} - {chunk_end}: {e}")
+                        # Продолжаем с следующим чанком
+                
+                current_date = chunk_end + timedelta(days=1)
+                chunk_index += 1
+            
+            logger.info(
+                f"Синхронизация рекламы завершена: "
+                f"кампаний={total_advertising_stats['campaigns_found']}, "
+                f"записей={total_advertising_stats['stats_records']}, "
+                f"сохранено записей={total_advertising_stats['records_saved']}, "
+                f"сумма рекламы={total_advertising_stats['total_advertising']}"
+            )
+        except Exception as e:
+            logger.warning(f"Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
+            # Не прерываем процесс, если синхронизация рекламы не удалась
+
         task.status = "completed"
         task.progress = 100
         task.message = f"Загружено {records_imported} записей"
@@ -416,3 +496,107 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
 
 # Экспорт для совместимости (старое название)
 sync_wb_full_history = sync_wb_full_history_impl
+
+
+@shared_task(bind=True, name="sync_advertising_expenses")
+def sync_advertising_expenses_task(self, wb_account_id: int, date_from: str = None, date_to: str = None):
+    """
+    Celery задача для синхронизации рекламных расходов из Adv API за весь период
+    
+    Args:
+        wb_account_id: ID аккаунта WB
+        date_from: Дата начала периода (YYYY-MM-DD), если None - с начала доступности данных WB
+        date_to: Дата окончания периода (YYYY-MM-DD), если None - сегодня
+    """
+    logger.info(f"[sync_advertising_expenses_task] НАЧАЛО: wb_account_id={wb_account_id}")
+    db = get_sync_db()
+    
+    try:
+        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+        if not wb_account:
+            logger.error(f"WBAccount {wb_account_id} not found")
+            return
+        
+        # Определяем период синхронизации
+        if date_to:
+            end_date = datetime.strptime(date_to, "%Y-%m-%d").date()
+        else:
+            end_date = date.today()
+        
+        if date_from:
+            start_date = datetime.strptime(date_from, "%Y-%m-%d").date()
+        else:
+            # По умолчанию синхронизируем с начала доступности данных WB (как для продаж)
+            start_date = WB_DATA_AVAILABLE_FROM
+        
+        logger.info(f"[sync_advertising_expenses_task] Период: {start_date} - {end_date}")
+        
+        # Синхронизируем рекламу по чанкам (как и продажи) для больших периодов
+        import asyncio
+        advertising_chunk_size = 30
+        current_date = start_date
+        total_stats = {
+            "campaigns_found": 0,
+            "stats_records": 0,
+            "records_saved": 0,
+            "total_advertising": Decimal(0),
+        }
+        
+        chunk_index = 0
+        total_chunks = ((end_date - start_date).days // advertising_chunk_size) + 1
+        
+        while current_date <= end_date:
+            chunk_end = min(current_date + timedelta(days=advertising_chunk_size), end_date)
+            chunk_index += 1
+            
+            logger.info(f"[sync_advertising_expenses_task] Чанк {chunk_index}/{total_chunks}: {current_date} - {chunk_end}")
+            
+            try:
+                stats = asyncio.run(
+                    AdvertisingSyncService.sync_advertising_expenses(
+                        db=db,
+                        wb_account=wb_account,
+                        date_from=current_date,
+                        date_to=chunk_end,
+                    )
+                )
+                
+                # Суммируем статистику
+                total_stats["campaigns_found"] = max(
+                    total_stats["campaigns_found"],
+                    stats["campaigns_found"]
+                )
+                total_stats["stats_records"] += stats["stats_records"]
+                total_stats["records_saved"] += stats["records_saved"]
+                total_stats["total_advertising"] += stats["total_advertising"]
+                
+                # Небольшая задержка между запросами
+                time.sleep(2)
+                
+            except Exception as e:
+                logger.warning(f"[sync_advertising_expenses_task] Ошибка при синхронизации чанка {current_date} - {chunk_end}: {e}")
+                # Продолжаем с следующим чанком
+            
+            current_date = chunk_end + timedelta(days=1)
+        
+        logger.info(
+            f"[sync_advertising_expenses_task] Синхронизация завершена: "
+            f"кампаний={total_stats['campaigns_found']}, "
+            f"записей={total_stats['stats_records']}, "
+            f"сохранено записей={total_stats['records_saved']}, "
+            f"сумма рекламы={total_stats['total_advertising']}"
+        )
+        
+        return {
+            "status": "completed",
+            "campaigns_found": total_stats['campaigns_found'],
+            "stats_records": total_stats['stats_records'],
+            "records_saved": total_stats['records_saved'],
+            "total_advertising": float(total_stats['total_advertising']),
+        }
+        
+    except Exception as e:
+        logger.error(f"[sync_advertising_expenses_task] Ошибка: {e}", exc_info=True)
+        raise
+    finally:
+        db.close()
