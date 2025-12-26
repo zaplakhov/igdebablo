@@ -92,7 +92,6 @@ class DashboardKPIs(BaseModel):
     cost: Decimal
     expenses: Decimal
     gross_profit: Decimal
-    net_profit: Decimal
     returns: Decimal
     returns_percent: Decimal
     returns_quantity: int = 0  # Количество возвращенных товаров (штук)

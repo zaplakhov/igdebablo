@@ -504,7 +504,6 @@ class WBService:
                 "cost": Decimal(0),
                 "expenses": Decimal(0),
                 "gross_profit": Decimal(0),
-                "net_profit": Decimal(0),
                 "returns": Decimal(0),
                 "returns_percent": Decimal(0),
                 "returns_quantity": 0,
@@ -730,9 +729,6 @@ class WBService:
         # Валовая прибыль = (К перечислению) - Себестоимость
         # К перечислению = сумма всех forPay (цена продажи - все расходы кроме себестоимости)
         gross_profit = total_for_pay - total_cost
-        # Чистая прибыль = Выручка - Расходы (расходы уже включают себестоимость)
-        # Или: Чистая прибыль = Валовая прибыль - (Расходы - Себестоимость)
-        net_profit = total_revenue - total_expenses
         returns_percent = (total_returns / total_sales * 100) if total_sales > 0 else Decimal(0)
 
         return {
@@ -741,7 +737,6 @@ class WBService:
             "cost": total_cost,
             "expenses": total_expenses,
             "gross_profit": gross_profit,
-            "net_profit": net_profit,
             "returns": total_returns,
             "returns_percent": returns_percent,
             "returns_quantity": total_quantity_returned,
