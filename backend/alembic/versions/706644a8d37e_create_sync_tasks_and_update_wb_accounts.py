@@ -61,17 +61,17 @@ def upgrade() -> None:
                existing_server_default=sa.text("'0'::numeric"))
     op.add_column('wb_accounts', sa.Column('is_fully_synced', sa.Boolean(), nullable=True))
     op.add_column('wb_accounts', sa.Column('first_sync_task_id', sa.Integer(), nullable=True))
-    op.create_foreign_key(None, 'wb_accounts', 'sync_tasks', ['first_sync_task_id'], ['id'])
+    op.create_foreign_key('fk_wb_accounts_first_sync_task', 'wb_accounts', 'sync_tasks', ['first_sync_task_id'], ['id'])
     op.drop_index(op.f('idx_category_active'), table_name='wb_commissions')
     op.drop_index(op.f('idx_category_name'), table_name='wb_commissions')
     op.drop_index(op.f('idx_shop_date_sales_new'), table_name='wb_sales_report')
     op.drop_index(op.f('idx_shop_nm_id_sales_new'), table_name='wb_sales_report')
-    op.create_index('idx_shop_date', 'wb_sales_report', ['shop_id', 'date_from', 'date_to'], unique=False)
-    op.create_index('idx_shop_nm_id', 'wb_sales_report', ['shop_id', 'nm_id'], unique=False)
+    op.create_index('idx_shop_date', 'wb_sales_report', ['shop_id', 'date_from', 'date_to'], unique=False, if_not_exists=True)
+    op.create_index('idx_shop_nm_id', 'wb_sales_report', ['shop_id', 'nm_id'], unique=False, if_not_exists=True)
     op.drop_index(op.f('idx_shop_date_storage_new'), table_name='wb_storage')
     op.drop_index(op.f('idx_shop_nm_id_storage_new'), table_name='wb_storage')
-    op.create_index('idx_shop_date', 'wb_storage', ['shop_id', 'date'], unique=False)
-    op.create_index('idx_shop_nm_id', 'wb_storage', ['shop_id', 'nm_id'], unique=False)
+    op.create_index('idx_shop_date', 'wb_storage', ['shop_id', 'date'], unique=False, if_not_exists=True)
+    op.create_index('idx_shop_nm_id', 'wb_storage', ['shop_id', 'nm_id'], unique=False, if_not_exists=True)
     # ### end Alembic commands ###
 
 
@@ -87,7 +87,7 @@ def downgrade() -> None:
     op.create_index(op.f('idx_shop_date_sales_new'), 'wb_sales_report', ['shop_id', 'date_from', 'date_to'], unique=False)
     op.create_index(op.f('idx_category_name'), 'wb_commissions', ['category_name'], unique=False)
     op.create_index(op.f('idx_category_active'), 'wb_commissions', ['category_name', 'is_active'], unique=False)
-    op.drop_constraint(None, 'wb_accounts', type_='foreignkey')
+    op.drop_constraint('fk_wb_accounts_first_sync_task', 'wb_accounts', type_='foreignkey')
     op.drop_column('wb_accounts', 'first_sync_task_id')
     op.drop_column('wb_accounts', 'is_fully_synced')
     op.alter_column('sales_data', 'advertising',

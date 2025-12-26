@@ -10,7 +10,7 @@ from tenacity import RetryError
 
 from app.database import get_db
 from app.models.user import User
-from app.api.dependencies import get_current_active_user
+from app.api.dependencies import get_current_active_user, get_current_admin_user
 from app.schemas.wb import (
     WBAccountCreate,
     WBAccountResponse,
@@ -23,6 +23,7 @@ from app.schemas.wb import (
     WBCommissionResponse,
     CommissionSyncResponse,
     SyncTaskResponse,
+    SalesAnalysisResponse,
 )
 from app.services.wb_service import WBService
 from app.services.commission_service import CommissionService
@@ -56,7 +57,16 @@ async def create_wb_account_with_sync(
     db.commit()
     db.refresh(sync_task)
 
-    sync_wb_full_history.delay(sync_task.id, wb_account.id)
+    # Пытаемся запустить задачу через Celery
+    try:
+        # Используем полное имя зарегистрированной задачи
+        sync_wb_full_history.delay(sync_task.id, wb_account.id)
+    except Exception as e:
+        # Если Celery недоступен (например, Redis не запущен),
+        # просто записываем сообщение, но не прерываем создание аккаунта
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(f"Не удалось запустить задачу Celery (возможно Redis не запущен): {e}")
 
     return WBAccountCreateResponse(
         account=wb_account,
@@ -118,29 +128,39 @@ async def delete_wb_account(
 ):
     """Отключение аккаунта WB"""
     from app.models.sales_data import SalesData
-    
+    from app.models.sync_task import SyncTask
+
     try:
         account = db.query(WBAccount).filter(
             WBAccount.id == account_id,
             WBAccount.user_id == current_user.id
         ).first()
-        
+
         if not account:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Аккаунт не найден"
             )
-        
+
+        # Сначала очищаем ссылку на первую задачу синхронизации в аккаунте
+        # чтобы убрать циклическую зависимость внешних ключей
+        account.first_sync_task_id = None
+        db.commit()
+
+        # Удаляем все связанные задачи синхронизации
+        sync_tasks_count = db.query(SyncTask).filter(
+            SyncTask.wb_account_id == account_id
+        ).delete()
+
         # Удаляем все связанные данные о продажах
-        # Это необходимо, так как есть внешний ключ без каскадного удаления
         sales_count = db.query(SalesData).filter(
             SalesData.wb_account_id == account_id
         ).delete()
-        
+
         # Удаляем аккаунт
         db.delete(account)
         db.commit()
-        
+
         return None
     except HTTPException:
         # Пробрасываем HTTP исключения как есть
@@ -575,3 +595,223 @@ async def sync_commissions_from_sales(
         updated_count=updated_count,
         message=f"Синхронизировано {updated_count} записей в справочнике комиссий"
     )
+
+
+@router.get("/analyze-sales", response_model=SalesAnalysisResponse)
+async def analyze_sales(
+    user_id: Optional[int] = Query(None, description="ID пользователя (только для админа)"),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    wb_account_id: Optional[int] = Query(None),
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Детальный анализ данных о продажах для отладки
+
+    Доступно только администраторам.
+    Администратор может анализировать данные любого пользователя.
+    """
+    # Если админ указывает user_id, анализируем этого пользователя
+    target_user_id = user_id if user_id and current_user.is_admin else current_user.id
+
+    result = WBService.analyze_sales_data(
+        db, target_user_id, date_from, date_to, wb_account_id
+    )
+
+    return result
+
+
+@router.post("/resync-period")
+async def resync_period(
+    date_from: date = Query(..., description="Начало периода"),
+    date_to: date = Query(..., description="Конец периода"),
+    wb_account_id: Optional[int] = Query(None),
+    user_id: Optional[int] = Query(None, description="ID пользователя (только для админа)"),
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Пересинхронизация данных за указанный период
+
+    Удаляет данные за период и загружает заново из WB API.
+    Доступно только администраторам.
+    """
+    from app.tasks.wb_period_sync import sync_wb_period
+    from app.models.sales_data import SalesData
+
+    # Получаем пользователя
+    target_user_id = user_id if user_id and current_user.is_admin else current_user.id
+
+    # Получаем аккаунт
+    if wb_account_id:
+        account = db.query(WBAccount).filter(
+            WBAccount.id == wb_account_id,
+            WBAccount.user_id == target_user_id
+        ).first()
+    else:
+        account = db.query(WBAccount).filter(
+            WBAccount.user_id == target_user_id,
+            WBAccount.is_active == True
+        ).first()
+
+    if not account:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Аккаунт WB не найден"
+        )
+
+    # Удаляем данные за период
+    deleted_count = db.query(SalesData).filter(
+        SalesData.wb_account_id == account.id,
+        SalesData.sale_dt >= date_from,
+        SalesData.sale_dt <= date_to
+    ).delete()
+    db.commit()
+
+    # Создаем задачу синхронизации
+    from app.models.sync_task import SyncTask
+
+    sync_task = SyncTask(
+        user_id=target_user_id,
+        wb_account_id=account.id,
+        task_type="period_sync",
+        status="pending",
+        date_from=date_from,
+        date_to=date_to,
+    )
+    db.add(sync_task)
+    db.commit()
+    db.refresh(sync_task)
+
+    # Запускаем синхронизацию
+    sync_wb_period.delay(sync_task.id, account.id, date_from, date_to)
+
+    return {
+        "message": f"Удалено {deleted_count} записей. Запущена синхронизация за период {date_from} - {date_to}",
+        "deleted_count": deleted_count,
+        "sync_task_id": sync_task.id,
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat()
+    }
+
+
+@router.post("/sync/incremental")
+async def trigger_incremental_sync(
+    wb_account_id: Optional[int] = Query(None, description="ID аккаунта WB (если не указан, обновляются все аккаунты)"),
+    date_from: Optional[date] = Query(None, description="Дата начала периода (если не указана, используется последняя дата синхронизации)"),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Триггер инкрементного обновления данных
+
+    Загружает только новые записи за период. Если date_from не указан,
+    использует последнюю дату синхронизации + 1 день.
+    """
+    from app.tasks.wb_incremental_sync import sync_wb_incremental
+
+    # Если wb_account_id не указан, обновляем все аккаунты пользователя
+    accounts_to_sync = []
+    if wb_account_id:
+        account = db.query(WBAccount).filter(
+            WBAccount.id == wb_account_id,
+            WBAccount.user_id == current_user.id
+        ).first()
+        if not account:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Аккаунт WB не найден"
+            )
+        accounts_to_sync.append(account)
+    else:
+        # Получаем все аккаунты пользователя
+        accounts_to_sync = db.query(WBAccount).filter(
+            WBAccount.user_id == current_user.id
+        ).all()
+
+    # Создаем задачи синхронизации для каждого аккаунта
+    tasks = []
+    for account in accounts_to_sync:
+        sync_task = SyncTask(
+            user_id=current_user.id,
+            wb_account_id=account.id,
+            task_type="incremental",
+            status="pending",
+        )
+        db.add(sync_task)
+        db.commit()
+        db.refresh(sync_task)
+
+        # Запускаем задачу через Celery
+        try:
+            sync_wb_incremental.delay(sync_task.id, account.id, date_from)
+            tasks.append({
+                "wb_account_id": account.id,
+                "task_id": sync_task.id
+            })
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(f"Не удалось запустить задачу Celery (возможно Redis не запущен): {e}")
+
+    return {
+        "message": f"Запущена инкрементная синхронизация для {len(accounts_to_sync)} аккаунтов",
+        "tasks": tasks,
+        "date_from": date_from.isoformat() if date_from else "auto"
+    }
+
+
+@router.post("/sync/check-corrections")
+async def trigger_corrections_check(
+    wb_account_id: Optional[int] = Query(None, description="ID аккаунта WB (если не указан, проверяются все аккаунты)"),
+    days_back: int = Query(7, ge=1, le=30, description="Количество дней для проверки"),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Проверка корректирующих операций за последние N дней
+
+    WB может делать корректировки данных, которые приходят как новые операции.
+    Этот endpoint проверяет наличие новых записей за указанный период.
+    """
+    from app.tasks.wb_incremental_sync import sync_wb_check_corrections
+
+    # Если wb_account_id не указан, проверяем все аккаунты пользователя
+    accounts_to_check = []
+    if wb_account_id:
+        account = db.query(WBAccount).filter(
+            WBAccount.id == wb_account_id,
+            WBAccount.user_id == current_user.id
+        ).first()
+        if not account:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Аккаунт WB не найден"
+            )
+        accounts_to_check.append(account)
+    else:
+        # Получаем все аккаунты пользователя
+        accounts_to_check = db.query(WBAccount).filter(
+            WBAccount.user_id == current_user.id
+        ).all()
+
+    # Запускаем проверку для каждого аккаунта
+    tasks = []
+    for account in accounts_to_check:
+        try:
+            sync_wb_check_corrections.delay(account.id, days_back)
+            tasks.append({
+                "wb_account_id": account.id,
+                "days_back": days_back
+            })
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(f"Не удалось запустить задачу Celery (возможно Redis не запущен): {e}")
+
+    return {
+        "message": f"Запущена проверка корректирующих операций для {len(accounts_to_check)} аккаунтов за последние {days_back} дней",
+        "tasks": tasks
+    }
+

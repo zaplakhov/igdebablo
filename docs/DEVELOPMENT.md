@@ -90,6 +90,71 @@ npm run dev
 4. Подключите роут в `app/main.py`
 5. Обновите документацию в `docs/api.md`
 
+### Классификация операций Wildberries
+
+Система автоматически классифицирует все операции от Wildberries API в 19 типов:
+
+**Функция классификации:** `app/utils/wb_parser.py` - `classify_operation()`
+
+**Основные типы операций:**
+- `sale` (Продажа) - ~17.9%
+- `reimbursement` (Возмещение издержек) - ~43.9%
+- `logistics_delivery` (Логистика) - ~23.1%
+- `pvz_reimbursement` (Возмещение за ПВЗ) - ~11.2%
+- `return` (Возврат) - ~0.4%
+- `storage` (Хранение) - ~0.9%
+- `penalty` (Штрафы) - ~0.1%
+- Прочие корректировки и удержания
+
+**Добавление нового типа операции:**
+1. Определите `payment_reason` в ответе WB API
+2. Добавьте условие в функцию `classify_operation()` в `app/utils/wb_parser.py`
+3. Пересинхронизируйте данные для обновления классификации
+
+**Пересинхронизация данных:**
+```bash
+# Через API (админ)
+curl -X POST "http://localhost:8000/api/wb/resync-period?date_from=2024-01-29&date_to=2025-12-25" \
+  -H "Authorization: Bearer <admin_token>"
+
+# Прямое удаление и перезагрузка
+docker-compose exec backend python -c "
+from app.database import get_db
+from app.models.sales_data import SalesData
+db = next(get_db())
+db.query(SalesData).delete()
+db.commit()
+"
+
+docker-compose exec backend python -c "
+from app.database import get_db
+from app.models.wb_account import WBAccount
+db = next(get_db())
+db.query(WBAccount).update({'is_fully_synced': False, 'last_sync_at': None})
+db.commit()
+"
+```
+
+**Проверка классификации:**
+```bash
+docker-compose exec backend python -c "
+from app.database import get_db
+from app.models.sales_data import SalesData
+from sqlalchemy import text
+db = next(get_db())
+result = db.execute(text('''
+    SELECT operation_type, COUNT(*) as cnt 
+    FROM sales_data 
+    GROUP BY operation_type 
+    ORDER BY cnt DESC
+'''))
+for row in result:
+    print(f'{row[0]:35s}: {row[1]:6d}')
+"
+```
+
+**Документация:** Подробнее см. [WB_CLASSIFICATION.md](WB_CLASSIFICATION.md)
+
 ### Работа с базой данных
 
 #### Создание миграции
@@ -181,4 +246,5 @@ npm run lint
 - [API Документация](api.md) - описание всех API endpoints
 - [План разработки](plan.md) - детальный план MVP
 - [Техническое описание](blueprint.md) - общее описание проекта
+- [Классификация операций WB](WB_CLASSIFICATION.md) - типы операций Wildberries
 

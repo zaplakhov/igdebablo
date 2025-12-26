@@ -2,10 +2,11 @@
 
 ## 📚 Навигация по документации
 
-### Для начала работы
-- **[SETUP.md](SETUP.md)** - Подробная инструкция по запуску и проверке всех сервисов
-- **[QUICK_START.md](QUICK_START.md)** - Быстрый старт за 3 шага
-- **[DOCKER_QUICK_START.md](DOCKER_QUICK_START.md)** - Быстрый старт с Docker
+ ### Для начала работы
+ - **[SETUP.md](SETUP.md)** - Подробная инструкция по запуску и проверке всех сервисов
+ - **[QUICK_START.md](QUICK_START.md)** - Быстрый старт за 3 шага
+ - **[DOCKER_QUICK_START.md](DOCKER_QUICK_START.md)** - Быстрый старт с Docker
+ - **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** - Решение типичных проблем (включая Redis/Celery)
 
 ### Техническая документация
 - **[DEVELOPMENT.md](DEVELOPMENT.md)** - Руководство для разработчиков

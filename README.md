@@ -24,35 +24,38 @@ npm run dev
 - **API Документация:** http://localhost:8000/docs
 - **Frontend:** http://localhost:9002
 
-## Технологический стек
+ ## Технологический стек
 
-- **Frontend:** Next.js 15, React 19, TypeScript, Tailwind CSS, shadcn/ui
-- **Backend:** Python FastAPI, SQLAlchemy, Alembic
-- **Database:** PostgreSQL 15
-- **Queue:** Redis + Celery
-- **Deployment:** Docker Compose
+ - **Frontend:** Next.js 15, React 19, TypeScript, Tailwind CSS, shadcn/ui
+ - **Backend:** Python FastAPI, SQLAlchemy, Alembic
+ - **Database:** PostgreSQL 15
+ - **Queue:** Redis + Celery (для асинхронных задач синхронизации данных)
+ - **Deployment:** Docker Compose
+
+ **Важно:** Для работы синхронизации данных с Wildberries требуется запущенный Redis и Celery worker. См. [docs/SETUP.md](docs/SETUP.md) для подробностей.
 
 ## Структура проекта
 
 ```
-igdebablo/
-├── backend/              # Python FastAPI бэкенд
-│   ├── app/
-│   │   ├── api/         # API роуты
-│   │   ├── models/      # SQLAlchemy модели
-│   │   ├── schemas/     # Pydantic схемы
-│   │   ├── services/    # Бизнес-логика
-│   │   └── telegram/    # Telegram бот
-│   ├── alembic/         # Миграции БД
-│   └── run.py           # Точка входа
-│
-├── src/                 # Next.js фронтенд
-│   ├── app/             # Страницы и роуты
-│   ├── components/      # React компоненты
-│   └── lib/             # Утилиты и API клиент
-│
-├── docs/                # Документация
-└── docker-compose.yml    # Docker конфигурация
+ igdebablo/
+ ├── backend/              # Python FastAPI бэкенд
+ │   ├── app/
+ │   │   ├── api/         # API роуты
+ │   │   ├── models/      # SQLAlchemy модели
+ │   │   ├── schemas/     # Pydantic схемы
+ │   │   ├── services/    # Бизнес-логика
+ │   │   ├── tasks/       # Celery задачи (синхронизация данных)
+ │   │   └── telegram/    # Telegram бот
+ │   ├── alembic/         # Миграции БД
+ │   └── run.py           # Точка входа
+ │
+ ├── src/                 # Next.js фронтенд
+ │   ├── app/             # Страницы и роуты
+ │   ├── components/      # React компоненты
+ │   └── lib/             # Утилиты и API клиент
+ │
+ ├── docs/                # Документация
+ └── docker-compose.yml    # Docker конфигурация
 ```
 
 ## Основные функции
@@ -78,6 +81,7 @@ igdebablo/
 - **[docs/DOCKER_QUICK_START.md](docs/DOCKER_QUICK_START.md)** - Быстрый старт с Docker
 
 ### Дополнительно
+- **[docs/WB_CLASSIFICATION.md](docs/WB_CLASSIFICATION.md)** - Классификация операций Wildberries
 - **[docs/TELEGRAM_BOT_SETUP.md](docs/TELEGRAM_BOT_SETUP.md)** - Настройка Telegram бота
 - **[docs/ADMIN_SETUP.md](docs/ADMIN_SETUP.md)** - Настройка администратора
 - **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** - Решение проблем
@@ -101,15 +105,29 @@ curl http://localhost:9002
 4. Подключите аккаунт Wildberries: `POST /api/wb/accounts`
 5. Откройте **фронтенд:** http://localhost:9002
 
-## Разработка
+ ## Разработка
 
-### Backend
+ ### Backend
 
-```bash
-cd backend
-source venv/bin/activate
-python run.py
-```
+ ```bash
+ cd backend
+ source venv/bin/activate
+ python run.py
+ ```
+
+ ### Celery Worker (для асинхронных задач)
+
+ ```bash
+ # Установка Redis (если не установлен)
+ brew install redis  # macOS
+ brew services start redis
+
+ # Запуск Celery worker
+ cd backend
+ celery -A app.celery_app worker --loglevel=info
+ ```
+
+ **Примечание:** Celery worker требуется для синхронизации данных с Wildberries API.
 
 ### Frontend
 
@@ -128,16 +146,17 @@ alembic revision --autogenerate -m "описание"
 alembic upgrade head
 ```
 
-## Переменные окружения
+ ## Переменные окружения
 
-### Backend (.env)
+ ### Backend (.env)
 
-```env
-DATABASE_URL=postgresql://user:password@localhost:5432/igdebablo
-JWT_SECRET=your-secret-key
-CORS_ORIGINS=http://localhost:9002
-TELEGRAM_BOT_TOKEN=your-bot-token
-```
+ ```env
+ DATABASE_URL=postgresql://user:password@localhost:5432/igdebablo
+ REDIS_URL=redis://localhost:6379/0
+ JWT_SECRET=your-secret-key
+ CORS_ORIGINS=http://localhost:9002
+ TELEGRAM_BOT_TOKEN=your-bot-token
+ ```
 
 ### Frontend (.env.local)
 

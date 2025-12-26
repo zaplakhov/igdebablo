@@ -38,12 +38,11 @@ docker-compose up -d
 # Проверка статуса
 docker-compose ps
 
-# Должны быть запущены:
-# - igdebablo-postgres (статус: Up)
-# - igdebablo-redis (статус: Up)
-# - igdebablo-backend (статус: Up)
-# - igdebablo-celery-worker (статус: Up)
-# - igdebablo-celery-beat (статус: Up)
+ # Должны быть запущены:
+ # - igdebablo-postgres (статус: Up)
+ # - igdebablo-redis (статус: Up)
+ # - igdebablo-backend (статус: Up)
+ # - igdebablo-celery-worker (статус: Up) - для синхронизации данных WB
 ```
 
 ### Шаг 3: Проверка бэкенда
@@ -84,13 +83,15 @@ open http://localhost:9002
 curl http://localhost:9002
 ```
 
-## Вариант 2: Локальный запуск (без Docker)
+ ## Вариант 2: Локальный запуск (без Docker)
 
-### Предварительные требования
+ ### Предварительные требования
 
-- Python 3.10+
-- Node.js 18+
-- PostgreSQL 12+ (должен быть запущен локально)
+ - Python 3.10+
+ - Node.js 18+
+ - PostgreSQL 12+ (должен быть запущен локально)
+ - Redis (для работы Celery)
+ - Celery worker (для асинхронных задач синхронизации)
 
 ### Шаг 1: Запуск PostgreSQL
 
@@ -108,53 +109,70 @@ sudo systemctl start postgresql
 createdb igdebablo
 ```
 
-### Шаг 2: Запуск бэкенда
+ ### Шаг 2: Установка и запуск Redis
 
-```bash
-cd backend
+ ```bash
+ # Установка Redis (macOS)
+ brew install redis
+ brew services start redis
 
-# Активация виртуального окружения
-source venv/bin/activate  # Linux/Mac
-# или
-venv\Scripts\activate     # Windows
+ # Проверка работы Redis
+ redis-cli ping
+ # Должен вернуть: PONG
+ ```
 
-# Установка зависимостей (если нужно)
-pip install -r requirements.txt
+ ### Шаг 3: Запуск бэкенда
 
-# Настройка .env
-cp .env.example .env
-# Отредактируйте .env, указав правильный DATABASE_URL
+ ```bash
+ cd backend
 
-# Применение миграций
-alembic upgrade head
+ # Активация виртуального окружения
+ source venv/bin/activate  # Linux/Mac
+ # или
+ venv\Scripts\activate     # Windows
 
-# Запуск сервера
-python run.py
-```
+ # Установка зависимостей (если нужно)
+ pip install -r requirements.txt
 
-### Шаг 3: Проверка бэкенда
+ # Настройка .env
+ cp .env.example .env
+ # Отредактируйте .env, указав правильный DATABASE_URL и REDIS_URL
 
-```bash
-# В другом терминале
-curl http://localhost:8000/health
-# Ожидаемый ответ: {"status":"healthy"}
+ # Применение миграций
+ alembic upgrade head
 
-# Проверка API документации
-open http://localhost:8000/docs
-```
+ # Запуск сервера (терминал 1)
+ python run.py
 
-### Шаг 4: Запуск фронтенда
+ # Запуск Celery worker (терминал 2)
+ celery -A app.celery_app worker --loglevel=info
+ ```
 
-```bash
-# В корне проекта
-npm install
+ **Важно:** Для работы синхронизации данных с Wildberries необходимо запустить и бэкенд, и Celery worker.
 
-# Создание .env.local
-echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > .env.local
+ ### Шаг 4: Проверка бэкенда
 
-# Запуск
-npm run dev
-```
+ ```bash
+ # В другом терминале
+ curl http://localhost:8000/health
+ # Ожидаемый ответ: {"status":"healthy"}
+
+ # Проверка API документации
+ open http://localhost:8000/docs
+ ```
+
+ ### Шаг 5: Запуск фронтенда
+
+ ```bash
+ # В корне проекта
+ npm install
+
+ # Создание .env.local
+ echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > .env.local
+
+ # Запуск
+ npm run dev
+ ```
 
 ## Диагностика проблем
 
@@ -196,21 +214,65 @@ docker-compose exec backend env | grep CORS
 npm run dev
 ```
 
-### Проблема: База данных не подключается
+ ### Проблема: База данных не подключается
 
-```bash
-# 1. Проверьте статус PostgreSQL
-docker-compose ps postgres
+ ```bash
+ # 1. Проверьте статус PostgreSQL
+ docker-compose ps postgres
 
-# 2. Проверьте логи PostgreSQL
-docker-compose logs postgres
+ # 2. Проверьте логи PostgreSQL
+ docker-compose logs postgres
 
-# 3. Проверьте подключение
-docker-compose exec postgres psql -U postgres -d igdebablo -c "SELECT 1;"
+ # 3. Проверьте подключение
+ docker-compose exec postgres psql -U postgres -d igdebablo -c "SELECT 1;"
 
-# 4. Проверьте переменные окружения
-docker-compose exec backend env | grep DATABASE_URL
-```
+ # 4. Проверьте переменные окружения
+ docker-compose exec backend env | grep DATABASE_URL
+ ```
+
+ ### Проблема: Celery не выполняет задачи
+
+ ```bash
+ # 1. Проверьте, что Redis запущен
+ docker-compose ps redis
+ redis-cli ping
+ # Должен вернуть: PONG
+
+ # 2. Проверьте статус Celery worker
+ docker-compose ps celery_worker
+
+ # 3. Проверьте логи Celery worker
+ docker-compose logs -f celery_worker
+
+ # 4. Перезапустите Celery worker
+ docker-compose restart celery_worker
+ ```
+
+ ### Проблема: Синхронизация данных Wildberries не работает
+
+ ```bash
+ # 1. Проверьте, что бэкенд запущен
+ curl http://localhost:8000/health
+
+ # 2. Проверьте, что Celery worker запущен
+ docker-compose ps celery_worker
+
+ # 3. Проверьте, что Redis запущен
+ redis-cli ping
+
+ # 4. Проверьте статус задач синхронизации
+ docker-compose exec backend python -c "
+ from app.database import get_db
+ from app.models.sync_task import SyncTask
+ db = next(get_db())
+ task = db.query(SyncTask).order_by(SyncTask.created_at.desc()).first()
+ if task:
+     print(f'Статус: {task.status}, Прогресс: {task.progress}%')
+ "
+
+ # 5. Проверьте логи Celery для ошибок
+ docker-compose logs celery_worker | tail -50
+ ```
 
 ### Проблема: Порт занят
 

@@ -1,9 +1,8 @@
 """
-Модель для отслеживания задач синхронизации Wildberries
+Model for tracking Wildberries sync tasks
 """
-from sqlalchemy import Column, Integer, String, DateTime, Date, Text, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, Date, Text, ForeignKey, Boolean, func
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
 from app.database import Base
 
 
@@ -35,4 +34,4 @@ class SyncTask(Base):
     updated_at = Column(DateTime, onupdate=func.now())
 
     user = relationship("User")
-    wb_account = relationship("WBAccount")
+    wb_account = relationship("WBAccount", foreign_keys=[wb_account_id])

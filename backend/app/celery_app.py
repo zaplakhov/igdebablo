@@ -10,27 +10,21 @@ try:
         "igdebablo",
         broker=settings.REDIS_URL,
         backend=settings.REDIS_URL,
-        include=["app.tasks.wb_sync_tasks"]
+        include=["app.tasks.wb_sync_tasks", "app.tasks.wb_history_sync", "app.tasks.wb_period_sync"]
     )
 
-    # Конфигурация Celery
-    celery_app.conf.update(
-        task_serializer="json",
-        accept_content=["json"],
-        result_serializer="json",
-        timezone="UTC",
-        enable_utc=True,
-        task_track_started=True,
-        task_time_limit=30 * 60,  # 30 минут максимум на задачу
-        task_soft_time_limit=25 * 60,  # 25 минут мягкий лимит
-        worker_prefetch_multiplier=1,
-        worker_max_tasks_per_child=50,
-    )
+    # Импортируем модули задач для регистрации
+    import app.tasks.wb_history_sync
+    import app.tasks.wb_period_sync
 
     # Импортируем расписание для Celery Beat
     try:
         from app.celery_beat_schedule import beat_schedule
         celery_app.conf.beat_schedule = beat_schedule
+        celery_app.conf.timezone = 'UTC'
+    except ImportError:
+        # Если модуль расписания не найден, используем пустое расписание
+        celery_app.conf.beat_schedule = {}
         celery_app.conf.timezone = 'UTC'
     except ImportError:
         # Если модуль расписания не найден, используем пустое расписание

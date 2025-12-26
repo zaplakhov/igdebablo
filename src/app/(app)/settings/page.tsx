@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Upload, MessageSquare, Lock, Copy, Check, ExternalLink } from "lucide-react"
+import { Upload, MessageSquare, Lock, Copy, Check, ExternalLink, Loader2, CheckCircle2, XCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import * as React from "react"
 import { api, WBAccount, User, WBAccountCreateResponse, SyncTask } from "@/lib/api"
@@ -55,8 +55,26 @@ export default function SettingsPage() {
   const [csvFile, setCsvFile] = React.useState<File | null>(null)
   const [lastCostPriceUpload, setLastCostPriceUpload] = React.useState<Date | null>(null)
   const [lastCostPriceFileName, setLastCostPriceFileName] = React.useState<string | null>(null)
-  const [syncTask, setSyncTask] = React.useState<SyncTask | null>(null)
-  const [isPolling, setIsPolling] = React.useState(false)
+  const [syncTasks, setSyncTasks] = React.useState<Record<number, SyncTask>>({})
+  const [pollingIntervals, setPollingIntervals] = React.useState<Record<number, NodeJS.Timeout>>({})
+  const [primarySyncDates, setPrimarySyncDates] = React.useState<Record<number, string>>({})
+
+  // Загрузка дат первичной синхронизации из localStorage
+  React.useEffect(() => {
+    const saved = localStorage.getItem('primarySyncDates')
+    if (saved) {
+      try {
+        setPrimarySyncDates(JSON.parse(saved))
+      } catch (e) {
+        console.error('Ошибка загрузки дат первичной синхронизации:', e)
+      }
+    }
+  }, [])
+
+  // Сохранение в localStorage при изменении
+  React.useEffect(() => {
+    localStorage.setItem('primarySyncDates', JSON.stringify(primarySyncDates))
+  }, [primarySyncDates])
 
   // Профиль
   const [email, setEmail] = React.useState("")
@@ -116,6 +134,21 @@ export default function SettingsPage() {
       try {
         const accounts = await api.wb.getAccounts()
         setWbAccounts(accounts)
+
+        // Загружаем задачи синхронизации
+        try {
+          const tasks = await api.wb.getSyncTasks()
+          const tasksMap: Record<number, SyncTask> = {}
+          tasks.forEach(task => {
+            if (task.status === 'running' || task.status === 'pending') {
+              tasksMap[task.wb_account_id] = task
+              pollSyncTask(task.wb_account_id, task.id)
+            }
+          })
+          setSyncTasks(tasksMap)
+        } catch (syncError) {
+          console.error("Ошибка загрузки задач синхронизации:", syncError)
+        }
       } catch (error: any) {
         console.error("Ошибка загрузки аккаунтов:", error)
         // Если ошибка авторизации, перенаправляем на страницу входа
@@ -232,10 +265,18 @@ export default function SettingsPage() {
     setIsLoading(true)
     try {
       const result = await api.wb.createAccount(wbApiKey)
-      setSyncTask({ id: result.sync_task_id, status: 'pending', progress: 0, message: 'Подготовка...', date_from: null, date_to: null, records_imported: 0, total_records: 0, error_message: null })
-      pollSyncTask(result.sync_task_id)
       setWbApiKey("")
       const accounts = await api.wb.getAccounts()
+      const newAccount = accounts.find(a => a.id === result.account.id)
+
+      if (newAccount) {
+        setSyncTasks(prev => ({
+          ...prev,
+          [newAccount.id]: { id: result.sync_task_id, wb_account_id: newAccount.id, status: 'pending', progress: 0, message: 'Подготовка...', date_from: null, date_to: null, records_imported: 0, total_records: 0, error_message: null }
+        }))
+        pollSyncTask(newAccount.id, result.sync_task_id)
+      }
+
       setWbAccounts(accounts)
       toast({
         title: t('common.success'),
@@ -252,37 +293,49 @@ export default function SettingsPage() {
     }
   }
 
-  const pollSyncTask = (taskId: number) => {
-    if (isPolling) return
-    setIsPolling(true)
+  const pollSyncTask = (accountId: number, taskId: number) => {
+    if (pollingIntervals[taskId]) return
 
     const pollInterval = setInterval(async () => {
       try {
         const task = await api.wb.getSyncTask(taskId)
-        setSyncTask(task)
+        setSyncTasks(prev => ({ ...prev, [accountId]: task }))
 
         if (task.status === 'completed') {
           clearInterval(pollInterval)
-          setIsPolling(false)
+          setPollingIntervals(prev => {
+            const newIntervals = { ...prev }
+            delete newIntervals[taskId]
+            return newIntervals
+          })
           toast({
             title: t('common.success'),
             description: `Загружено ${task.records_imported.toLocaleString()} записей истории продаж`,
           })
-          setSyncTask(null)
+          // Сохраняем дату первичной синхронизации
+          setPrimarySyncDates(prev => ({
+            ...prev,
+            [accountId]: new Date().toISOString()
+          }))
         } else if (task.status === 'failed') {
           clearInterval(pollInterval)
-          setIsPolling(false)
+          setPollingIntervals(prev => {
+            const newIntervals = { ...prev }
+            delete newIntervals[taskId]
+            return newIntervals
+          })
           toast({
             title: t('common.error'),
             description: task.error_message || 'Не удалось загрузить историю',
             variant: "destructive",
           })
-          setSyncTask(null)
         }
       } catch (error) {
         console.error('Ошибка при проверке статуса задачи:', error)
       }
     }, 3000)
+
+    setPollingIntervals(prev => ({ ...prev, [taskId]: pollInterval }))
   }
 
   const handleUploadCSV = async () => {
@@ -666,34 +719,91 @@ export default function SettingsPage() {
                       Чтобы подключить новый токен с доступом к финансовым отчетам, сначала отключите текущий аккаунт
                     </p>
                     <div className="space-y-2">
-                      {wbAccounts.map((account, index) => (
-                        <div
-                          key={account.id}
-                          className="flex items-center justify-between p-3 border rounded-lg"
-                        >
-                          <div className="flex-1">
-                            <p className="font-medium">
-                              Аккаунт #{index + 1}
-                              {account.seller_id && ` (${account.seller_id})`}
-                            </p>
-                            <p className="text-sm text-muted-foreground">
-                              {t('settings.connected')}: {new Date(account.created_at).toLocaleDateString("ru-RU")}
-                              {account.last_sync_at && (
-                                <> • {t('settings.sync')}: {new Date(account.last_sync_at).toLocaleDateString("ru-RU")}</>
-                              )}
-                            </p>
-                          </div>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => handleDeleteAccount(account.id)}
-                            disabled={deletingAccountId === account.id || deletingAccountId !== null}
-                            className="ml-4"
+                      {wbAccounts.map((account, index) => {
+                        const syncTask = syncTasks[account.id]
+                        const isSyncing = syncTask && (syncTask.status === 'pending' || syncTask.status === 'running')
+                        const isSynced = account.last_sync_at && !isSyncing
+
+                        return (
+                          <div
+                            key={account.id}
+                            className="flex flex-col gap-2 p-3 border rounded-lg"
                           >
-                            {deletingAccountId === account.id ? t('common.loading') : t('settings.disconnect')}
-                          </Button>
-                        </div>
-                      ))}
+                            <div className="flex items-start justify-between">
+                              <div className="flex-1">
+                                <div className="flex items-center gap-2">
+                                  <p className="font-medium">
+                                    Аккаунт #{index + 1}
+                                    {account.seller_id && ` (${account.seller_id})`}
+                                  </p>
+                                  {isSyncing && (
+                                    <Badge variant="default" className="animate-pulse">
+                                      <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                                      Синхронизация
+                                    </Badge>
+                                  )}
+                                  {isSynced && (
+                                    <Badge variant="secondary" className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100">
+                                      <CheckCircle2 className="h-3 w-3 mr-1" />
+                                      Синхронизировано
+                                    </Badge>
+                                  )}
+                                  {syncTask?.status === 'failed' && (
+                                    <Badge variant="destructive">
+                                      <XCircle className="h-3 w-3 mr-1" />
+                                      Ошибка
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-sm text-muted-foreground">
+                                  {t('settings.connected')}: {new Date(account.created_at).toLocaleDateString("ru-RU")}
+                                  {account.last_sync_at && !isSyncing && (
+                                    <> • {t('settings.sync')}: {new Date(account.last_sync_at).toLocaleDateString("ru-RU")}</>
+                                  )}
+                                  {primarySyncDates[account.id] && !isSyncing && (
+                                    <> • Первичная синхронизация: {new Date(primarySyncDates[account.id]).toLocaleString("ru-RU")}</>
+                                  )}
+                                </p>
+                              </div>
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                onClick={() => handleDeleteAccount(account.id)}
+                                disabled={deletingAccountId === account.id || deletingAccountId !== null}
+                                className="ml-4"
+                              >
+                                {deletingAccountId === account.id ? t('common.loading') : t('settings.disconnect')}
+                              </Button>
+                            </div>
+                            {isSyncing && syncTask && (
+                              <div className="space-y-2 pt-1">
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="text-muted-foreground">
+                                    {syncTask.message || 'Загрузка данных...'}
+                                  </span>
+                                  <span className="font-medium">{syncTask.progress}%</span>
+                                </div>
+                                <Progress value={syncTask.progress} className="h-2" />
+                                {syncTask.records_imported > 0 && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Загружено {syncTask.records_imported.toLocaleString()} записей
+                                  </p>
+                                )}
+                                {syncTask.date_from && syncTask.date_to && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Период: {new Date(syncTask.date_from).toLocaleDateString('ru-RU')} - {new Date(syncTask.date_to).toLocaleDateString('ru-RU')}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            {syncTask?.status === 'failed' && syncTask.error_message && (
+                              <p className="text-xs text-destructive">
+                                {syncTask.error_message}
+                              </p>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   </div>
                 ) : (
@@ -709,32 +819,6 @@ export default function SettingsPage() {
               </Button>
             </CardFooter>
           </Card>
-
-          {syncTask && (
-            <Card>
-              <CardContent className="pt-6">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-4 w-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                    <div>
-                      <p className="font-medium">{syncTask.message || 'Загрузка данных...'}</p>
-                      {syncTask.status === 'running' && (
-                        <p className="text-sm text-muted-foreground">
-                          Загружено {syncTask.records_imported.toLocaleString()} записей
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <Progress value={syncTask.progress} className="h-2" />
-                  {syncTask.status === 'running' && syncTask.date_from && syncTask.date_to && (
-                    <p className="text-xs text-muted-foreground">
-                      Период: {new Date(syncTask.date_from).toLocaleDateString('ru-RU')} - {new Date(syncTask.date_to).toLocaleDateString('ru-RU')}
-                    </p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           <Card>
             <CardHeader>

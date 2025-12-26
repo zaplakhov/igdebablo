@@ -52,6 +52,61 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
     acquiring_fee = Decimal(str(sale.get("acquiringFee", 0) or sale.get("acquiring_fee", 0) or sale.get("payment_processing", 0) or 0))
     # Реклама (промо-акции, доп. услуги)
     advertising = Decimal(str(sale.get("supplierPromo", 0) or sale.get("supplier_promo", 0) or sale.get("advertising", 0) or 0))
+    # Компенсация скидки по программе лояльности (появилось 20 сентября 2025)
+    cashback_commission_change = Decimal(str(
+        sale.get("cashbackCommissionChange", 0) or
+        sale.get("cashback_commission_change", 0) or
+        sale.get("additional_payment", 0) or
+        0
+    ))
+
+    # Новые поля для классификации
+    payment_reason = (
+        sale.get("paymentReason") or
+        sale.get("payment_reason") or
+        sale.get("Обоснование для оплаты") or
+        sale.get("supplier_oper_name") or
+        ""
+    )
+    document_type = (
+        sale.get("documentType") or
+        sale.get("document_type") or
+        sale.get("Тип документа") or
+        sale.get("doc_type_name") or
+        ""
+    )
+    return_quantity = int(
+        sale.get("returnQuantity", 0) or
+        sale.get("return_quantity", 0) or
+        sale.get("Количество возврата", 0) or
+        0
+    )
+    srid = (
+        sale.get("srid") or
+        sale.get("sRid") or
+        sale.get("Srid") or
+        sale.get("odid") or
+        sale.get("rrd_id") or
+        ""
+    )
+    supply_number = str(
+        sale.get("supplyNumber", "") or
+        sale.get("supply_number", "") or
+        sale.get("Номер поставки", "") or
+        ""
+    )
+    for_pay_amount = Decimal(str(
+        sale.get("forPay", 0) or
+        sale.get("for_pay", 0) or
+        sale.get("К перечислению Продавцу за реализованный Товар", 0) or
+        0
+    ))
+    expense_types = (
+        sale.get("expenseTypes") or
+        sale.get("expense_types") or
+        sale.get("Виды логистики, штрафов и корректировок ВВ") or
+        ""
+    )
     
     # Если финансовых данных нет, пытаемся рассчитать из доступных полей
     # В /api/v1/supplier/sales есть поля: forPay, paymentSaleAmount, finishedPrice, priceWithDisc
@@ -122,6 +177,7 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
         "penalty": penalty,
         "acquiring_fee": acquiring_fee,
         "advertising": advertising,
+        "cashback_commission_change": cashback_commission_change,
         "cost_price": cost_price,
         "profit": profit,
         "roi": roi,
@@ -129,6 +185,13 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
         "category": sale.get("category", ""),
         "brand": sale.get("brand", ""),
         "delivery_type": delivery_type,
+        "payment_reason": payment_reason,
+        "document_type": document_type,
+        "return_quantity": return_quantity,
+        "srid": srid,
+        "supply_number": supply_number,
+        "for_pay_amount": for_pay_amount,
+        "expense_types": expense_types,
     }
 
 
@@ -158,12 +221,13 @@ def calculate_unit_economics(sales_data: List[Dict]) -> Dict:
         penalty = sale.get("penalty", Decimal(0))
         acquiring_fee = sale.get("acquiring_fee", Decimal(0))
         advertising = sale.get("advertising", Decimal(0))
-        
+        cashback_commission_change = sale.get("cashback_commission_change", Decimal(0))
+
         total_sales += price * quantity
         total_revenue += price * quantity
         total_cost += cost_price * quantity
-        # Учитываем все расходы
-        total_expenses += commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising
+        # Учитываем все расходы включая cashback_commission_change
+        total_expenses += commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change
         total_profit += sale.get("profit") or Decimal(0)
     
     avg_roi = None
@@ -185,3 +249,89 @@ def calculate_unit_economics(sales_data: List[Dict]) -> Dict:
         "avg_margin": avg_margin or Decimal(0),
         "items_count": len(sales_data),
     }
+
+
+def classify_operation(sales_data: Dict) -> str:
+    """
+    Классификация типа операции на основе полей из WB API
+    
+    Типы операций:
+    - sale: Продажа
+    - return: Возврат
+    - logistics_delivery: Логистика (доставка)
+    - logistics_return: Логистика (возврат товара покупателем)
+    - reimbursement: Возмещение издержек (корректировка комиссии)
+    - pvz_reimbursement: Возмещение за ПВЗ
+    - storage: Хранение
+    - logistics_correction: Коррекция логистики
+    - withholding: Удержание
+    - penalty: Штрафы
+    - acquiring_correction: Корректировка эквайринга
+    - storage_recalc: Пересчет хранения
+    - acceptance_recalc: Пересчет платной приемки
+    - logistics_reversal: Сторно логистики
+    - acceptance: Платная приемка
+    - damage_compensation: Компенсация ущерба
+    - loyalty_discount_compensation: Компенсация скидки по программе лояльности
+    - sales_correction: Коррекция продаж
+    - voluntary_return_compensation: Добровольная компенсация при возврате
+    - payment_schedule_change: Изменение срока перечисления
+    - other: Другое
+    
+    Args:
+        sales_data: Нормализованные данные о продаже
+        
+    Returns:
+        Строковый код типа операции
+    """
+    payment_reason = sales_data.get("payment_reason", "")
+    document_type = sales_data.get("document_type", "")
+    quantity = sales_data.get("quantity", 0)
+    price = sales_data.get("price", 0)
+    return_quantity = sales_data.get("return_quantity", 0)
+    expense_types = sales_data.get("expense_types", "")
+    
+    # Логика классификации на основе анализа выгрузки WB
+    if payment_reason == "Продажа" and document_type == "Продажа":
+        return "sale"
+    elif payment_reason == "Возврат" and document_type == "Возврат":
+        return "return"
+    elif payment_reason == "Логистика":
+        if return_quantity > 0:
+            return "logistics_return"
+        else:
+            return "logistics_delivery"
+    elif "Возмещение издержек" in payment_reason:
+        return "reimbursement"
+    elif "Возмещение за выдачу" in payment_reason:
+        return "pvz_reimbursement"
+    elif payment_reason == "Хранение":
+        return "storage"
+    elif payment_reason == "Коррекция логистики":
+        return "logistics_correction"
+    elif payment_reason == "Удержание":
+        return "withholding"
+    elif payment_reason == "Штраф":
+        return "penalty"
+    elif payment_reason == "Корректировка эквайринга":
+        return "acquiring_correction"
+    elif "Пересчет хранения" in payment_reason:
+        return "storage_recalc"
+    elif "Пересчет платной приемки" in payment_reason:
+        return "acceptance_recalc"
+    elif "Сторно логистики" in payment_reason:
+        return "logistics_reversal"
+    elif payment_reason == "Платная приемка":
+        return "acceptance"
+    elif payment_reason == "Компенсация ущерба":
+        return "damage_compensation"
+    elif payment_reason == "Компенсация скидки по программе лояльности":
+        return "loyalty_discount_compensation"
+    elif payment_reason == "Коррекция продаж":
+        return "sales_correction"
+    elif payment_reason == "Добровольная компенсация при возврате":
+        return "voluntary_return_compensation"
+    elif payment_reason == "Разовое изменение срока перечисления денежных средств":
+        return "payment_schedule_change"
+    else:
+        return "other"
