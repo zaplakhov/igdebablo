@@ -21,15 +21,26 @@ This file contains guidelines for agentic coding tools working on this codebase.
  - `npm run genkit:dev` - Start Genkit dev server
  - `npm run genkit:watch` - Start Genkit in watch mode
 
- ### Backend
- - `cd backend && python run.py` - Start FastAPI server (port 8000)
- - `cd backend && celery -A app.celery_app worker --loglevel=info` - Start Celery worker for async tasks
- - `cd backend && alembic upgrade head` - Apply database migrations
- - `cd backend && alembic revision --autogenerate -m "description"` - Create migration
+  ### Backend
+  - `./start_all.sh` - Start ALL services (PostgreSQL, Redis, Backend, Celery) from project root
+  - `./stop_all.sh` - Stop all services
+  - `./start_backend.sh` - Start FastAPI server (port 8000) from project root
+  - `cd backend && python run.py` - Start FastAPI server (port 8000)
+  - `cd backend && celery -A app.celery_app worker --loglevel=info` - Start Celery worker for async tasks
+  - `cd backend && alembic upgrade head` - Apply database migrations
+  - `cd backend && alembic revision --autogenerate -m "description"` - Create migration
 
- **Important:** Celery worker is required for Wildberries data synchronization. See [SETUP.md](SETUP.md) for Redis installation and Celery setup.
+  **Important:** Celery worker is required for Wildberries data synchronization. See [SETUP.md](SETUP.md) for Redis installation and Celery setup.
 
- **Note:** No test framework is configured. Before adding tests, verify the testing approach with the user.
+  ### Testing
+  - `python testpy/health_check.py` - Check health of all services
+  - `python testpy/run_all_tests.py` - Run all tests
+  - `python testpy/test_login.py` - Test login functionality
+  - `python testpy/test_database.py` - Test database connection and user existence
+
+  See [testpy/README.md](testpy/README.md) for more details about testing.
+
+  **Important:** Run `python testpy/health_check.py` before starting development to ensure all services are running!
 
  ## Tech Stack
 

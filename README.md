@@ -15,9 +15,25 @@ docker-compose up -d
 # 2. Проверка бэкенда
 curl http://localhost:8000/health
 
-# 3. Запуск фронтенда
+# 3. Проверка здоровья всех сервисов
+python testpy/health_check.py
+
+# 4. Запуск фронтенда
 npm install
 npm run dev
+```
+
+### Быстрый запуск (Локальная разработка)
+
+```bash
+# Автоматический запуск всех сервисов
+./start_all.sh
+
+# Остановка всех сервисов
+./stop_all.sh
+
+# Проверка здоровья сервисов
+python testpy/health_check.py
 ```
 
 - **Backend API:** http://localhost:8000
@@ -150,8 +166,8 @@ alembic upgrade head
 
  ### Backend (.env)
 
- ```env
- DATABASE_URL=postgresql://user:password@localhost:5432/igdebablo
+  ```env
+  DATABASE_URL=postgresql://deniszaplakhov@localhost:5432/igdebablo_db
  REDIS_URL=redis://localhost:6379/0
  JWT_SECRET=your-secret-key
  CORS_ORIGINS=http://localhost:9002

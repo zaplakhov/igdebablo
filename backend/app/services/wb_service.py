@@ -712,12 +712,12 @@ class WBService:
 
                 # Дополнительная диагностика для возвратов
                 if total_returns == 0 and len(sales_data) > 0:
-            # Проверяем, есть ли записи с operation_type = 'return' в исходных данных
-            return_records = sum(1 for s in sales_data if s.operation_type == 'return')
-            logger.info(f"WB KPI: Возвратов с operation_type='return': {return_records}")
-            if return_records == 0:
-                logger.warning(f"WB KPI: ВНИМАНИЕ! Возвраты = 0 и нет записей с operation_type='return'. "
-                              f"Проверьте логику классификации операций.")
+                        # Проверяем, есть ли записи с operation_type = 'return' в исходных данных
+                        return_records = sum(1 for s in sales_data if s.operation_type == 'return')
+                        logger.info(f"WB KPI: Возвратов с operation_type='return': {return_records}")
+                        if return_records == 0:
+                            logger.warning(f"WB KPI: ВНИМАНИЕ! Возвраты = 0 и нет записей с operation_type='return'. "
+                                          f"Проверьте логику классификации операций.")
         
         # Дополнительная диагностика для валовой прибыли
         if total_for_pay < 0:

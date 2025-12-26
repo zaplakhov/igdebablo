@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     """Настройки приложения из переменных окружения"""
     
     # База данных
-    DATABASE_URL: str = "postgresql://deniszaplakhov@localhost:5432/idebablo"  # Порт 5432 для локального PostgreSQL
+    DATABASE_URL: str = "postgresql://deniszaplakhov@localhost:5432/igdebablo_db"  # Порт 5432 для локального PostgreSQL
     
     # Redis для Celery
     REDIS_URL: str = "redis://localhost:6379/0"
