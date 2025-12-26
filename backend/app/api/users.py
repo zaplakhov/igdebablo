@@ -11,6 +11,7 @@ from app.schemas.auth import UserRegister
 from app.api.dependencies import get_current_admin_user
 from app.services.auth_service import AuthService
 from app.utils.auth import get_password_hash
+from pydantic import BaseModel
 
 router = APIRouter()
 
@@ -91,6 +92,67 @@ async def unblock_user(
         )
     
     user.is_active = True
+    db.commit()
+    db.refresh(user)
+    
+    return user
+
+
+@router.delete("/{user_id}")
+async def delete_user(
+    user_id: int,
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db)
+):
+    """Удаление пользователя"""
+    user = db.query(User).filter(User.id == user_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Пользователь не найден"
+        )
+    
+    if user.id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Нельзя удалить самого себя"
+        )
+    
+    db.delete(user)
+    db.commit()
+    
+    return {"message": "Пользователь успешно удален"}
+
+
+class PasswordUpdate(BaseModel):
+    """Схема для изменения пароля пользователя"""
+    password: str
+
+
+@router.patch("/{user_id}/password", response_model=UserResponse)
+async def update_user_password(
+    user_id: int,
+    password_data: PasswordUpdate,
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db)
+):
+    """Изменение пароля пользователя администратором"""
+    user = db.query(User).filter(User.id == user_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Пользователь не найден"
+        )
+    
+    if len(password_data.password) < 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Пароль должен содержать минимум 6 символов"
+        )
+    
+    user.password_hash = get_password_hash(password_data.password)
     db.commit()
     db.refresh(user)
     

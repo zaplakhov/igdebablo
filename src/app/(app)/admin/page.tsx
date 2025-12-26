@@ -36,17 +36,98 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, User } from "@/lib/api"
-import { MoreHorizontal, Ban, CheckCircle, UserPlus, Copy, Check, AlertCircle } from "lucide-react"
+import { MoreHorizontal, Ban, CheckCircle, UserPlus, Copy, Check, Trash2, Key } from "lucide-react"
 import * as React from "react"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
 import { useLanguage } from "@/contexts/LanguageContext"
 
+// Компонент меню действий для пользователя (отдельный компонент для избежания проблем с гидратацией)
+function UserActionsMenu({ 
+  user, 
+  currentUser, 
+  onBlock, 
+  onChangePassword, 
+  onDelete,
+  t 
+}: { 
+  user: User
+  currentUser: User | null
+  onBlock: () => void
+  onChangePassword: () => void
+  onDelete: () => void
+  t: (key: string) => string
+}) {
+  const [open, setOpen] = React.useState(false)
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild={true}>
+        <Button
+          aria-haspopup="true"
+          size="icon"
+          variant="ghost"
+          disabled={user.id === currentUser?.id}
+          suppressHydrationWarning
+        >
+          <MoreHorizontal className="h-4 w-4" />
+          <span className="sr-only">{t('admin.actions')}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()} suppressHydrationWarning>
+        <DropdownMenuLabel>{t('admin.actions')}</DropdownMenuLabel>
+        <DropdownMenuItem
+          onSelect={(e) => {
+            e.preventDefault();
+            setOpen(false);
+            onBlock();
+          }}
+        >
+          {user.is_active ? (
+            <>
+              <Ban className="mr-2 h-4 w-4" /> {t('admin.block')}
+            </>
+          ) : (
+            <>
+              <CheckCircle className="mr-2 h-4 w-4" /> {t('admin.unblock')}
+            </>
+          )}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={(e) => {
+            e.preventDefault();
+            setOpen(false);
+            // Небольшая задержка для корректного закрытия меню перед открытием диалога
+            setTimeout(() => {
+              onChangePassword();
+            }, 100);
+          }}
+        >
+          <Key className="mr-2 h-4 w-4" /> Изменить пароль
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={(e) => {
+            e.preventDefault();
+            setOpen(false);
+            // Небольшая задержка для корректного закрытия меню перед открытием диалога
+            setTimeout(() => {
+              onDelete();
+            }, 100);
+          }}
+          className="text-destructive focus:text-destructive"
+        >
+          <Trash2 className="mr-2 h-4 w-4" /> Удалить
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export default function AdminPage() {
   const router = useRouter()
   const { toast } = useToast()
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
   const [users, setUsers] = React.useState<User[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
   const [currentUser, setCurrentUser] = React.useState<User | null>(null);
@@ -55,6 +136,19 @@ export default function AdminPage() {
   const [newUserEmail, setNewUserEmail] = React.useState("");
   const [newUserPassword, setNewUserPassword] = React.useState("");
   const [passwordCopied, setPasswordCopied] = React.useState(false);
+  
+  // Изменение пароля
+  const [isChangePasswordDialogOpen, setIsChangePasswordDialogOpen] = React.useState(false);
+  const [selectedUserId, setSelectedUserId] = React.useState<number | null>(null);
+  const [selectedUserEmail, setSelectedUserEmail] = React.useState<string>("");
+  const [changePasswordValue, setChangePasswordValue] = React.useState("");
+  const [changePasswordCopied, setChangePasswordCopied] = React.useState(false);
+  const [isChangingPassword, setIsChangingPassword] = React.useState(false);
+  
+  // Удаление пользователя
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
+  const [userToDelete, setUserToDelete] = React.useState<{ id: number; email: string } | null>(null);
+  const [isDeleting, setIsDeleting] = React.useState(false);
 
   // Генерация сложного пароля
   const generatePassword = () => {
@@ -85,6 +179,14 @@ export default function AdminPage() {
     }
   }, [isCreateDialogOpen]);
 
+  // Генерация пароля при открытии диалога изменения пароля
+  React.useEffect(() => {
+    if (isChangePasswordDialogOpen && selectedUserId) {
+      setChangePasswordValue(generatePassword());
+      setChangePasswordCopied(false);
+    }
+  }, [isChangePasswordDialogOpen, selectedUserId]);
+
   const handleCopyPassword = () => {
     navigator.clipboard.writeText(newUserPassword);
     setPasswordCopied(true);
@@ -94,6 +196,84 @@ export default function AdminPage() {
   const handleRegeneratePassword = () => {
     setNewUserPassword(generatePassword());
     setPasswordCopied(false);
+  };
+
+  const handleCopyChangePassword = () => {
+    navigator.clipboard.writeText(changePasswordValue);
+    setChangePasswordCopied(true);
+    setTimeout(() => setChangePasswordCopied(false), 2000);
+  };
+
+  const handleRegenerateChangePassword = () => {
+    setChangePasswordValue(generatePassword());
+    setChangePasswordCopied(false);
+  };
+
+  const handleDeleteUser = async () => {
+    if (!userToDelete) return;
+
+    setIsDeleting(true);
+    try {
+      await api.users.delete(userToDelete.id);
+      toast({
+        title: t('common.success'),
+        description: `Пользователь ${userToDelete.email} удален`,
+      });
+      setIsDeleteDialogOpen(false);
+      setUserToDelete(null);
+      // Перезагружаем список
+      const data = await api.users.getAll();
+      setUsers(data.users);
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || "Не удалось удалить пользователя",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!selectedUserId || !changePasswordValue.trim()) {
+      toast({
+        title: t('common.error'),
+        description: "Пароль не может быть пустым",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (changePasswordValue.length < 6) {
+      toast({
+        title: t('common.error'),
+        description: "Пароль должен содержать минимум 6 символов",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsChangingPassword(true);
+    try {
+      await api.users.updatePassword(selectedUserId, changePasswordValue);
+      toast({
+        title: t('common.success'),
+        description: `Пароль для пользователя ${selectedUserEmail} изменен`,
+      });
+      setIsChangePasswordDialogOpen(false);
+      setSelectedUserId(null);
+      setSelectedUserEmail("");
+      setChangePasswordValue("");
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || "Не удалось изменить пароль",
+        variant: "destructive",
+      });
+    } finally {
+      setIsChangingPassword(false);
+    }
   };
 
   // Проверка аутентификации и прав администратора
@@ -242,14 +422,10 @@ export default function AdminPage() {
          </div>
 
          <div className="flex items-center gap-2">
-           <Button onClick={() => router.push('/admin/analysis')} variant="outline">
-             <AlertCircle className="mr-2 h-4 w-4" />
-             {t('adminAnalysis.title')}
-           </Button>
-           <Button onClick={() => setIsCreateDialogOpen(true)}>
-             <UserPlus className="mr-2 h-4 w-4" />
-             {t('admin.addUser')}
-           </Button>
+          <Button onClick={() => setIsCreateDialogOpen(true)}>
+            <UserPlus className="mr-2 h-4 w-4" />
+            {language === 'ru' ? 'Добавить пользователя' : 'Add User'}
+          </Button>
          </div>
        </div>
 
@@ -307,35 +483,22 @@ export default function AdminPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild={true}>
-                          <Button
-                            aria-haspopup="true"
-                            size="icon"
-                            variant="ghost"
-                            disabled={user.id === currentUser?.id}
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                            <span className="sr-only">{t('admin.actions')}</span>
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuLabel>{t('admin.actions')}</DropdownMenuLabel>
-                          <DropdownMenuItem
-                            onClick={() => user.is_active ? handleBlockUser(user.id) : handleUnblockUser(user.id)}
-                          >
-                            {user.is_active ? (
-                              <>
-                                <Ban className="mr-2 h-4 w-4" /> {t('admin.block')}
-                              </>
-                            ) : (
-                              <>
-                                <CheckCircle className="mr-2 h-4 w-4" /> {t('admin.unblock')}
-                              </>
-                            )}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <UserActionsMenu 
+                        key={`${user.id}-${isChangePasswordDialogOpen}-${isDeleteDialogOpen}`}
+                        user={user}
+                        currentUser={currentUser}
+                        onBlock={() => user.is_active ? handleBlockUser(user.id) : handleUnblockUser(user.id)}
+                        onChangePassword={() => {
+                          setSelectedUserId(user.id);
+                          setSelectedUserEmail(user.email);
+                          setIsChangePasswordDialogOpen(true);
+                        }}
+                        onDelete={() => {
+                          setUserToDelete({ id: user.id, email: user.email });
+                          setIsDeleteDialogOpen(true);
+                        }}
+                        t={t}
+                      />
                     </TableCell>
                   </TableRow>
                 ))
@@ -425,6 +588,133 @@ export default function AdminPage() {
             </Button>
             <Button onClick={handleCreateUser} disabled={isCreating}>
               {isCreating ? t('common.loading') : t('admin.createUser')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Диалог изменения пароля */}
+      <Dialog 
+        open={isChangePasswordDialogOpen} 
+        onOpenChange={(open) => {
+          setIsChangePasswordDialogOpen(open);
+          if (!open) {
+            // Очищаем состояния при закрытии диалога
+            setSelectedUserId(null);
+            setSelectedUserEmail("");
+            setChangePasswordValue("");
+            setChangePasswordCopied(false);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Изменить пароль</DialogTitle>
+            <DialogDescription>
+              Новый пароль для пользователя {selectedUserEmail}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="change-password">Новый пароль</Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleRegenerateChangePassword}
+                  disabled={isChangingPassword}
+                  className="h-7 text-xs"
+                >
+                  Сгенерировать новый
+                </Button>
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="change-password"
+                  type="text"
+                  value={changePasswordValue}
+                  readOnly
+                  disabled={isChangingPassword}
+                  className="font-mono text-sm"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={handleCopyChangePassword}
+                  disabled={isChangingPassword}
+                >
+                  {changePasswordCopied ? (
+                    <Check className="h-4 w-4 text-green-600" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+              {changePasswordCopied && (
+                <p className="text-xs text-green-600">Пароль скопирован!</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Пароль должен содержать минимум 6 символов
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setIsChangePasswordDialogOpen(false);
+                setSelectedUserId(null);
+                setSelectedUserEmail("");
+                setChangePasswordValue("");
+              }}
+              disabled={isChangingPassword}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={handleChangePassword} disabled={isChangingPassword}>
+              {isChangingPassword ? t('common.loading') : "Изменить пароль"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Диалог удаления пользователя */}
+      <Dialog 
+        open={isDeleteDialogOpen} 
+        onOpenChange={(open) => {
+          setIsDeleteDialogOpen(open);
+          if (!open) {
+            // Очищаем состояние при закрытии диалога
+            setUserToDelete(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Удалить пользователя</DialogTitle>
+            <DialogDescription>
+              Вы уверены, что хотите удалить пользователя {userToDelete?.email}? Это действие нельзя отменить.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setIsDeleteDialogOpen(false);
+                setUserToDelete(null);
+              }}
+              disabled={isDeleting}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDeleteUser}
+              disabled={isDeleting}
+            >
+              {isDeleting ? t('common.loading') : "Удалить"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -212,10 +212,8 @@ export default function SettingsPage() {
 
     setIsSavingProfile(true)
     try {
-      const updateData: { email?: string; nickname?: string; password?: string; telegram_id?: string | null; tax_accounting?: string | null } = {}
-      if (email !== user?.email) {
-        updateData.email = email
-      }
+      const updateData: { nickname?: string; password?: string; telegram_id?: string | null; tax_accounting?: string | null } = {}
+      // Email нельзя изменить после регистрации
       if (nickname !== (user?.nickname || "")) {
         updateData.nickname = nickname
       }
@@ -233,6 +231,11 @@ export default function SettingsPage() {
       if (Object.keys(updateData).length > 0) {
         const updatedUser = await api.auth.updateProfile(updateData)
         setUser(updatedUser)
+        // Обновляем локальные состояния из обновленных данных пользователя
+        setEmail(updatedUser.email)
+        setNickname(updatedUser.nickname || "")
+        setTelegramId(updatedUser.telegram_id || "")
+        setTaxAccounting(updatedUser.tax_accounting || "none")
         setPassword("")
         setConfirmPassword("")
         toast({
@@ -560,7 +563,8 @@ export default function SettingsPage() {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    disabled={isSavingProfile}
+                    disabled={true}
+                    title="Email нельзя изменить после регистрации"
                   />
                 </div>
                 <div className="space-y-2">
