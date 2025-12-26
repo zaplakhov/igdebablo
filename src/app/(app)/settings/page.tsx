@@ -41,6 +41,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 
 export default function SettingsPage() {
   const router = useRouter()
@@ -699,17 +705,19 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="wb-api-token">{t('settings.apiToken')}</Label>
-                  <Input
-                    id="wb-api-token"
-                    type="password"
-                    placeholder={t('settings.enterToken')}
-                    value={wbApiKey}
-                    onChange={(e) => setWbApiKey(e.target.value)}
-                    disabled={isLoading}
-                  />
-                </div>
+                {!isLoadingAccounts && wbAccounts.length === 0 && (
+                  <div className="space-y-2">
+                    <Label htmlFor="wb-api-token">{t('settings.apiToken')}</Label>
+                    <Input
+                      id="wb-api-token"
+                      type="password"
+                      placeholder={t('settings.enterToken')}
+                      value={wbApiKey}
+                      onChange={(e) => setWbApiKey(e.target.value)}
+                      disabled={isLoading}
+                    />
+                  </div>
+                )}
                 {isLoadingAccounts ? (
                   <div className="text-sm text-muted-foreground">Загрузка аккаунтов...</div>
                 ) : wbAccounts.length > 0 ? (
@@ -733,7 +741,7 @@ export default function SettingsPage() {
                               <div className="flex-1">
                                 <div className="flex items-center gap-2">
                                   <p className="font-medium">
-                                    Аккаунт #{index + 1}
+                                    Аккаунт
                                     {account.seller_id && ` (${account.seller_id})`}
                                   </p>
                                   {isSyncing && (
@@ -743,10 +751,27 @@ export default function SettingsPage() {
                                     </Badge>
                                   )}
                                   {isSynced && (
-                                    <Badge variant="secondary" className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100">
-                                      <CheckCircle2 className="h-3 w-3 mr-1" />
-                                      Синхронизировано
-                                    </Badge>
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Badge variant="secondary" className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100">
+                                            <CheckCircle2 className="h-3 w-3 mr-1" />
+                                            Синхронизировано
+                                          </Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          <p>
+                                            Последняя синхронизация: {new Date(account.last_sync_at!).toLocaleString("ru-RU", {
+                                              day: "2-digit",
+                                              month: "2-digit",
+                                              year: "numeric",
+                                              hour: "2-digit",
+                                              minute: "2-digit"
+                                            })}
+                                          </p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
                                   )}
                                   {syncTask?.status === 'failed' && (
                                     <Badge variant="destructive">
@@ -756,10 +781,13 @@ export default function SettingsPage() {
                                   )}
                                 </div>
                                 <p className="text-sm text-muted-foreground">
-                                  {t('settings.connected')}: {new Date(account.created_at).toLocaleDateString("ru-RU")}
-                                  {account.last_sync_at && !isSyncing && (
-                                    <> • {t('settings.sync')}: {new Date(account.last_sync_at).toLocaleDateString("ru-RU")}</>
-                                  )}
+                                  {t('settings.connected')}: {new Date(account.created_at).toLocaleString("ru-RU", {
+                                    day: "2-digit",
+                                    month: "2-digit",
+                                    year: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit"
+                                  })}
                                   {primarySyncDates[account.id] && !isSyncing && (
                                     <> • Первичная синхронизация: {new Date(primarySyncDates[account.id]).toLocaleString("ru-RU")}</>
                                   )}
@@ -813,11 +841,13 @@ export default function SettingsPage() {
                 )}
               </div>
             </CardContent>
-            <CardFooter className="border-t px-6 py-4">
-              <Button onClick={handleConnectWB} disabled={isLoading || !wbApiKey.trim()}>
-                {isLoading ? t('settings.connecting') : t('settings.connect')}
-              </Button>
-            </CardFooter>
+            {!isLoadingAccounts && wbAccounts.length === 0 && (
+              <CardFooter className="border-t px-6 py-4">
+                <Button onClick={handleConnectWB} disabled={isLoading || !wbApiKey.trim()}>
+                  {isLoading ? t('settings.connecting') : t('settings.connect')}
+                </Button>
+              </CardFooter>
+            )}
           </Card>
 
           <Card>
