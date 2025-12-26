@@ -1,0 +1,316 @@
+"""
+Celery задача для полной синхронизации истории Wildberries с прогрессом
+"""
+from datetime import date, datetime, timedelta
+from sqlalchemy.orm import Session
+from celery import shared_task
+from app.models.wb_account import WBAccount
+from app.models.sync_task import SyncTask
+from app.models.sales_data import SalesData
+from app.services.wb_stats_client import WBStatsClient
+from app.utils.encryption import decrypt_token
+from app.utils.wb_parser import normalize_sales_data, classify_operation
+from decimal import Decimal
+import logging
+import time
+
+logger = logging.getLogger(__name__)
+
+WB_DATA_AVAILABLE_FROM = date(2024, 1, 29)
+CHUNK_SIZE_DAYS = 30
+REQUEST_DELAY_SECONDS = 60
+BACKOFF_INITIAL = 60
+BACKOFF_MULTIPLIER = 2
+BACKOFF_MAX = 300
+
+
+def get_sync_db() -> Session:
+    """Получение сессии БД для Celery задачи"""
+    from app.database import SessionLocal
+    return SessionLocal()
+
+
+def update_task_progress(db: Session, task_id: int, progress: int, message: str,
+                      records_imported: int = 0, total_records: int = 0):
+    """Обновление прогресса задачи"""
+    task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+    if task:
+        task.progress = progress
+        task.message = message
+        task.records_imported = records_imported
+        if total_records > 0:
+            task.total_records = total_records
+        db.commit()
+    return task
+
+
+def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
+               chunk_start: date, chunk_end: date, task_id: int) -> int:
+    """
+    Синхронизация одного чанка данных
+
+    Returns:
+        Количество обработанных записей
+    """
+    logger.info(f"[sync_chunk] Начало синхронизации чанка {chunk_start} - {chunk_end}")
+    logger.info(f"[sync_chunk] wb_account.id: {wb_account.id}")
+
+    imported_count = 0
+    rrdid = 0
+
+    while True:
+        try:
+            logger.info(f"[sync_chunk] Запрос к API с rrdid={rrdid}")
+            sales_data = client.get_sales_report(
+                date_from=chunk_start.isoformat(),
+                date_to=chunk_end.isoformat(),
+                rrdid=rrdid
+            )
+
+            logger.info(f"[sync_chunk] Получено данных: {len(sales_data) if sales_data else 0} записей")
+
+            if not sales_data:
+                logger.info(f"[sync_chunk] Нет данных от API для периода {chunk_start} - {chunk_end}")
+                break
+
+            logger.info(f"Получено {len(sales_data)} записей от API для периода {chunk_start} - {chunk_end}")
+
+            for item in sales_data:
+                existing = db.query(SalesData).filter(
+                    SalesData.user_id == wb_account.user_id,
+                    SalesData.wb_account_id == wb_account.id,
+                    SalesData.nm_id == str(item.get("nm_id", "")),
+                    SalesData.sale_dt == item.get("rr_dt", chunk_start)
+                ).first()
+
+                retail_amount = Decimal(str(item.get("retail_amount", 0) or 0))
+                ppvz_for_pay = Decimal(str(item.get("ppvz_for_pay", 0) or 0))
+                delivery_rub = Decimal(str(item.get("delivery_rub", 0) or 0))
+                penalty = Decimal(str(item.get("penalty", 0) or 0))
+                storage_fee = Decimal(str(item.get("storage_fee", 0) or 0))
+                acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or 0))
+                supplier_promo = Decimal(str(item.get("supplier_promo", 0) or 0))
+
+                quantity = item.get("quantity", 1)
+                if quantity == 0:
+                    quantity = 1
+
+                commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else Decimal(0)
+                logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
+
+                if not existing:
+                    # Создаем словарь с данными для нормализации
+                    sale_data_for_normalize = {
+                        "nmId": str(item.get("nm_id", "")),
+                        "supplierArticle": item.get("sa_name", ""),
+                        "date": item.get("rr_dt", chunk_start.isoformat() if hasattr(chunk_start, "isoformat") else str(chunk_start)),
+                        "priceWithDisc": retail_amount or item.get("retail_price_withdisc_rub", 0) or 0,
+                        "quantity": quantity,
+                        "commissionAmount": commission,
+                        "deliveryRub": logistics,
+                        "storageFee": storage_fee,
+                        "penalty": penalty,
+                        "acquiringFee": acquiring_fee,
+                        "supplierPromo": supplier_promo,
+                        "category": item.get("subject_name", ""),
+                        "brand": item.get("brand_name", ""),
+                        "saleType": 1 if item.get("delivery_method") == "FBO" else 0,
+                        "warehouseName": None if item.get("delivery_method") != "FBO" else "FBO",
+                        # Поля классификации из API v5
+                        "doc_type_name": item.get("doc_type_name", ""),
+                        "supplier_oper_name": item.get("supplier_oper_name", ""),
+                        "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
+                    }
+
+                    # Нормализуем данные
+                    normalized = normalize_sales_data(sale_data_for_normalize)
+
+                    # Классифицируем операцию
+                    operation_type = classify_operation(normalized)
+
+                    new_sale = SalesData(
+                        user_id=wb_account.user_id,
+                        wb_account_id=wb_account.id,
+                        **normalized,
+                        operation_type=operation_type,
+                    )
+                    db.add(new_sale)
+                else:
+                    # Обновляем существующую запись с классификацией
+                    existing.price = Decimal(str(item.get("retail_price_withdisc_rub", 0) or 0)) / Decimal(str(quantity))
+                    existing.commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else Decimal(0)
+                    existing.logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
+                    existing.delivery_rub = delivery_rub
+                    existing.storage_fee = Decimal(str(item.get("storage_fee", 0) or 0))
+                    existing.penalty = Decimal(str(item.get("penalty", 0) or 0))
+                    existing.acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or 0))
+                    existing.advertising = Decimal(str(item.get("supplier_promo", 0) or 0))
+                    existing.document_type = item.get("doc_type_name", "")
+                    existing.payment_reason = item.get("supplier_oper_name", "")
+                    existing.srid = str(item.get("odid", "") or item.get("rrd_id", ""))
+
+                imported_count += 1
+
+            db.commit()
+
+            rrdid = sales_data[-1].get('rrd_id', 0)
+
+            if len(sales_data) < 100000:
+                break
+
+        except Exception as e:
+            logger.error(f"Ошибка при загрузке чанка {chunk_start} - {chunk_end}: {e}")
+            raise
+
+    return imported_count
+
+
+@shared_task(bind=True, name='app.tasks.wb_history_sync.sync_wb_full_history')
+def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
+    """
+    Celery задача для полной синхронизации истории Wildberries
+
+    Args:
+        self: Celery Task instance (bind=True)
+        task_id: ID задачи синхронизации
+        wb_account_id: ID аккаунта WB
+    """
+    logger.info(f"[sync_wb_full_history_impl] НАЧАЛО: task_id={task_id}, wb_account_id={wb_account_id}")
+    db = get_sync_db()
+    client = None
+
+    try:
+        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+        if not wb_account:
+            logger.error(f"WBAccount {wb_account_id} not found")
+            return
+        logger.info(f"[sync_wb_full_history_impl] wb_account найден: id={wb_account.id}, is_fully_synced={wb_account.is_fully_synced}")
+
+        task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+        if not task:
+            logger.error(f"SyncTask {task_id} not found")
+            return
+        logger.info(f"[sync_wb_full_history_impl] task найден: id={task.id}, status={task.status}")
+
+        if not wb_account.is_fully_synced:
+            logger.info(f"[sync_wb_full_history_impl] Запуск полной синхронизации")
+            start_date = WB_DATA_AVAILABLE_FROM
+
+            task_type = "full_history"
+        else:
+            if wb_account.last_sync_at:
+                start_date = wb_account.last_sync_at.date() - timedelta(days=14)
+            else:
+                start_date = WB_DATA_AVAILABLE_FROM
+
+            task_type = "incremental"
+
+        end_date = date.today()
+
+        logger.info(f"[sync_wb_full_history_impl] start_date={start_date}, end_date={end_date}, start_date >= end_date: {start_date >= end_date}")
+
+        if start_date > end_date:
+            task.status = "completed"
+            task.progress = 100
+            task.message = "Данные актуальны, загрузка не требуется"
+            task.completed_at = datetime.now()
+            db.commit()
+            return
+
+        total_days = (end_date - start_date).days
+        total_chunks = (total_days // CHUNK_SIZE_DAYS) + (1 if total_days % CHUNK_SIZE_DAYS > 0 else 0)
+
+        task.status = "running"
+        task.started_at = datetime.now()
+        task.task_type = task_type
+        task.date_from = start_date
+        task.date_to = end_date
+        task.total_records = total_chunks * 50000
+        task.message = f"Подготовка к загрузке {total_days} дней ({total_chunks} чанков)..."
+        task.progress = 0
+        db.commit()
+
+        logger.info(f"[sync_wb_full_history_impl] task_id={task_id}, wb_account_id={wb_account_id}")
+        logger.info(f"[sync_wb_full_history_impl] start_date={start_date}, end_date={end_date}")
+        logger.info(f"[sync_wb_full_history_impl] total_chunks={total_chunks}, total_days={total_days}")
+
+        decrypted_api_key = decrypt_token(wb_account.api_key)
+        logger.info(f"[sync_wb_full_history_impl] API ключ расшифрован")
+        client = WBStatsClient(decrypted_api_key)
+
+        chunk_index = 0
+        records_imported = 0
+        current_date = start_date
+
+        backoff_delay = BACKOFF_INITIAL
+
+        while current_date < end_date:
+            chunk_end = min(current_date + timedelta(days=CHUNK_SIZE_DAYS), end_date)
+
+            progress = int((chunk_index / total_chunks) * 100)
+            message = f"Загрузка истории продаж... {progress}%"
+            update_task_progress(db, task_id, progress, message, records_imported)
+            logger.info(f"Синхронизация чанка {chunk_index + 1}/{total_chunks}: {current_date} - {chunk_end}")
+
+            try:
+                chunk_imported = sync_chunk(
+                    db, client, wb_account, current_date, chunk_end, task_id
+                )
+                records_imported += chunk_imported
+
+                backoff_delay = BACKOFF_INITIAL
+
+                time.sleep(REQUEST_DELAY_SECONDS)
+
+            except Exception as e:
+                logger.error(f"Ошибка при синхронизации чанка {current_date} - {chunk_end}: {e}")
+
+                if "429" in str(e) or "Too Many Requests" in str(e):
+                    task.message = f"Rate limit exceeded. Повторная попытка через {backoff_delay} сек..."
+                    db.commit()
+                    time.sleep(backoff_delay)
+
+                    backoff_delay = min(backoff_delay * BACKOFF_MULTIPLIER, BACKOFF_MAX)
+                    continue
+
+                task.status = "failed"
+                task.error_message = str(e)
+                task.completed_at = datetime.now()
+                db.commit()
+
+                if task.retry_count < 3:
+                    task.retry_count += 1
+                    raise e
+                return
+
+            current_date = chunk_end
+            chunk_index += 1
+
+        task.status = "completed"
+        task.progress = 100
+        task.message = f"Загружено {records_imported} записей"
+        task.records_imported = records_imported
+        task.completed_at = datetime.now()
+
+        wb_account.is_fully_synced = True
+        wb_account.last_sync_at = datetime.now()
+        if task_type == "full_history":
+            wb_account.first_sync_task_id = task.id
+
+        db.commit()
+        logger.info(f"Синхронизация успешно завершена для аккаунта {wb_account_id}: {records_imported} записей")
+
+    except Exception as e:
+        logger.error(f"Критическая ошибка при синхронизации аккаунта {wb_account_id}: {e}", exc_info=True)
+        if task:
+            task.status = "failed"
+            task.error_message = str(e)
+            task.completed_at = datetime.now()
+            db.commit()
+    finally:
+        if client:
+            client.close()
+        db.close()
+
+# Экспорт для совместимости (старое название)
+sync_wb_full_history = sync_wb_full_history_impl

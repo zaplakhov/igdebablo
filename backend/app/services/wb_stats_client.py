@@ -1,15 +1,23 @@
 """
 Синхронный клиент для работы с Wildberries Statistics API
 Используется для Celery задач (синхронный код)
+
+Примечание: Для работы с API Wildberries Statistics используется версия v5
+https://statistics-api.wildberries.ru/api/v5/supplier/reportDetailByPeriod
+
+Документация: https://dev.wildberries.ru/openapi/financial-reports-and-accounting
 """
 import requests
 import time
 import warnings
 import base64
 import json
+import logging
 from typing import List, Dict, Optional
 from functools import wraps
 from datetime import date, datetime
+
+logger = logging.getLogger(__name__)
 
 # Подавляем предупреждения о небезопасных SSL запросах
 warnings.filterwarnings('ignore', message='Unverified HTTPS request')
@@ -109,51 +117,69 @@ class WBStatsClient:
 
     @retry_request(max_retries=10, initial_delay=1)
     def get_sales_report(
-        self, 
-        date_from: str, 
-        date_to: str, 
-        limit: int = 100000, 
-        rrd_id: int = 0
+        self,
+        date_from: str,
+        date_to: str,
+        limit: int = 100000,
+        rrdid: int = 0
     ) -> List[Dict]:
         """
         Получение детального отчета о продажах за период
-        Метод /api/v1/supplier/reportDetailByPeriod
-        
+        Метод /api/v5/supplier/reportDetailByPeriod
+
         Поддерживает пагинацию через параметр rrdid
-        
+
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
             limit: Лимит записей (максимум 100000)
-            rrd_id: ID для пагинации (0 для начала)
-            
+            rrdid: ID для пагинации (0 для начала)
+
         Returns:
             Список записей отчета
         """
-        endpoint = f"{self.base_url}/api/v1/supplier/reportDetailByPeriod"
+        endpoint = f"{self.base_url}/api/v5/supplier/reportDetailByPeriod"
         params = {
             "dateFrom": date_from,
             "dateTo": date_to,
             "limit": limit,
-            "rrdid": rrd_id,
+            "rrdid": rrdid,
         }
-        
+
+        logger.info(f"[WB API] Запрос: {endpoint}")
+        logger.info(f"[WB API] Параметры: {params}")
+        logger.info(f"[WB API] Base URL: {self.base_url}")
+        logger.info(f"[WB API] Токен (первые 10 символов): {self.api_key[:10]}...")
+
         response = self.session.get(endpoint, params=params, timeout=30)
-        
+
+        logger.info(f"[WB API] Статус код: {response.status_code}")
+        logger.info(f"[WB API] Размер ответа: {len(response.content)} байт")
+
         # Проверяем статус код и обрабатываем 429
         if response.status_code == 429:
             raise requests.exceptions.HTTPError("429 Too Many Requests", response=response)
-        
+
         response.raise_for_status()
-        
+
         data = response.json()
-        
+
+        logger.info(f"[WB API] Тип данных: {type(data)}")
+
         # API может возвращать данные как список или объект с данными
         if isinstance(data, list):
+            logger.info(f"[WB API] Получен список: {len(data)} записей")
             return data
         elif isinstance(data, dict):
-            return data.get("data", [])
+            logger.info(f"[WB API] Получен словарь с ключами: {list(data.keys())}")
+            result = data.get("data", [])
+            logger.info(f"[WB API] Поле 'data': {len(result)} записей")
+            # Логируем первые 5 записей для отладки
+            if result:
+                logger.info(f"[WB API] Первые записи (первые 2): {result[:2]}")
+            return result
         else:
+            logger.warning(f"[WB API] Неожиданный тип данных: {type(data)}")
             return []
 
     @retry_request(max_retries=10, initial_delay=1)

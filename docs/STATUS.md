@@ -18,6 +18,7 @@
 - ✅ Получение данных о продажах с фильтрами
 - ✅ Расчет unit economics
 - ✅ Получение KPI для дашборда
+- ✅ Классификация операций (19 типов: sale, return, logistics_delivery, reimbursement и др.)
 
 #### Управление себестоимостью
 - ✅ Создание/обновление себестоимости товаров
@@ -95,12 +96,15 @@
 - **Сервисы:** 8
 - **Покрытие документацией:** 100%
 - **API Роутеров:** 8 (auth, wb, users, cost_prices, subscriptions, notifications, cron)
+- **Типов операций WB:** 19 (100% записей классифицированы)
+- **Записей в БД (пример):** 77,149 продаж
 
 ## 🔗 Полезные ссылки
 
 - **API Документация:** http://localhost:8000/docs
 - **ReDoc:** http://localhost:8000/redoc
 - **Frontend:** http://localhost:9002
+- **Классификация операций WB:** [WB_CLASSIFICATION.md](WB_CLASSIFICATION.md)
 
 ## 📝 Примечания
 

@@ -21,6 +21,8 @@ class WBAccountResponse(BaseModel):
     is_active: bool
     created_at: datetime
     last_sync_at: Optional[datetime] = None
+    is_fully_synced: bool = False
+    first_sync_task_id: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -55,6 +57,16 @@ class SalesDataResponse(BaseModel):
     category: Optional[str] = None
     brand: Optional[str] = None
     delivery_type: Optional[str] = None  # FBO или FBS
+
+    # Новые поля для классификации
+    payment_reason: Optional[str] = None
+    document_type: Optional[str] = None
+    return_quantity: int = 0
+    srid: Optional[str] = None
+    supply_number: Optional[str] = None
+    for_pay_amount: Decimal = Decimal(0)
+    expense_types: Optional[str] = None
+    operation_type: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -122,3 +134,37 @@ class CommissionSyncResponse(BaseModel):
     """Схема ответа при синхронизации комиссий"""
     updated_count: int
     message: str
+
+
+class WBAccountCreateResponse(BaseModel):
+    """Схема ответа при создании аккаунта с задачей синхронизации"""
+    account: WBAccountResponse
+    sync_task_id: int
+
+
+class SyncTaskResponse(BaseModel):
+    """Схема ответа для задачи синхронизации"""
+    id: int
+    status: str
+    progress: int
+    message: Optional[str] = None
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    records_imported: int
+    total_records: int
+    error_message: Optional[str] = None
+
+
+class SalesAnalysisResponse(BaseModel):
+    """Схема ответа для анализа данных о продажах"""
+    summary: Dict[str, Any]
+    operation_types_distribution: Dict[str, Any]
+    payment_reason_distribution: Dict[str, Any]
+    quantity_distribution: Dict[str, Any]
+    price_quantity_combinations: Dict[str, Any]
+    expenses_distribution: Dict[str, Any]
+    delivery_type_distribution: Dict[str, Any]
+    duplication_analysis: Dict[str, Any]
+    financial_fields_analysis: Dict[str, Any]
+    date_distribution: Dict[str, Any]
+    examples_by_category: Dict[str, List[Dict[str, Any]]]

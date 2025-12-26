@@ -591,22 +591,25 @@ export default function DashboardPage() {
     }
 
     // Сначала фильтруем дубликаты (та же логика, что и в KPI на бэкенде)
-    // Важно: возвраты и продажи обрабатываем отдельно, чтобы не потерять возвраты
+    // Используем operation_type для определения типа операции
     const uniqueSalesDataForChart = new Map<string, SalesData>()
     salesData.forEach(sale => {
       // Пропускаем записи с пустым nm_id
       if (!sale.nm_id || sale.nm_id.trim() === "") return
 
-      const quantity = Number(sale.quantity) || 0
-      const isReturn = quantity < 0
+      // Определяем тип операции на основе классификации
+      const opType = sale.operation_type
+      const isSale = opType === 'sale'
+      const isReturn = opType === 'return'
 
-      // Для возвратов и продаж используем разные ключи, чтобы не смешивать их
-      // Ключ включает знак quantity, чтобы возвраты и продажи не конфликтовали
-      const recordKey = `${sale.nm_id}_${sale.sale_dt}_${quantity}`
+      // Для продаж и возвратов используем operation_type в ключе, а не quantity
+      // так как возвраты могут иметь quantity > 0
+      const recordKey = isSale || isReturn
+        ? `${sale.nm_id}_${sale.sale_dt}_${opType}`
+        : `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
       const salePrice = Number(sale.price) || 0
 
       // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
-      // Для возвратов выбираем по абсолютному значению цены (возвраты могут иметь отрицательную сумму)
       if (uniqueSalesDataForChart.has(recordKey)) {
         const existing = uniqueSalesDataForChart.get(recordKey)!
         const existingPrice = Number(existing.price) || 0
@@ -614,12 +617,17 @@ export default function DashboardPage() {
         if (isReturn) {
           // Для возвратов выбираем запись с большим абсолютным значением суммы
           const existingAmount = Math.abs(existingPrice * (Number(existing.quantity) || 0))
-          const currentAmount = Math.abs(salePrice * quantity)
+          const currentAmount = Math.abs(salePrice * (Number(sale.quantity) || 0))
           if (currentAmount > existingAmount) {
             uniqueSalesDataForChart.set(recordKey, sale)
           }
-        } else {
+        } else if (isSale) {
           // Для продаж выбираем запись с большей ценой
+          if (salePrice > existingPrice) {
+            uniqueSalesDataForChart.set(recordKey, sale)
+          }
+        } else {
+          // Для других типов выбираем запись с большей ценой
           if (salePrice > existingPrice) {
             uniqueSalesDataForChart.set(recordKey, sale)
           }
@@ -662,20 +670,17 @@ export default function DashboardPage() {
         sales: 0, revenue: 0, expenses: 0, costPrice: 0, profit: 0, returns: 0
       }
 
+      // Определяем тип операции на основе классификации
+      const opType = sale.operation_type
+      const isSale = opType === 'sale'
+      const isReturn = opType === 'return'
+      const isLogisticsDelivery = opType === 'logistics_delivery'
+
       const quantity = Number(sale.quantity) || 0
       const saleAmount = Number(sale.price) * Math.abs(quantity) || 0
 
-      // Определяем возвраты по отрицательному количеству
-      const isReturn = quantity < 0
-
-      if (isReturn) {
-        // Для возвратов добавляем в возвраты
-        groupedData.set(groupKey, {
-          ...existing,
-          returns: existing.returns + Math.abs(saleAmount),
-        })
-      } else {
-        // Для продаж добавляем в продажи и расходы
+      if (isSale) {
+        // ПРОДАЖА
         const saleRevenue = saleAmount
         const saleCostPrice = (Number(sale.cost_price) || 0) * Math.abs(quantity)
         // Расходы = Себестоимость + Комиссия + Хранение + Реклама + Штрафы + Эквайринг + Логистика
@@ -698,11 +703,24 @@ export default function DashboardPage() {
 
         groupedData.set(groupKey, {
           sales: existing.sales + saleAmount,
-          revenue: existing.revenue + saleAmount, // Выручка = сумма продажи (без учета комиссии)
+          revenue: existing.revenue + saleAmount,
           expenses: existing.expenses + saleExpenses,
           costPrice: existing.costPrice + saleCostPrice,
-          profit: existing.profit + saleGrossProfit, // Используем валовую прибыль вместо чистой
+          profit: existing.profit + saleGrossProfit,
           returns: existing.returns,
+        })
+      } else if (isReturn) {
+        // ВОЗВРАТ
+        groupedData.set(groupKey, {
+          ...existing,
+          returns: existing.returns + Math.abs(saleAmount),
+        })
+      } else if (isLogisticsDelivery) {
+        // ЛОГИСТИКА - добавляем расходы на доставку
+        const logistics = Number(sale.logistics) || 0
+        groupedData.set(groupKey, {
+          ...existing,
+          expenses: existing.expenses + logistics,
         })
       }
     })
@@ -784,16 +802,25 @@ export default function DashboardPage() {
     setAccrualsChartData(accrualsData)
 
     // Формируем данные для графика структуры расходов
-    // Сначала фильтруем дубликаты (та же логика, что и в KPI на бэкенде)
+    // Используем operation_type для правильной фильтрации
     const uniqueSalesData = new Map<string, SalesData>()
     salesData.forEach(sale => {
       // Пропускаем записи с пустым nm_id
       if (!sale.nm_id || sale.nm_id.trim() === "") return
 
-      // Пропускаем возвраты (отрицательное количество)
-      if (Number(sale.quantity) < 0) return
+      // Определяем тип операции на основе классификации
+      const opType = sale.operation_type
+      const isSale = opType === 'sale'
+      const isReturn = opType === 'return'
+      const isLogisticsDelivery = opType === 'logistics_delivery'
 
-      const recordKey = `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+      // Пропускаем возвраты (только для структуры расходов)
+      if (isReturn) return
+
+      // Для продаж и logistics_delivery используем operation_type в ключе
+      const recordKey = isSale || isLogisticsDelivery
+        ? `${sale.nm_id}_${sale.sale_dt}_${opType}`
+        : `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
       const salePrice = Number(sale.price) || 0
 
       // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
@@ -851,15 +878,29 @@ export default function DashboardPage() {
         penalty: 0,
       }
 
-      const quantity = Math.abs(Number(sale.quantity)) || 0
-      const costPrice = (Number(sale.cost_price) || 0) * quantity
-      const logistics = Number(sale.logistics) || 0
-      const commission = Number(sale.commission) || 0
-      const delivery = Number(sale.delivery_rub) || 0
-      const storage = Number(sale.storage_fee) || 0
-      const advertising = Number(sale.advertising) || 0
-      const acquiring = Number(sale.acquiring_fee) || 0
-      const penalty = Math.abs(Number(sale.penalty) || 0)
+      // Определяем тип операции
+      const opType = sale.operation_type
+      const isSale = opType === 'sale'
+      const isLogisticsDelivery = opType === 'logistics_delivery'
+
+      let costPrice = 0, logistics = 0, commission = 0, delivery = 0, storage = 0, advertising = 0, acquiring = 0, penalty = 0
+
+      if (isSale) {
+        // Продажа: включаем все расходы
+        const quantity = Math.abs(Number(sale.quantity)) || 0
+        costPrice = (Number(sale.cost_price) || 0) * quantity
+        logistics = Number(sale.logistics) || 0
+        commission = Number(sale.commission) || 0
+        delivery = Number(sale.delivery_rub) || 0
+        storage = Number(sale.storage_fee) || 0
+        advertising = Number(sale.advertising) || 0
+        acquiring = Number(sale.acquiring_fee) || 0
+        penalty = Math.abs(Number(sale.penalty) || 0)
+      } else if (isLogisticsDelivery) {
+        // Логистика: включаем только логистику (НЕ cost_price!)
+        logistics = Number(sale.logistics) || 0
+        // cost_price из logistics_delivery - это стоимость доставки WB, а не расход продавца
+      }
 
       const expenses = costPrice + logistics + commission + delivery + storage + advertising + acquiring + penalty
       totalExpenses += expenses

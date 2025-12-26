@@ -36,7 +36,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, User } from "@/lib/api"
-import { MoreHorizontal, Ban, CheckCircle, UserPlus, Copy, Check } from "lucide-react"
+import { MoreHorizontal, Ban, CheckCircle, UserPlus, Copy, Check, AlertCircle } from "lucide-react"
 import * as React from "react"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
@@ -233,18 +233,25 @@ export default function AdminPage() {
     }
   }
 
-  return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">{t('admin.title')}</h1>
-          <p className="text-muted-foreground">{t('admin.description')}</p>
-        </div>
-        <Button onClick={() => setIsCreateDialogOpen(true)}>
-          <UserPlus className="mr-2 h-4 w-4" />
-          {t('admin.addUser')}
-        </Button>
-      </div>
+   return (
+     <div className="space-y-8">
+       <div className="flex items-center justify-between">
+         <div>
+           <h1 className="text-3xl font-bold">{t('admin.title')}</h1>
+           <p className="text-muted-foreground">{t('admin.description')}</p>
+         </div>
+
+         <div className="flex items-center gap-2">
+           <Button onClick={() => router.push('/admin/analysis')} variant="outline">
+             <AlertCircle className="mr-2 h-4 w-4" />
+             {t('adminAnalysis.title')}
+           </Button>
+           <Button onClick={() => setIsCreateDialogOpen(true)}>
+             <UserPlus className="mr-2 h-4 w-4" />
+             {t('admin.addUser')}
+           </Button>
+         </div>
+       </div>
 
       <Card>
         <CardHeader>

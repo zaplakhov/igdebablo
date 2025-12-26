@@ -25,13 +25,27 @@ class SalesData(Base):
     penalty = Column(Numeric(10, 2), default=0)  # Штрафы
     acquiring_fee = Column(Numeric(10, 2), default=0)  # Эквайринг (платежная комиссия)
     advertising = Column(Numeric(10, 2), default=0)  # Реклама (промо-акции, доп. услуги)
+    cashback_commission_change = Column(Numeric(10, 2), default=0)  # Компенсация скидки по программе лояльности (появилось 20.09.2025)
     cost_price = Column(Numeric(10, 2), nullable=True)  # Себестоимость
     profit = Column(Numeric(10, 2), nullable=True)  # Прибыль (вычисляется)
     roi = Column(Numeric(10, 2), nullable=True)  # ROI в процентах (вычисляется) - может быть больше 1000%
     margin = Column(Numeric(10, 2), nullable=True)  # Маржа в процентах (вычисляется)
     category = Column(String, nullable=True, index=True)  # Категория товара
     brand = Column(String, nullable=True)  # Бренд товара
-    delivery_type = Column(String, nullable=True, index=True)  # Тип доставки: FBO или FBS
+    delivery_type = Column(String, nullable=True, index=True)  # Тип доставки: FBO или FBO
+
+    # Новые поля для классификации операций из WB API
+    payment_reason = Column(String, nullable=True, index=True)  # Обоснование для оплаты
+    document_type = Column(String, nullable=True)  # Тип документа (Продажа/Возврат)
+    return_quantity = Column(Integer, default=0)  # Количество возврата
+    srid = Column(String, nullable=True, index=True)  # Srid - идентификатор транзакции
+    supply_number = Column(String, nullable=True)  # Номер поставки
+    for_pay_amount = Column(Numeric(10, 2), default=0)  # К перечислению Продавцу за реализованный Товар
+    expense_types = Column(String, nullable=True)  # Виды логистики, штрафов и корректировок ВВ
+
+    # Тип операции для быстрой фильтрации
+    operation_type = Column(String, index=True)  # sale, return, logistics_delivery, etc.
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Индексы для оптимизации запросов
@@ -40,6 +54,15 @@ class SalesData(Base):
         Index('idx_user_category', 'user_id', 'category'),
         Index('idx_user_sku', 'user_id', 'sku'),
         Index('idx_user_delivery_type', 'user_id', 'delivery_type'),
+        # Новые индексы
+        Index('idx_sales_srid', 'srid'),
+        Index('idx_sales_payment_reason', 'payment_reason'),
+        Index('idx_sales_operation_type', 'operation_type'),
+        # Индексы для новых полей (добавлено для поддержки cashback_commission_change)
+        Index('idx_sales_cashback_commission_change', 'cashback_commission_change'),
+        # Композитный индекс для поиска дубликатов и корректировок
+        Index('idx_sales_user_srid', 'user_id', 'srid'),
+        Index('idx_sales_user_date_type', 'user_id', 'sale_dt', 'operation_type'),
     )
 
     # Связи

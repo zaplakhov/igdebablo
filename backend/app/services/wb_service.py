@@ -14,7 +14,7 @@ from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.services.wb_client import WildberriesClient
-from app.utils.wb_parser import normalize_sales_data, calculate_unit_economics
+from app.utils.wb_parser import normalize_sales_data, calculate_unit_economics, classify_operation
 from app.utils.encryption import encrypt_token, decrypt_token
 from app.config import settings
 from app.services.commission_service import CommissionService
@@ -264,28 +264,43 @@ class WBService:
                 normalized = normalize_sales_data(
                     sale, cost_prices.get(sale.get("supplierArticle"))
                 )
-                
-                # Логируем первую нормализованную запись для диагностики
+
+                # Классифицируем операцию
+                operation_type = classify_operation(normalized)
+
+                # Логируем первую нормализованную запись с типом операции (расширенное логирование)
                 if idx == 0:
                     logger.info(f"WB Sync: Пример нормализованной записи: nm_id={normalized.get('nm_id')}, "
                                f"sale_dt={normalized.get('sale_dt')}, price={normalized.get('price')}, "
-                               f"commission={normalized.get('commission')}, logistics={normalized.get('logistics')}, "
-                               f"delivery_type={normalized.get('delivery_type')}, "
-                               f"warehouseName={sale.get('warehouseName')}, saleType={sale.get('saleType')}")
+                               f"payment_reason={normalized.get('payment_reason')}, "
+                               f"document_type={normalized.get('document_type')}, "
+                               f"operation_type={operation_type}, "
+                               f"return_quantity={normalized.get('return_quantity')}, "
+                               f"srid={normalized.get('srid')}")
 
                 # Проверяем, не существует ли уже такая запись
-                existing = db.query(SalesData).filter(
-                    SalesData.user_id == wb_account.user_id,
-                    SalesData.wb_account_id == wb_account_id,
-                    SalesData.nm_id == normalized["nm_id"],
-                    SalesData.sale_dt == normalized["sale_dt"],
-                ).first()
+                # Приоритет: srid (уникальный идентификатор WB)
+                if normalized.get("srid"):
+                    existing = db.query(SalesData).filter(
+                        SalesData.user_id == wb_account.user_id,
+                        SalesData.wb_account_id == wb_account_id,
+                        SalesData.srid == normalized["srid"]
+                    ).first()
+                else:
+                    # Fallback на старую логику если нет srid
+                    existing = db.query(SalesData).filter(
+                        SalesData.user_id == wb_account.user_id,
+                        SalesData.wb_account_id == wb_account_id,
+                        SalesData.nm_id == normalized["nm_id"],
+                        SalesData.sale_dt == normalized["sale_dt"],
+                    ).first()
 
                 if not existing:
                     sales_data = SalesData(
                         user_id=wb_account.user_id,
                         wb_account_id=wb_account_id,
-                        **normalized
+                        **normalized,
+                        operation_type=operation_type,  # Добавить поле
                     )
                     db.add(sales_data)
                     count += 1
@@ -465,20 +480,60 @@ class WBService:
             Словарь с KPI
         """
         import logging
+        from app.models.sales_data import SalesData
         logger = logging.getLogger(__name__)
         
         logger.info(f"WB KPI: Запрос данных для периода {date_from} - {date_to}, "
                    f"user_id={user_id}, wb_account_id={wb_account_id}, delivery_type={delivery_type}")
         
-        sales_data = WBService.get_sales_data(
-            db, user_id, date_from, date_to, wb_account_id=wb_account_id, delivery_type=delivery_type
-        )
+        # Получаем WB аккаунты пользователя
+        from app.models.wb_account import WBAccount
+        wb_accounts_query = db.query(WBAccount).filter(WBAccount.user_id == user_id)
         
+        # Если указан wb_account_id, фильтруем по нему
+        if wb_account_id:
+            wb_accounts_query = wb_accounts_query.filter(WBAccount.id == wb_account_id)
+        
+        wb_accounts = wb_accounts_query.all()
+        
+        if not wb_accounts:
+            logger.warning(f"WB KPI: У пользователя {user_id} нет WB аккаунтов")
+            return {
+                "sales": Decimal(0),
+                "revenue": Decimal(0),
+                "cost": Decimal(0),
+                "expenses": Decimal(0),
+                "gross_profit": Decimal(0),
+                "net_profit": Decimal(0),
+                "returns": Decimal(0),
+                "returns_percent": Decimal(0),
+                "returns_quantity": 0,
+            }
+        
+        wb_account_ids = [acc.id for acc in wb_accounts]
+        logger.info(f"WB KPI: Найдены WB аккаунты пользователя {user_id}: {wb_account_ids}")
+         
+         # Получаем sales_data по wb_account_id (НЕ по user_id!)
+         
+        sales_data = db.query(SalesData).filter(
+            SalesData.sale_dt >= date_from,
+            SalesData.sale_dt <= date_to
+        )
+         
+        # Фильтруем по WB аккаунтам пользователя
+        sales_data = sales_data.filter(SalesData.wb_account_id.in_(wb_account_ids))
+         
+        # Фильтр по delivery_type если указан
+        if delivery_type:
+            sales_data = sales_data.filter(SalesData.delivery_type == delivery_type)
+         
+        sales_data = sales_data.all()
+
         # Диагностика: считаем количество продаж по типам доставки
         fbo_count = sum(1 for sale in sales_data if sale.delivery_type == "FBO")
         fbs_count = sum(1 for sale in sales_data if sale.delivery_type == "FBS")
         null_count = sum(1 for sale in sales_data if not sale.delivery_type)
-        
+
         # Проверяем наличие возвратов в исходных данных
         returns_in_original = [s for s in sales_data if s.quantity < 0]
         logger.info(f"WB KPI: Получено {len(sales_data)} записей из БД для периода {date_from} - {date_to}. "
@@ -492,6 +547,7 @@ class WBService:
         total_sales = Decimal(0)
         total_revenue = Decimal(0)
         total_for_pay = Decimal(0)  # Сумма "К перечислению" (forPay)
+        total_logistics = Decimal(0)  # Сумма логистики (из logistics_delivery)
         total_cost = Decimal(0)
         total_expenses = Decimal(0)
         total_returns = Decimal(0)
@@ -501,126 +557,34 @@ class WBService:
         sales_with_expenses = 0
         sales_without_expenses = 0
         
-        # Проверка на дубликаты по комбинации nm_id, sale_dt, quantity
-        # Сначала группируем записи по ключу, чтобы выбрать лучшую запись (с реальной ценой)
-        # Важно: возвраты и продажи обрабатываем отдельно, чтобы не потерять возвраты
-        records_by_key = {}
+        # Проверка на дубликаты по комбинации nm_id, sale_dt, operation_type (важно!)
+        # Обрабатываем все записи без дедупликации
+        # Дедупликация удалена согласно PLAN_FIX_WB_DATA.md
+        # Теперь все записи из WB API сохраняются и учитываются в KPI
+        logger.info(f"WB KPI: Обрабатываем {len(sales_data)} записей без дедупликации")
+
+        # Считаем возвраты по operation_type для диагностики
+        returns_count = sum(1 for s in sales_data if s.operation_type == 'return')
+        sales_count = sum(1 for s in sales_data if s.operation_type == 'sale')
+
+        logger.info(f"WB KPI: В данных: продаж={sales_count}, возвратов={returns_count}")
+
+        # Обрабатываем все записи
         for sale in sales_data:
-            # Пропускаем записи с пустым nm_id (это некорректные данные)
-            if not sale.nm_id or str(sale.nm_id).strip() == "":
-                logger.warning(f"WB KPI: Пропущена запись с пустым nm_id: date={sale.sale_dt}, quantity={sale.quantity}, price={sale.price}")
-                continue
-            
-            record_key = (sale.nm_id, sale.sale_dt, sale.quantity)
-            sale_price = Decimal(str(sale.price or 0))
-            sale_amount = sale_price * sale.quantity
-            # Определяем возвраты по всем признакам
-            is_return = sale.quantity < 0 or sale_amount < 0 or sale_price < 0
-            
-            # Если запись с таким ключом уже есть, выбираем лучшую
-            if record_key in records_by_key:
-                existing = records_by_key[record_key]
-                existing_price = Decimal(str(existing.price or 0))
-                
-                if is_return:
-                    # Для возвратов выбираем запись с большим абсолютным значением суммы
-                    # (возвраты могут иметь отрицательную цену или количество)
-                    existing_amount = abs(existing_price * existing.quantity)
-                    current_amount = abs(sale_price * sale.quantity)
-                    if current_amount > existing_amount:
-                        records_by_key[record_key] = sale
-                else:
-                    # Для продаж выбираем запись с большей ценой
-                    # (предпочитаем записи с реальной ценой над записями с нулевой ценой)
-                    if sale_price > existing_price:
-                        records_by_key[record_key] = sale
-            else:
-                records_by_key[record_key] = sale
-        
-        duplicate_count = len(sales_data) - len(records_by_key)
-        # Считаем возвраты по всем признакам
-        returns_before = sum(1 for s in sales_data if s.quantity < 0 or (s.price or 0) * s.quantity < 0 or (s.price or 0) < 0)
-        returns_after = sum(1 for s in records_by_key.values() if s.quantity < 0 or (s.price or 0) * s.quantity < 0 or (s.price or 0) < 0)
-        
-        if duplicate_count > 0:
-            logger.info(f"WB KPI: Обнаружено {duplicate_count} дубликатов из {len(sales_data)} записей. "
-                       f"Используем {len(records_by_key)} уникальных записей. "
-                       f"Возвратов: было {returns_before}, стало {returns_after}.")
-        
-        if returns_before > returns_after:
-            logger.warning(f"WB KPI: ВНИМАНИЕ! Количество возвратов уменьшилось после фильтрации дубликатов: "
-                         f"было {returns_before}, стало {returns_after}. Возможно, некоторые возвраты были отфильтрованы.")
-        
-        # Диагностика: проверяем, есть ли возвраты в данных
-        returns_in_data = [s for s in records_by_key.values() if s.quantity < 0]
-        logger.info(f"WB KPI: Найдено {len(returns_in_data)} возвратов в данных после фильтрации дубликатов")
-        if len(returns_in_data) > 0:
-            sample_return = returns_in_data[0]
-            logger.info(f"WB KPI: Пример возврата: nm_id={sample_return.nm_id}, date={sample_return.sale_dt}, "
-                       f"quantity={sample_return.quantity}, price={sample_return.price}, "
-                       f"amount={sample_return.price * sample_return.quantity}")
-        
-        # Обрабатываем уникальные записи
-        for sale in records_by_key.values():
             # Получаем цену, если она None или 0, используем 0
             sale_price = Decimal(str(sale.price or 0))
             sale_amount = sale_price * sale.quantity
             
-            # Определяем возвраты по отрицательному количеству, отрицательной сумме или отрицательной цене
-            # Возвраты могут приходить с:
-            # 1. Отрицательным quantity (quantity < 0)
-            # 2. Отрицательной суммой (price * quantity < 0) - может быть при отрицательной цене
-            # 3. Отрицательной ценой (price < 0) - даже если quantity > 0
-            is_return = sale.quantity < 0 or sale_amount < 0 or sale_price < 0
+            # Определяем тип операции на основе классификации
+            op_type = sale.operation_type
+            is_sale = op_type == 'sale'
+            is_return = op_type == 'return'
+            is_logistics_delivery = op_type == 'logistics_delivery'
             
-            if is_return:
-                # Это возврат - вычитаем себестоимость и расходы из общих расходов
-                # так как товар вернулся, мы не понесли эти расходы
-                total_returns += abs(sale_amount)
-                total_quantity_returned += abs(sale.quantity)  # Считаем количество возвращенного товара
-                
-                # Вычитаем себестоимость возвращенного товара из расходов
-                if sale.cost_price:
-                    return_cost = sale.cost_price * abs(sale.quantity)
-                    total_cost -= return_cost  # Вычитаем себестоимость возврата
-                    total_expenses -= return_cost  # Вычитаем из расходов
-                
-                # Вычитаем расходы по возврату (комиссия, логистика и т.д. обычно не возвращаются,
-                # но если они есть в данных, их тоже нужно учесть)
-                return_commission = Decimal(str(sale.commission or 0))
-                return_logistics = Decimal(str(sale.logistics or 0))
-                return_storage_fee = Decimal(str(sale.storage_fee or 0))
-                return_penalty = Decimal(str(sale.penalty or 0))
-                return_acquiring_fee = Decimal(str(sale.acquiring_fee or 0))
-                return_advertising = Decimal(str(sale.advertising or 0))
-                
-                # Расчет "К перечислению" для возврата (обычно отрицательное значение)
-                # При возврате вычитаем сумму, которая была перечислена при продаже
-                return_for_pay = abs(sale_amount) - return_commission - return_logistics - return_storage_fee - abs(return_penalty) - return_acquiring_fee - return_advertising
-                # Если возврат был сделан, то сумма "К перечислению" должна быть вычтена
-                # (так как деньги были возвращены покупателю, а нам вернули товар)
-                total_for_pay -= return_for_pay
-                
-                # Вычитаем расходы по возврату (обычно они уже не актуальны, но для точности вычитаем)
-                # Примечание: комиссия и логистика при возврате обычно не возвращаются продавцу,
-                # но если в данных они отрицательные, значит они были возвращены
-                if return_commission < 0:
-                    total_expenses += return_commission  # Вычитаем (комиссия отрицательная)
-                if return_logistics < 0:
-                    total_expenses += return_logistics  # Вычитаем (логистика отрицательная)
-                # Остальные расходы обычно не возвращаются, но если они отрицательные - вычитаем
-                if return_storage_fee < 0:
-                    total_expenses += return_storage_fee
-                if return_penalty < 0:
-                    total_expenses += return_penalty
-                if return_acquiring_fee < 0:
-                    total_expenses += return_acquiring_fee
-                if return_advertising < 0:
-                    total_expenses += return_advertising
-            else:
-                # Это продажа
+            if is_sale:
+                # ПРОДАЖА
                 total_sales += sale_amount
-                total_quantity_sold += sale.quantity  # Считаем количество проданного товара
+                total_quantity_sold += sale.quantity
                 commission = Decimal(str(sale.commission or 0))
                 logistics = Decimal(str(sale.logistics or 0))
                 
@@ -638,79 +602,122 @@ class WBService:
                     total_cost += cost_price_amount
                 
                 # Расходы включают все типы расходов
-                # Расходы = Себестоимость + Комиссия + Хранение + Реклама + Штрафы + Эквайринг + Логистика
+                # Расходы = Себестоимость + Комиссия + Хранение + Реклама + Штрафы + Эквайринг + Логистика + Cashback
                 storage_fee = Decimal(str(sale.storage_fee or 0))
                 penalty = Decimal(str(sale.penalty or 0))
                 acquiring_fee = Decimal(str(sale.acquiring_fee or 0))
                 advertising = Decimal(str(sale.advertising or 0))
-                # Примечание: logistics уже включает delivery_rub (из normalize_sales_data),
-                # поэтому не нужно суммировать delivery_rub отдельно
-                total_expenses += cost_price_amount + commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising
-                
+                cashback_commission_change = Decimal(str(sale.cashback_commission_change or 0))
+
+                total_expenses += cost_price_amount + commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change
+
                 # Расчет "К перечислению" (forPay) = цена продажи - все расходы (кроме себестоимости)
-                # forPay = price - commission - logistics - storage_fee - penalty - acquiring_fee - advertising
+                # forPay = price - commission - logistics - storage_fee - penalty - acquiring_fee - advertising - cashback_commission_change
                 if sale_price > 0:
-                    sale_for_pay = sale_amount - commission - logistics - storage_fee - abs(penalty) - acquiring_fee - advertising
+                    sale_for_pay = sale_amount - commission - logistics - storage_fee - abs(penalty) - acquiring_fee - advertising - cashback_commission_change
                     # "К перечислению" не может быть отрицательным для продажи
-                    # Если получилось отрицательное, значит расходы больше цены - это ошибка в данных
                     if sale_for_pay < 0:
                         logger.warning(f"WB KPI: Отрицательное 'К перечислению' для продажи: nm_id={sale.nm_id}, "
-                                     f"price={sale_price}, for_pay={sale_for_pay}, расходы={commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising}. "
+                                     f"price={sale_price}, for_pay={sale_for_pay}, расходы={commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change}. "
                                      f"Устанавливаем в 0.")
                         sale_for_pay = Decimal(0)
                 else:
-                    # Если цена = 0, то "К перечислению" = 0
-                    # Но если есть расходы при нулевой цене, это может быть ошибка в данных
-                    if commission > 0 or logistics > 0 or storage_fee > 0 or penalty != 0 or acquiring_fee > 0 or advertising > 0:
+                    if commission > 0 or logistics > 0 or storage_fee > 0 or penalty != 0 or acquiring_fee > 0 or advertising > 0 or cashback_commission_change > 0:
                         logger.warning(f"WB KPI: Запись с нулевой ценой, но с расходами: nm_id={sale.nm_id}, "
-                                     f"расходы={commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising}. "
+                                     f"расходы={commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change}. "
                                      f"Расходы будут учтены, но 'К перечислению' = 0.")
                     sale_for_pay = Decimal(0)
-                
+
                 total_for_pay += sale_for_pay
-                
+
                 # Статистика для диагностики
-                if float(commission) > 0 or float(logistics) > 0 or float(storage_fee) > 0 or float(penalty) != 0 or float(acquiring_fee) > 0 or float(advertising) > 0:
+                if float(commission) > 0 or float(logistics) > 0 or float(storage_fee) > 0 or float(penalty) != 0 or float(acquiring_fee) > 0 or float(advertising) > 0 or float(cashback_commission_change) > 0:
                     sales_with_expenses += 1
                 else:
                     sales_without_expenses += 1
-        
-        # Выручка = сумма продано - сумма возвраты
-        total_revenue = total_sales - total_returns
-        
-        # Убеждаемся, что себестоимость, расходы и сумма к перечислению не стали отрицательными после вычитания возвратов
-        if total_cost < 0:
-            logger.warning(f"WB KPI: Себестоимость стала отрицательной ({total_cost}) после вычитания возвратов. Устанавливаем в 0.")
-            total_cost = Decimal(0)
-        if total_expenses < 0:
-            logger.warning(f"WB KPI: Расходы стали отрицательными ({total_expenses}) после вычитания возвратов. Устанавливаем в 0.")
-            total_expenses = Decimal(0)
-        if total_for_pay < 0:
-            logger.warning(f"WB KPI: Сумма 'К перечислению' стала отрицательной ({total_for_pay}) после вычитания возвратов. Устанавливаем в 0.")
-            total_for_pay = Decimal(0)
-        
-        if sales_without_expenses > 0:
-            logger.warning(f"WB KPI: {sales_without_expenses} продаж без расходов из {len(sales_data)}. "
-                         f"Возможно, у токена нет прав на финансовые данные.")
-        
-        logger.info(f"WB KPI: Расчет для периода {date_from} - {date_to}: "
-                   f"всего записей={len(sales_data)}, дубликатов={duplicate_count}, "
-                   f"sales={total_sales}, revenue={total_revenue}, for_pay={total_for_pay}, cost={total_cost}, "
-                   f"expenses={total_expenses}, quantity_sold={total_quantity_sold}, "
-                   f"returns={total_returns}, quantity_returned={total_quantity_returned}, "
-                   f"продаж с расходами={sales_with_expenses}, без расходов={sales_without_expenses}")
-        
-        # Дополнительная диагностика для возвратов
-        if total_returns == 0 and len(sales_data) > 0:
-            # Проверяем, есть ли записи с признаками возвратов в исходных данных
-            negative_quantity_count = sum(1 for s in sales_data if s.quantity < 0)
-            negative_amount_count = sum(1 for s in sales_data if (s.price or 0) * s.quantity < 0)
-            negative_price_count = sum(1 for s in sales_data if (s.price or 0) < 0)
-            logger.warning(f"WB KPI: ВНИМАНИЕ! Возвраты = 0, но в данных найдено: "
-                         f"записей с отрицательным quantity={negative_quantity_count}, "
-                         f"записей с отрицательной суммой={negative_amount_count}, "
-                         f"записей с отрицательной ценой={negative_price_count}. "
-                         f"Проверьте логику определения возвратов.")
+                    
+            elif is_return:
+                # ВОЗВРАТ
+                # Для возвратов сумма уже может быть отрицательной (если quantity < 0 и price > 0)
+                # или положительной (если в данных WB она записана как возврат с positive price)
+                # В любом случае добавляем абсолютное значение к возвратам
+                total_returns += abs(sale_amount)
+                total_quantity_returned += abs(sale.quantity)
+                
+                # Вычитаем себестоимость возвращенного товара из расходов
+                if sale.cost_price:
+                    return_cost = sale.cost_price * abs(sale.quantity)
+                    total_cost -= return_cost
+                    total_expenses -= return_cost
+                
+                # Вычитаем расходы по возврату
+                return_commission = Decimal(str(sale.commission or 0))
+                return_logistics = Decimal(str(sale.logistics or 0))
+                return_storage_fee = Decimal(str(sale.storage_fee or 0))
+                return_penalty = Decimal(str(sale.penalty or 0))
+                return_acquiring_fee = Decimal(str(sale.acquiring_fee or 0))
+                return_advertising = Decimal(str(sale.advertising or 0))
+                
+                # Расчет "К перечислению" для возврата
+                return_for_pay = abs(sale_amount) - return_commission - return_logistics - return_storage_fee - abs(return_penalty) - return_acquiring_fee - return_advertising
+                total_for_pay -= return_for_pay
+                
+                # Вычитаем расходы по возврату, если они отрицательные
+                if return_commission < 0:
+                    total_expenses += return_commission
+                if return_logistics < 0:
+                    total_expenses += return_logistics
+                if return_storage_fee < 0:
+                    total_expenses += return_storage_fee
+                if return_penalty < 0:
+                    total_expenses += return_penalty
+                if return_acquiring_fee < 0:
+                    total_expenses += return_acquiring_fee
+                if return_advertising < 0:
+                    total_expenses += return_advertising
+                    
+            elif is_logistics_delivery:
+                # ЛОГИСТИКА - добавляем только логистику к расходам
+                # НЕ добавляем cost_price (это стоимость доставки для WB, а не расход продавца)
+                logistics = Decimal(str(sale.logistics) or 0)
+                if logistics != 0:
+                    total_logistics += logistics
+                    total_expenses += logistics
+
+            # Выручка = сумма продано - сумма возвратов
+            total_revenue = total_sales - total_returns
+
+            # Убеждаемся, что себестоимость, расходы и сумма к перечислению не стали отрицательными после вычитания возвратов
+            if total_cost < 0:
+                logger.warning(f"WB KPI: Себестоимость стала отрицательной ({total_cost}) после вычитания возвратов. Устанавливаем в 0.")
+                total_cost = Decimal(0)
+            if total_expenses < 0:
+                logger.warning(f"WB KPI: Расходы стали отрицательными ({total_expenses}) после вычитания возвратов. Устанавливаем в 0.")
+                total_expenses = Decimal(0)
+                if total_for_pay < 0:
+                    logger.warning(f"WB KPI: Сумма 'К перечислению' стала отрицательной ({total_for_pay}) после вычитания возвратов. Устанавливаем в 0.")
+                    total_for_pay = Decimal(0)
+
+                if sales_without_expenses > 0:
+                    logger.warning(f"WB KPI: {sales_without_expenses} продаж без расходов из {len(sales_data)}. "
+                                  f"Возможно, у токена нет прав на финансовые данные.")
+
+                logger.info(f"WB KPI: Расчет для периода {date_from} - {date_to}: "
+                           f"всего записей={len(sales_data)}, "
+                           f"sales={total_sales}, revenue={total_revenue}, for_pay={total_for_pay}, "
+                           f"total_logistics={total_logistics}, cost={total_cost}, "
+                           f"expenses={total_expenses}, quantity_sold={total_quantity_sold}, "
+                           f"returns={total_returns}, quantity_returned={total_quantity_returned}, "
+                           f"продаж с расходами={sales_with_expenses}, без расходов={sales_without_expenses}")
+
+                # Дополнительная диагностика для возвратов
+                if total_returns == 0 and len(sales_data) > 0:
+            # Проверяем, есть ли записи с operation_type = 'return' в исходных данных
+            return_records = sum(1 for s in sales_data if s.operation_type == 'return')
+            logger.info(f"WB KPI: Возвратов с operation_type='return': {return_records}")
+            if return_records == 0:
+                logger.warning(f"WB KPI: ВНИМАНИЕ! Возвраты = 0 и нет записей с operation_type='return'. "
+                              f"Проверьте логику классификации операций.")
         
         # Дополнительная диагностика для валовой прибыли
         if total_for_pay < 0:
@@ -739,4 +746,189 @@ class WBService:
             "returns_percent": returns_percent,
             "returns_quantity": total_quantity_returned,
         }
+
+    @staticmethod
+    def analyze_sales_data(
+        db: Session,
+        user_id: Optional[int] = None,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+        wb_account_id: Optional[int] = None,
+    ):
+        """
+        Детальный анализ данных о продажах для отладки
+
+        Args:
+            db: Сессия БД
+            user_id: ID пользователя (None = все пользователи для админа)
+            date_from: Дата начала
+            date_to: Дата окончания
+            wb_account_id: ID аккаунта WB
+
+        Returns:
+            SalesAnalysisResponse с детальной статистикой
+        """
+        import logging
+        logger = logging.getLogger(__name__)
+
+        # Строим запрос
+        query = db.query(SalesData)
+
+        if user_id:
+            query = query.filter(SalesData.user_id == user_id)
+        if wb_account_id:
+            query = query.filter(SalesData.wb_account_id == wb_account_id)
+        if date_from:
+            query = query.filter(SalesData.sale_dt >= date_from)
+        if date_to:
+            query = query.filter(SalesData.sale_dt <= date_to)
+
+        all_sales = query.all()
+        logger.info(f"WB Analysis: Получено {len(all_sales)} записей для анализа")
+
+        # 1. Summary
+        summary = {
+            "total_records": len(all_sales),
+            "unique_by_srid": len(set(s.srid for s in all_sales if s.srid)),
+            "date_range": {
+                "min": min((s.sale_dt for s in all_sales)) if all_sales else None,
+                "max": max((s.sale_dt for s in all_sales)) if all_sales else None,
+            },
+            "unique_nm_ids": len(set(s.nm_id for s in all_sales)),
+            "total_amount": float(sum((s.price or 0) * s.quantity for s in all_sales)),
+        }
+
+        # 2. Operation types distribution
+        op_types = {}
+        for sale in all_sales:
+            op_type = sale.operation_type or "unknown"
+            if op_type not in op_types:
+                op_types[op_type] = {"count": 0, "examples": []}
+            op_types[op_type]["count"] += 1
+            if len(op_types[op_type]["examples"]) < 5:
+                op_types[op_type]["examples"].append({
+                    "id": sale.id, "nm_id": sale.nm_id, "sale_dt": sale.sale_dt.isoformat(),
+                    "price": float(sale.price), "quantity": sale.quantity,
+                    "operation_type": op_type, "payment_reason": sale.payment_reason
+                })
+
+        # 3. Payment reason distribution
+        payment_reason_dist = {}
+        for sale in all_sales:
+            pr = sale.payment_reason or "unknown"
+            if pr not in payment_reason_dist:
+                payment_reason_dist[pr] = 0
+            payment_reason_dist[pr] += 1
+
+        # 4. Quantity distribution
+        quantity_dist = {"positive": 0, "negative": 0, "zero": 0, "examples": []}
+        for sale in all_sales:
+            if sale.quantity > 0:
+                quantity_dist["positive"] += 1
+            elif sale.quantity < 0:
+                quantity_dist["negative"] += 1
+            else:
+                quantity_dist["zero"] += 1
+            if len(quantity_dist["examples"]) < 10:
+                quantity_dist["examples"].append({
+                    "id": sale.id, "quantity": sale.quantity, "price": float(sale.price),
+                    "nm_id": sale.nm_id, "sale_dt": sale.sale_dt.isoformat()
+                })
+
+        # 5. Price/Quantity combinations
+        price_qty = {}
+        for sale in all_sales:
+            sale_price = float(sale.price or 0)
+            qty = sale.quantity
+            key = f"price_{sale_price}_qty_{qty}"
+            if key not in price_qty:
+                price_qty[key] = 0
+            price_qty[key] += 1
+
+        # 6. Expenses distribution
+        expenses_dist = {}
+        for sale in all_sales:
+            has_commission = (sale.commission or 0) != 0
+            has_logistics = (sale.logistics or 0) != 0
+            has_storage = (sale.storage_fee or 0) != 0
+            has_penalty = (sale.penalty or 0) != 0
+
+            if has_commission:
+                expenses_dist["has_commission"] = expenses_dist.get("has_commission", 0) + 1
+            if has_logistics:
+                expenses_dist["has_logistics"] = expenses_dist.get("has_logistics", 0) + 1
+            if has_storage:
+                expenses_dist["has_storage"] = expenses_dist.get("has_storage", 0) + 1
+            if has_penalty:
+                expenses_dist["has_penalty"] = expenses_dist.get("has_penalty", 0) + 1
+
+        # 7. Delivery type distribution
+        delivery_dist = {}
+        for sale in all_sales:
+            dt = sale.delivery_type or "NULL"
+            if dt not in delivery_dist:
+                delivery_dist[dt] = 0
+            delivery_dist[dt] += 1
+
+        # 8. Duplication analysis
+        srid_groups = {}
+        for sale in all_sales:
+            if sale.srid:
+                if sale.srid not in srid_groups:
+                    srid_groups[sale.srid] = []
+                srid_groups[sale.srid].append(sale)
+
+        dup_analysis = {
+            "by_srid": {
+                "total_groups": len(srid_groups),
+                "total_records": len(all_sales),
+                "duplicate_records": len(all_sales) - len(srid_groups),
+            }
+        }
+
+        # 9. Date distribution
+        date_dist = {}
+        for sale in all_sales:
+            dt_str = sale.sale_dt.isoformat()
+            if dt_str not in date_dist:
+                date_dist[dt_str] = 0
+            date_dist[dt_str] += 1
+
+        # 10. Examples by category
+        examples_by_cat = {
+            "sale": [],
+            "return": [],
+            "logistics_delivery": [],
+            "logistics_return": [],
+            "reimbursement": [],
+            "other": []
+        }
+
+        for sale in all_sales:
+            op_type = sale.operation_type or "other"
+            if op_type in examples_by_cat and len(examples_by_cat[op_type]) < 5:
+                examples_by_cat[op_type].append({
+                    "id": sale.id, "nm_id": sale.nm_id, "sale_dt": sale.sale_dt.isoformat(),
+                    "price": float(sale.price), "quantity": sale.quantity,
+                    "payment_reason": sale.payment_reason, "document_type": sale.document_type,
+                    "srid": sale.srid
+                })
+
+        logger.info(f"WB Analysis завершен. Всего записей: {len(all_sales)}")
+
+        return {
+            "summary": summary,
+            "operation_types_distribution": op_types,
+            "payment_reason_distribution": payment_reason_dist,
+            "quantity_distribution": quantity_dist,
+            "price_quantity_combinations": price_qty,
+            "expenses_distribution": expenses_dist,
+            "delivery_type_distribution": delivery_dist,
+            "duplication_analysis": dup_analysis,
+            "financial_fields_analysis": {},
+            "date_distribution": date_dist,
+            "examples_by_category": examples_by_cat,
+        }
+
+
 

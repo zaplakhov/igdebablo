@@ -12,14 +12,15 @@ class WBAccount(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    api_key = Column(String, nullable=False)  # API токен WB
-    seller_id = Column(String, nullable=True)  # ID продавца WB
+    api_key = Column(String, nullable=False)
+    seller_id = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
-    last_sync_at = Column(DateTime(timezone=True), nullable=True)  # Последняя синхронизация
+    last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    is_fully_synced = Column(Boolean, default=False)
+    first_sync_task_id = Column(Integer, ForeignKey("sync_tasks.id"), nullable=True)
 
-    # Связи
     user = relationship("User", back_populates="wb_accounts")
     sales_data = relationship("SalesData", back_populates="wb_account")
 

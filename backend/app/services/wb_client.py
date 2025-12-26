@@ -453,6 +453,13 @@ class WildberriesClient:
                         item.get("supplier_promo", 0) or 
                         item.get("supplierPromo", 0) or 0
                     )
+                    # Компенсация скидки по программе лояльности (cashback_commission_change)
+                    # Появилось 20 сентября 2025, ранее значения были в additional_payment
+                    cashback_commission_change = float(
+                        item.get("cashback_commission_change", 0) or
+                        item.get("cashbackCommissionChange", 0) or
+                        item.get("additional_payment", 0) or 0
+                    )
                     
                     # Комиссия WB = retail_amount - ppvz_for_pay
                     commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else 0
@@ -523,6 +530,10 @@ class WildberriesClient:
                         ),
                         "saleType": sale_type,
                         "warehouseName": warehouse_name,
+                        # Поля классификации из API v5
+                        "doc_type_name": item.get("doc_type_name", ""),
+                        "supplier_oper_name": item.get("supplier_oper_name", ""),
+                        "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
                     }
                     all_sales.append(sale)
                 
@@ -611,6 +622,13 @@ class WildberriesClient:
                         item.get("supplier_promo", 0) or 
                         item.get("supplierPromo", 0) or 0
                     )
+                    # Компенсация скидки по программе лояльности (cashback_commission_change)
+                    # Появилось 20 сентября 2025, ранее значения были в additional_payment
+                    cashback_commission_change = float(
+                        item.get("cashback_commission_change", 0) or
+                        item.get("cashbackCommissionChange", 0) or
+                        item.get("additional_payment", 0) or 0
+                    )
                     
                     commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else 0
                     # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
@@ -651,18 +669,23 @@ class WildberriesClient:
                         "penalty": penalty,
                         "acquiringFee": acquiring_fee,
                         "supplierPromo": supplier_promo,
+                        "cashbackCommissionChange": cashback_commission_change,
                         "category": (
-                            item.get("subject_name", "") or 
-                            item.get("subjectName", "") or 
+                            item.get("subject_name", "") or
+                            item.get("subjectName", "") or
                             item.get("category", "")
                         ),
                         "brand": (
-                            item.get("brand_name", "") or 
-                            item.get("brandName", "") or 
+                            item.get("brand_name", "") or
+                            item.get("brandName", "") or
                             item.get("brand", "")
                         ),
                         "saleType": sale_type,
                         "warehouseName": warehouse_name,
+                        # Поля классификации из API v5
+                        "doc_type_name": item.get("doc_type_name", ""),
+                        "supplier_oper_name": item.get("supplier_oper_name", ""),
+                        "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
                     }
                     all_sales.append(sale)
                 

@@ -1,0 +1,241 @@
+"""
+Celery задача для инкрементного обновления данных Wildberries
+"""
+from celery import shared_task
+from datetime import date, datetime, timedelta
+from sqlalchemy.orm import Session
+import logging
+import asyncio
+
+from app.database import SessionLocal
+from app.models.wb_account import WBAccount
+from app.models.sales_data import SalesData
+from app.services.wb_service import WBService
+
+logger = logging.getLogger(__name__)
+
+
+def get_sync_db() -> Session:
+    """Получение сессии БД для Celery задачи"""
+    return SessionLocal()
+
+
+@shared_task
+def sync_wb_incremental_for_all_accounts():
+    """
+    Обертка для запуска инкрементного обновления для всех активных аккаунтов
+    Используется в Celery Beat для ежедневного обновления
+    """
+    logger.info("[sync_wb_incremental_for_all_accounts] Начало ежедневного инкрементного обновления для всех аккаунтов")
+
+    db = get_sync_db()
+    try:
+        # Получаем все активные аккаунты WB
+        accounts = db.query(WBAccount).all()
+        logger.info(f"[sync_wb_incremental_for_all_accounts] Найдено {len(accounts)} активных аккаунтов")
+
+        # Запускаем инкрементное обновление для каждого аккаунта
+        for account in accounts:
+            logger.info(f"[sync_wb_incremental_for_all_accounts] Запуск обновления для аккаунта {account.id}")
+            sync_wb_incremental.delay(
+                task_id=0,  # task_id не используется для автоматического обновления
+                wb_account_id=account.id,
+                date_from=None  # Автоматическое определение даты
+            )
+
+        logger.info(f"[sync_wb_incremental_for_all_accounts] Запущено обновление для {len(accounts)} аккаунтов")
+
+    except Exception as e:
+        logger.error(f"[sync_wb_incremental_for_all_accounts] Ошибка: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
+@shared_task
+def check_corrections_for_all_accounts(days_back: int = 7):
+    """
+    Обертка для запуска проверки корректировок для всех активных аккаунтов
+    Используется в Celery Beat для периодической проверки
+    """
+    logger.info(f"[check_corrections_for_all_accounts] Начало проверки корректировок за последние {days_back} дней")
+
+    db = get_sync_db()
+    try:
+        # Получаем все активные аккаунты WB
+        accounts = db.query(WBAccount).all()
+        logger.info(f"[check_corrections_for_all_accounts] Найдено {len(accounts)} активных аккаунтов")
+
+        # Запускаем проверку для каждого аккаунта
+        for account in accounts:
+            logger.info(f"[check_corrections_for_all_accounts] Запуск проверки для аккаунта {account.id}")
+            sync_wb_check_corrections.delay(
+                wb_account_id=account.id,
+                days_back=days_back
+            )
+
+        logger.info(f"[check_corrections_for_all_accounts] Запущена проверка для {len(accounts)} аккаунтов")
+
+    except Exception as e:
+        logger.error(f"[check_corrections_for_all_accounts] Ошибка: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
+@shared_task
+def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None):
+    """
+    Инкрементное обновление данных за период
+
+    Загружает только новые записи, которых нет в БД (по srid)
+
+    Args:
+        task_id: ID задачи синхронизации
+        wb_account_id: ID аккаунта WB
+        date_from: Дата начала периода (если не указана, используется последняя дата синхронизации)
+    """
+    logger.info(f"[sync_wb_incremental] Начало инкрементного обновления для аккаунта {wb_account_id}")
+
+    db = get_sync_db()
+    try:
+        # Получаем аккаунт
+        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+        if not wb_account:
+            logger.error(f"[sync_wb_incremental] Аккаунт не найден: {wb_account_id}")
+            return
+
+        # Определяем период обновления
+        if date_from is None:
+            # Используем последнюю дату синхронизации + 1 день
+            last_sale = db.query(SalesData).filter(
+                SalesData.wb_account_id == wb_account_id
+            ).order_by(SalesData.sale_dt.desc()).first()
+
+            if last_sale:
+                date_from = last_sale.sale_dt + timedelta(days=1)
+                logger.info(f"[sync_wb_incremental] Последняя дата в БД: {last_sale.sale_dt}, загружаем с {date_from}")
+            else:
+                # Если данных нет, загружаем за последние 7 дней
+                date_from = date.today() - timedelta(days=7)
+                logger.info(f"[sync_wb_incremental] Данных нет, загружаем за последние 7 дней с {date_from}")
+
+        date_to = date.today()
+
+        logger.info(f"[sync_wb_incremental] Период обновления: {date_from} - {date_to}")
+
+        # Считаем количество записей до обновления
+        count_before = db.query(SalesData).filter(
+            SalesData.wb_account_id == wb_account_id
+        ).count()
+        logger.info(f"[sync_wb_incremental] Количество записей до обновления: {count_before}")
+
+        # Синхронизируем данные
+        count_new = asyncio.run(WBService.sync_sales_data(
+            db, wb_account_id, date_from, date_to
+        ))
+
+        logger.info(f"[sync_wb_incremental] Загружено новых записей: {count_new}")
+
+        # Считаем количество записей после обновления
+        count_after = db.query(SalesData).filter(
+            SalesData.wb_account_id == wb_account_id
+        ).count()
+        logger.info(f"[sync_wb_incremental] Количество записей после обновления: {count_after}")
+        logger.info(f"[sync_wb_incremental] Разница: {count_after - count_before}")
+
+        # Проверяем записи за период
+        sales_data = db.query(SalesData).filter(
+            SalesData.wb_account_id == wb_account_id,
+            SalesData.sale_dt >= date_from,
+            SalesData.sale_dt <= date_to
+        ).all()
+
+        logger.info(f"[sync_wb_incremental] Всего записей в БД за период {date_from} - {date_to}: {len(sales_data)}")
+
+        # Проверяем классификацию
+        unclassified = [s for s in sales_data if not s.operation_type or s.operation_type == "other"]
+        if unclassified:
+            logger.warning(f"[sync_wb_incremental] Неклассифицированные записи: {len(unclassified)}")
+            for s in unclassified[:5]:
+                logger.warning(f"  - nm_id={s.nm_id}, payment_reason={s.payment_reason}")
+
+        # Обновляем время последней синхронизации
+        wb_account.last_sync_at = datetime.utcnow()
+        db.commit()
+
+        logger.info(f"[sync_wb_incremental] Инкрементное обновление завершено успешно")
+
+    except Exception as e:
+        logger.error(f"[sync_wb_incremental] Ошибка при инкрементном обновлении: {e}", exc_info=True)
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@shared_task
+def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
+    """
+    Проверка корректирующих операций за последние N дней
+
+    WB может делать корректировки данных, которые приходят как новые операции.
+    Эта задача загружает данные за последние N дней и проверяет наличие новых записей.
+
+    Args:
+        wb_account_id: ID аккаунта WB
+        days_back: Количество дней для проверки (по умолчанию 7)
+    """
+    logger.info(f"[sync_wb_check_corrections] Начало проверки корректировок за последние {days_back} дней")
+
+    db = get_sync_db()
+    try:
+        # Получаем аккаунт
+        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+        if not wb_account:
+            logger.error(f"[sync_wb_check_corrections] Аккаунт не найден: {wb_account_id}")
+            return
+
+        date_from = date.today() - timedelta(days=days_back)
+        date_to = date.today()
+
+        # Считаем количество записей до обновления за период
+        count_before = db.query(SalesData).filter(
+            SalesData.wb_account_id == wb_account_id,
+            SalesData.sale_dt >= date_from,
+            SalesData.sale_dt <= date_to
+        ).count()
+
+        logger.info(f"[sync_wb_check_corrections] Количество записей до проверки: {count_before}")
+
+        # Синхронизируем данные
+        count_new = asyncio.run(WBService.sync_sales_data(
+            db, wb_account_id, date_from, date_to
+        ))
+
+        # Считаем количество записей после обновления за период
+        count_after = db.query(SalesData).filter(
+            SalesData.wb_account_id == wb_account_id,
+            SalesData.sale_dt >= date_from,
+            SalesData.sale_dt <= date_to
+        ).count()
+
+        difference = count_after - count_before
+
+        logger.info(f"[sync_wb_check_corrections] Проверка завершена. Было: {count_before}, стало: {count_after}, разница: {difference}")
+
+        if difference > 0:
+            logger.info(f"[sync_wb_check_corrections] Найдены новые записи (возможно корректировки WB): {difference}")
+        elif difference < 0:
+            logger.warning(f"[sync_wb_check_corrections] Странно: количество записей уменьшилось! Было: {count_before}, стало: {count_after}")
+        else:
+            logger.info(f"[sync_wb_check_corrections] Новых записей нет")
+
+        # Обновляем время последней синхронизации
+        wb_account.last_sync_at = datetime.utcnow()
+        db.commit()
+
+    except Exception as e:
+        logger.error(f"[sync_wb_check_corrections] Ошибка при проверке корректировок: {e}", exc_info=True)
+        db.rollback()
+        raise
+    finally:
+        db.close()

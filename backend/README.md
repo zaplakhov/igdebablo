@@ -22,32 +22,64 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-4. Настройте переменные окружения в `.env`:
-- `DATABASE_URL` - строка подключения к PostgreSQL
-- `JWT_SECRET` - секретный ключ для JWT
-- И другие настройки
+ 4. Настройте переменные окружения в `.env`:
+ - `DATABASE_URL` - строка подключения к PostgreSQL
+ - `REDIS_URL` - строка подключения к Redis (по умолчанию `redis://localhost:6379/0`)
+ - `JWT_SECRET` - секретный ключ для JWT
+ - И другие настройки
 
-5. Создайте базу данных PostgreSQL:
-```bash
-createdb igdebablo
-```
+ 5. Установите и запустите Redis (требуется для Celery):
+ ```bash
+ # macOS
+ brew install redis
+ brew services start redis
 
-6. Примените миграции:
-```bash
-alembic upgrade head
-```
+ # Linux
+ sudo apt-get install redis-server
+ sudo systemctl start redis
 
-## Запуск
+ # Проверьте работу Redis
+ redis-cli ping
+ # Должен вернуть: PONG
+ ```
 
-### Режим разработки:
-```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
+ 6. Создайте базу данных PostgreSQL:
+ ```bash
+ createdb igdebablo
+ ```
 
-### Production:
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
-```
+ 7. Примените миграции:
+ ```bash
+ alembic upgrade head
+ ```
+
+ ## Запуск
+
+ ### Режим разработки:
+
+ **Терминал 1 - FastAPI сервер:**
+ ```bash
+ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+ ```
+
+ **Терминал 2 - Celery worker (для асинхронных задач):**
+ ```bash
+ celery -A app.celery_app worker --loglevel=info
+ ```
+
+ **Важно:** Для работы синхронизации данных с Wildberries необходимо запустить и FastAPI сервер, и Celery worker.
+
+ ### Production:
+
+ **FastAPI:**
+ ```bash
+ uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+ ```
+
+ **Celery:**
+ ```bash
+ celery -A app.celery_app worker --loglevel=info --concurrency=4
+ ```
 
 ## Миграции базы данных
 
@@ -69,21 +101,22 @@ alembic downgrade -1
 ## Структура проекта
 
 ```
-backend/
-├── app/
-│   ├── api/           # API роуты
-│   ├── models/         # SQLAlchemy модели
-│   ├── schemas/        # Pydantic схемы
-│   ├── services/       # Бизнес-логика
-│   ├── telegram/       # Telegram бот
-│   ├── utils/          # Утилиты
-│   ├── middleware/     # Middleware
-│   ├── config.py       # Конфигурация
-│   ├── database.py     # Настройка БД
-│   └── main.py         # Точка входа
-├── alembic/            # Миграции БД
-├── requirements.txt    # Зависимости
-└── .env.example        # Пример переменных окружения
+ backend/
+ ├── app/
+ │   ├── api/           # API роуты
+ │   ├── models/         # SQLAlchemy модели
+ │   ├── schemas/        # Pydantic схемы
+ │   ├── services/       # Бизнес-логика
+ │   ├── tasks/          # Celery задачи (синхронизация данных)
+ │   ├── telegram/       # Telegram бот
+ │   ├── utils/          # Утилиты
+ │   ├── middleware/     # Middleware
+ │   ├── config.py       # Конфигурация
+ │   ├── database.py     # Настройка БД
+ │   └── main.py         # Точка входа
+ ├── alembic/            # Миграции БД
+ ├── requirements.txt    # Зависимости
+ └── .env.example        # Пример переменных окружения
 ```
 
 ## API документация
