@@ -41,6 +41,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 
 export default function SettingsPage() {
   const router = useRouter()
@@ -206,10 +212,8 @@ export default function SettingsPage() {
 
     setIsSavingProfile(true)
     try {
-      const updateData: { email?: string; nickname?: string; password?: string; telegram_id?: string | null; tax_accounting?: string | null } = {}
-      if (email !== user?.email) {
-        updateData.email = email
-      }
+      const updateData: { nickname?: string; password?: string; telegram_id?: string | null; tax_accounting?: string | null } = {}
+      // Email нельзя изменить после регистрации
       if (nickname !== (user?.nickname || "")) {
         updateData.nickname = nickname
       }
@@ -227,6 +231,11 @@ export default function SettingsPage() {
       if (Object.keys(updateData).length > 0) {
         const updatedUser = await api.auth.updateProfile(updateData)
         setUser(updatedUser)
+        // Обновляем локальные состояния из обновленных данных пользователя
+        setEmail(updatedUser.email)
+        setNickname(updatedUser.nickname || "")
+        setTelegramId(updatedUser.telegram_id || "")
+        setTaxAccounting(updatedUser.tax_accounting || "none")
         setPassword("")
         setConfirmPassword("")
         toast({
@@ -554,7 +563,8 @@ export default function SettingsPage() {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    disabled={isSavingProfile}
+                    disabled={true}
+                    title="Email нельзя изменить после регистрации"
                   />
                 </div>
                 <div className="space-y-2">
@@ -689,7 +699,7 @@ export default function SettingsPage() {
         </TabsContent>
 
         {/* Вкладка Wildberries */}
-        <TabsContent value="wildberries" className="space-y-4">
+        <TabsContent value="wildberries" className="!mt-4 space-y-4">
           <Card>
             <CardHeader>
               <CardTitle>{t('settings.wbApi')}</CardTitle>
@@ -699,17 +709,19 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="wb-api-token">{t('settings.apiToken')}</Label>
-                  <Input
-                    id="wb-api-token"
-                    type="password"
-                    placeholder={t('settings.enterToken')}
-                    value={wbApiKey}
-                    onChange={(e) => setWbApiKey(e.target.value)}
-                    disabled={isLoading}
-                  />
-                </div>
+                {!isLoadingAccounts && wbAccounts.length === 0 && (
+                  <div className="space-y-2">
+                    <Label htmlFor="wb-api-token">{t('settings.apiToken')}</Label>
+                    <Input
+                      id="wb-api-token"
+                      type="password"
+                      placeholder={t('settings.enterToken')}
+                      value={wbApiKey}
+                      onChange={(e) => setWbApiKey(e.target.value)}
+                      disabled={isLoading}
+                    />
+                  </div>
+                )}
                 {isLoadingAccounts ? (
                   <div className="text-sm text-muted-foreground">Загрузка аккаунтов...</div>
                 ) : wbAccounts.length > 0 ? (
@@ -733,7 +745,7 @@ export default function SettingsPage() {
                               <div className="flex-1">
                                 <div className="flex items-center gap-2">
                                   <p className="font-medium">
-                                    Аккаунт #{index + 1}
+                                    Аккаунт
                                     {account.seller_id && ` (${account.seller_id})`}
                                   </p>
                                   {isSyncing && (
@@ -743,10 +755,27 @@ export default function SettingsPage() {
                                     </Badge>
                                   )}
                                   {isSynced && (
-                                    <Badge variant="secondary" className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100">
-                                      <CheckCircle2 className="h-3 w-3 mr-1" />
-                                      Синхронизировано
-                                    </Badge>
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Badge variant="secondary" className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100">
+                                            <CheckCircle2 className="h-3 w-3 mr-1" />
+                                            Синхронизировано
+                                          </Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          <p>
+                                            Последняя синхронизация: {new Date(account.last_sync_at!).toLocaleString("ru-RU", {
+                                              day: "2-digit",
+                                              month: "2-digit",
+                                              year: "numeric",
+                                              hour: "2-digit",
+                                              minute: "2-digit"
+                                            })}
+                                          </p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
                                   )}
                                   {syncTask?.status === 'failed' && (
                                     <Badge variant="destructive">
@@ -756,10 +785,13 @@ export default function SettingsPage() {
                                   )}
                                 </div>
                                 <p className="text-sm text-muted-foreground">
-                                  {t('settings.connected')}: {new Date(account.created_at).toLocaleDateString("ru-RU")}
-                                  {account.last_sync_at && !isSyncing && (
-                                    <> • {t('settings.sync')}: {new Date(account.last_sync_at).toLocaleDateString("ru-RU")}</>
-                                  )}
+                                  {t('settings.connected')}: {new Date(account.created_at).toLocaleString("ru-RU", {
+                                    day: "2-digit",
+                                    month: "2-digit",
+                                    year: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit"
+                                  })}
                                   {primarySyncDates[account.id] && !isSyncing && (
                                     <> • Первичная синхронизация: {new Date(primarySyncDates[account.id]).toLocaleString("ru-RU")}</>
                                   )}
@@ -813,11 +845,13 @@ export default function SettingsPage() {
                 )}
               </div>
             </CardContent>
-            <CardFooter className="border-t px-6 py-4">
-              <Button onClick={handleConnectWB} disabled={isLoading || !wbApiKey.trim()}>
-                {isLoading ? t('settings.connecting') : t('settings.connect')}
-              </Button>
-            </CardFooter>
+            {!isLoadingAccounts && wbAccounts.length === 0 && (
+              <CardFooter className="border-t px-6 py-4">
+                <Button onClick={handleConnectWB} disabled={isLoading || !wbApiKey.trim()}>
+                  {isLoading ? t('settings.connecting') : t('settings.connect')}
+                </Button>
+              </CardFooter>
+            )}
           </Card>
 
           <Card>
@@ -830,7 +864,6 @@ export default function SettingsPage() {
             <CardContent>
               <div className="grid w-full max-w-lg items-center gap-4">
                 <div className="grid w-full items-center gap-2">
-                  <Label htmlFor="csv-upload">{t('settings.uploadCsv')}</Label>
                   <div className="flex items-center gap-3">
                     <Input
                       id="csv-upload"
@@ -841,9 +874,6 @@ export default function SettingsPage() {
                       disabled={isLoading}
                     />
                   </div>
-                  <p className="text-sm text-muted-foreground">
-                    {t('settings.csvFormat')}
-                  </p>
                   {csvFile && (
                     <p className="text-sm text-green-600">
                       {t('settings.fileSelected')}: {csvFile.name}
@@ -854,14 +884,15 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between p-3 border rounded-lg">
                     <div>
                       {lastCostPriceFileName ? (
-                        <p className="text-sm text-green-600 font-medium">
-                          Загружен файл: {lastCostPriceFileName}
+                        <p className="text-sm">
+                          <span className="font-medium">Файл </span>
+                          <span className="text-green-600 font-medium">{lastCostPriceFileName}</span>
                         </p>
                       ) : (
                         <p className="font-medium">Себестоимость</p>
                       )}
                       <p className="text-sm text-muted-foreground">
-                        Загружено: {lastCostPriceUpload.toLocaleDateString("ru-RU")} • {lastCostPriceUpload.toLocaleTimeString("ru-RU", { hour: '2-digit', minute: '2-digit' })}
+                        Загружено: {lastCostPriceUpload.toLocaleDateString("ru-RU")}, {lastCostPriceUpload.toLocaleTimeString("ru-RU", { hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
                   </div>

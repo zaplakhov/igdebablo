@@ -3,7 +3,7 @@
 import * as React from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
-import { Calendar as CalendarIcon, RefreshCw, ChevronUp, ChevronDown, BarChart3, Package, Globe } from "lucide-react"
+import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package } from "lucide-react"
 import { DateRange } from "react-day-picker"
 import {
   AreaChart,
@@ -103,7 +103,6 @@ export default function DashboardPage() {
   const [wbAccounts, setWbAccounts] = React.useState<WBAccount[]>([])
   const [salesData, setSalesData] = React.useState<SalesData[]>([])
   const [models, setModels] = React.useState<{ sku: string, name: string }[]>([])
-  const [isSyncing, setIsSyncing] = React.useState(false)
   const [user, setUser] = React.useState<User | null>(null)
 
   // Инициализируем состояние фильтров из localStorage при первой загрузке
@@ -379,73 +378,6 @@ export default function DashboardPage() {
     loadData()
   }, [router])
 
-  // Функция синхронизации данных
-  const handleSync = async () => {
-    if (!date?.from || !date?.to || wbAccounts.length === 0) {
-      toast({
-        title: "Ошибка",
-        description: "Выберите период и подключите аккаунт Wildberries в настройках",
-        variant: "destructive",
-      })
-      return
-    }
-
-    setIsSyncing(true)
-    try {
-      const dateFrom = format(date.from!, "yyyy-MM-dd")
-      const dateTo = format(date.to!, "yyyy-MM-dd")
-      const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : wbAccounts[0]?.id
-
-      const result = await api.wb.sync(dateFrom, dateTo, accountId)
-
-      toast({
-        title: "Синхронизация завершена",
-        description: `Синхронизировано записей: ${result.count}`,
-      })
-
-      // Обновляем аккаунты для получения актуального last_sync_at
-      const accounts = await api.wb.getAccounts()
-      setWbAccounts(accounts)
-
-      // Перезагружаем данные (принудительно обновляем после синхронизации)
-      const deliveryType = selectedModel !== "all" ? selectedModel : undefined
-      console.log("Обновление KPI после синхронизации:", { dateFrom, dateTo, accountId, deliveryType })
-      const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
-      console.log("KPI после синхронизации:", { sales: data.sales, revenue: data.revenue })
-      setKpis(data)
-
-      // Перезагружаем данные о продажах
-      const sales = await api.wb.getSales({
-        dateFrom: dateFrom,
-        dateTo: dateTo,
-        accountId: accountId,
-        deliveryType: deliveryType,
-      })
-      setSalesData(sales)
-
-      // Обновляем модели
-      const uniqueModels = new Map<string, string>()
-      sales.forEach(sale => {
-        const sku = sale.sku || sale.nm_id
-        if (sku && !uniqueModels.has(sku)) {
-          uniqueModels.set(sku, sale.category || "Без категории")
-        }
-      })
-      setModels(Array.from(uniqueModels.entries()).map(([sku, category]) => ({
-        sku,
-        name: `${sku} (${category})`
-      })))
-    } catch (error: any) {
-      toast({
-        title: "Ошибка синхронизации",
-        description: error.message || "Не удалось синхронизировать данные",
-        variant: "destructive",
-      })
-    } finally {
-      setIsSyncing(false)
-    }
-  }
-
   // Загрузка данных о продажах для получения моделей
   React.useEffect(() => {
     if (!date?.from || !date?.to) return
@@ -539,7 +471,7 @@ export default function DashboardPage() {
           console.warn(`Нет данных для периода ${dateFrom} - ${dateTo}. Возможно, нужно синхронизировать данные.`)
           toast({
             title: "Нет данных за выбранный период",
-            description: `Для периода ${dateFrom} - ${dateTo} нет данных. Нажмите кнопку "Синхронизировать" для загрузки данных из Wildberries.`,
+            description: `Для периода ${dateFrom} - ${dateTo} нет данных. Данные синхронизируются автоматически.`,
             variant: "default",
             duration: 5000,
           })
@@ -1412,23 +1344,6 @@ export default function DashboardPage() {
 
             <Tooltip>
               <TooltipTrigger asChild>
-                <Select defaultValue="wb">
-                  <SelectTrigger className="w-10 h-10 p-0">
-                    <Globe className="h-4 w-4" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="wb">Wildberries</SelectItem>
-                    <SelectItem value="ozon">Ozon</SelectItem>
-                  </SelectContent>
-                </Select>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>Маркетплейс: Wildberries</p>
-              </TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
                 <Select
                   value={selectedModel}
                   onValueChange={setSelectedModel}
@@ -1452,29 +1367,6 @@ export default function DashboardPage() {
               </TooltipContent>
             </Tooltip>
 
-            {wbAccounts.length > 0 && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    onClick={handleSync}
-                    variant="outline"
-                    size="icon"
-                    disabled={isSyncing || !date?.from || !date?.to}
-                  >
-                    <RefreshCw className={cn("h-4 w-4", isSyncing && "animate-spin")} />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>
-                    {isSyncing
-                      ? "Синхронизация..."
-                      : wbAccounts[0]?.last_sync_at
-                        ? `Синхронизация: ${format(new Date(wbAccounts[0].last_sync_at), "dd.MM.yyyy HH:mm", { locale: ru })}`
-                        : "Синхронизировать"}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
-            )}
             <Button
               variant="ghost"
               size="sm"
@@ -1492,7 +1384,7 @@ export default function DashboardPage() {
         </TooltipProvider>
       ) : (
         <div className="flex flex-col gap-3">
-          {/* Первая строка: Дата и Агрегация */}
+          {/* Первая строка: Дата, Агрегация, Модель */}
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground whitespace-nowrap">Дата начисления</span>
@@ -1565,21 +1457,6 @@ export default function DashboardPage() {
                 </SelectContent>
               </Select>
             </div>
-          </div>
-          {/* Вторая строка: Маркетплейс, Модель, Синхронизация */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground whitespace-nowrap">Маркетплейс</span>
-              <Select defaultValue="wb">
-                <SelectTrigger className="w-[180px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="wb">Wildberries</SelectItem>
-                  <SelectItem value="ozon">Ozon</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground whitespace-nowrap">Модель</span>
               <Select
@@ -1601,24 +1478,6 @@ export default function DashboardPage() {
               </Select>
             </div>
             <div className="flex items-center gap-2 ml-auto">
-              {wbAccounts.length > 0 && (
-                <>
-                  <Button
-                    onClick={handleSync}
-                    variant="outline"
-                    disabled={isSyncing || !date?.from || !date?.to}
-                    className="h-9 w-9 p-0"
-                    title={isSyncing ? "Синхронизация..." : "Синхронизировать"}
-                  >
-                    <RefreshCw className={cn("h-4 w-4", isSyncing && "animate-spin")} />
-                  </Button>
-                  {wbAccounts[0]?.last_sync_at && (
-                    <span className="text-xs text-muted-foreground whitespace-nowrap">
-                      {format(new Date(wbAccounts[0].last_sync_at), "dd.MM.yyyy HH:mm", { locale: ru })}
-                    </span>
-                  )}
-                </>
-              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -1693,7 +1552,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <Card>
+      <Card className="mt-4">
         <CardHeader>
           <CardTitle>Начисления</CardTitle>
         </CardHeader>
@@ -1828,7 +1687,7 @@ export default function DashboardPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="mt-4">
         <CardHeader>
           <CardTitle>Структура расходов</CardTitle>
         </CardHeader>

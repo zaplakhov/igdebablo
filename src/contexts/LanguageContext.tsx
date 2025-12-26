@@ -67,7 +67,7 @@ const translations: Record<Language, Record<string, string>> = {
     "settings.connected": "Подключен",
     "settings.sync": "Синхронизация",
     "settings.costPrice": "Себестоимость товаров",
-    "settings.costPriceDescription": "Загрузите CSV файл с себестоимостью для каждого из ваших товаров",
+    "settings.costPriceDescription": "Загрузите CSV файл с колонками: SKU, CostPrice",
     "settings.uploadCsv": "Загрузить CSV файл",
     "settings.csvFormat": "Файл должен быть в формате CSV с колонками: SKU, CostPrice",
     "settings.fileSelected": "Выбран файл",
@@ -129,25 +129,6 @@ const translations: Record<Language, Record<string, string>> = {
     "admin.passwordMinLength": "Пароль должен содержать минимум 6 символов",
     "admin.passwordCopied": "Пароль скопирован!",
     "admin.regeneratePassword": "Сгенерировать новый",
-
-    // Admin Analysis Page
-    "adminAnalysis.title": "Анализ данных WB",
-    "adminAnalysis.description": "Инструмент для анализа и ресинхронизации данных",
-    "adminAnalysis.parameters": "Параметры анализа",
-    "adminAnalysis.startDate": "Дата начала",
-    "adminAnalysis.endDate": "Дата окончания",
-    "adminAnalysis.runAnalysis": "Запустить анализ",
-    "adminAnalysis.resync": "Пересинхронизировать",
-    "adminAnalysis.export": "Экспорт",
-    "adminAnalysis.summary": "Общая статистика",
-    "adminAnalysis.totalRecords": "Всего записей",
-    "adminAnalysis.uniqueBySrid": "Уникальных по Srid",
-    "adminAnalysis.uniqueProducts": "Уникальных товаров",
-    "adminAnalysis.totalAmount": "Общая сумма",
-    "adminAnalysis.operationTypes": "Распределение по типам операций",
-    "adminAnalysis.resyncConfirm": "Вы уверены, что хотите удалить и заново загрузить данные за период {from} - {to}?",
-    "adminAnalysis.deletedRecords": "Удалено {count} записей",
-    "adminAnalysis.syncStarted": "Запущена синхронизация",
   },
 
   en: {
@@ -268,23 +249,6 @@ const translations: Record<Language, Record<string, string>> = {
     "admin.regeneratePassword": "Generate new",
 
     // Admin Analysis Page
-    "adminAnalysis.title": "WB Data Analysis",
-    "adminAnalysis.description": "Tool for analyzing and resyncing data",
-    "adminAnalysis.parameters": "Analysis parameters",
-    "adminAnalysis.startDate": "Start Date",
-    "adminAnalysis.endDate": "End Date",
-    "adminAnalysis.runAnalysis": "Run Analysis",
-    "adminAnalysis.resync": "Resync Data",
-    "adminAnalysis.export": "Export",
-    "adminAnalysis.summary": "Summary",
-    "adminAnalysis.totalRecords": "Total Records",
-    "adminAnalysis.uniqueBySrid": "Unique by Srid",
-    "adminAnalysis.uniqueProducts": "Unique Products",
-    "adminAnalysis.totalAmount": "Total Amount",
-    "adminAnalysis.operationTypes": "Operation Types",
-    "adminAnalysis.resyncConfirm": "Are you sure you want to delete and resync data for period {from} - {to}?",
-    "adminAnalysis.deletedRecords": "Deleted {count} records",
-    "adminAnalysis.syncStarted": "Sync started",
   },
 }
 

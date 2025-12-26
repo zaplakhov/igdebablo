@@ -33,6 +33,7 @@ class UserResponse(BaseModel):
     """Схема ответа с данными пользователя"""
     id: int
     email: str
+    nickname: Optional[str] = None
     telegram_id: Optional[str] = None
     tax_accounting: Optional[str] = None
     is_active: bool
