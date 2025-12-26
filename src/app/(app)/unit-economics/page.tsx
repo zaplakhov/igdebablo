@@ -178,8 +178,8 @@ export default function UnitEconomicsPage() {
 
       // Перезагружаем данные после синхронизации
       const sales = await api.wb.getSales({
-        date_from: dateFrom,
-        date_to: dateTo,
+        dateFrom: dateFrom,
+        dateTo: dateTo,
       })
       const adapted = adaptSalesDataToUnitEconomics(sales)
       setAllData(adapted)
@@ -214,9 +214,9 @@ export default function UnitEconomicsPage() {
         const dateTo = format(date.to!, "yyyy-MM-dd")
         const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
         const sales = await api.wb.getSales({
-          date_from: dateFrom,
-          date_to: dateTo,
-          wb_account_id: accountId,
+          dateFrom: dateFrom,
+          dateTo: dateTo,
+          accountId: accountId,
         })
         const adapted = adaptSalesDataToUnitEconomics(sales)
         setAllData(adapted)

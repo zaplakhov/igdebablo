@@ -407,9 +407,11 @@ export default function DashboardPage() {
       const accounts = await api.wb.getAccounts()
       setWbAccounts(accounts)
 
-      // Перезагружаем данные
+      // Перезагружаем данные (принудительно обновляем после синхронизации)
       const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+      console.log("Обновление KPI после синхронизации:", { dateFrom, dateTo, accountId, deliveryType })
       const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
+      console.log("KPI после синхронизации:", { sales: data.sales, revenue: data.revenue })
       setKpis(data)
 
       // Перезагружаем данные о продажах
@@ -521,7 +523,15 @@ export default function DashboardPage() {
 
         // Загружаем данные за текущий период
         const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
-        console.log("KPI загружены для периода:", { dateFrom, dateTo, sales: data.sales, revenue: data.revenue, expenses: data.expenses, deliveryType })
+        console.log("KPI загружены для периода:", { 
+          dateFrom, 
+          dateTo, 
+          accountId,
+          deliveryType,
+          sales: data.sales, 
+          revenue: data.revenue, 
+          expenses: data.expenses 
+        })
         setKpis(data)
 
         // Если данных нет, показываем подсказку о синхронизации
@@ -1060,7 +1070,6 @@ export default function DashboardPage() {
     const cost = kpis ? Number(kpis.cost) || 0 : 0
     const expenses = kpis ? Number(kpis.expenses) || 0 : 0
     const gross_profit = kpis ? Number(kpis.gross_profit) || 0 : 0
-    const net_profit = kpis ? Number(kpis.net_profit) || 0 : 0
     const returns = kpis ? Number(kpis.returns) || 0 : 0
     const returns_percent = kpis ? Number(kpis.returns_percent) || 0 : 0
     const returns_quantity = kpis ? Number(kpis.returns_quantity) || 0 : 0
@@ -1155,7 +1164,9 @@ export default function DashboardPage() {
       })
     }
 
-    const avgPrice = totalQuantity > 0 ? totalSalesAmount / totalQuantity : 0
+    // Средняя цена = общая сумма продаж / общее количество
+    // Используем sales из KPI, так как это уже правильная сумма всех продаж
+    const avgPrice = totalQuantity > 0 ? sales / totalQuantity : 0
     const salesWithoutReturns = sales - returns
 
     // Расчет изменения по сравнению с предыдущим периодом
@@ -1174,10 +1185,6 @@ export default function DashboardPage() {
     const prevExpenses = prevKpis ? Number(prevKpis.expenses) || 0 : null
     const expensesChange = prevExpenses !== null && prevExpenses !== 0 ? ((expenses - prevExpenses) / prevExpenses) * 100 : (prevExpenses === 0 && expenses > 0 ? 100 : null)
     const expensesChangeAmount = prevExpenses !== null ? expenses - prevExpenses : null
-
-    const prevNetProfit = prevKpis ? Number(prevKpis.net_profit) || 0 : null
-    const netProfitChange = prevNetProfit !== null && prevNetProfit !== 0 ? ((net_profit - prevNetProfit) / Math.abs(prevNetProfit)) * 100 : (prevNetProfit === 0 && net_profit !== 0 ? (net_profit > 0 ? 100 : -100) : null)
-    const netProfitChangeAmount = prevNetProfit !== null ? net_profit - prevNetProfit : null
 
     const prevReturns = prevKpis ? Number(prevKpis.returns) || 0 : null
     const returnsChange = prevReturns !== null && prevReturns !== 0 ? ((returns - prevReturns) / prevReturns) * 100 : (prevReturns === 0 && returns > 0 ? 100 : null)
