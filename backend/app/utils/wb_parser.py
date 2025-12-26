@@ -39,6 +39,27 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
     price = Decimal(str(sale.get("priceWithDisc", 0) or sale.get("finishedPrice", 0) or 0))
     quantity = int(sale.get("quantity", 1))
     
+    # Валидация: проверяем, что price × quantity соответствует retail_price_withdisc_rub (если доступно)
+    # Это помогает выявить случаи, когда retail_price_withdisc_rub - это общая сумма, а не цена за единицу
+    import logging
+    logger = logging.getLogger(__name__)
+    retail_price_withdisc_rub = sale.get("retail_price_withdisc_rub") or sale.get("retailPriceWithdiscRub") or sale.get("retail_amount") or sale.get("retailAmount")
+    if retail_price_withdisc_rub and price > 0 and quantity > 0:
+        try:
+            retail_total = Decimal(str(retail_price_withdisc_rub))
+            calculated_total = price * quantity
+            # Если разница больше 1% или больше 10 рублей, логируем предупреждение
+            if abs(retail_total - calculated_total) > max(retail_total * Decimal("0.01"), Decimal("10")):
+                logger.warning(
+                    f"[wb_parser] Возможное несоответствие цен: "
+                    f"price={price}, quantity={quantity}, price×quantity={calculated_total}, "
+                    f"retail_price_withdisc_rub={retail_total}, разница={abs(retail_total - calculated_total)}, "
+                    f"srid={sale.get('odid') or sale.get('rrd_id') or sale.get('srid', 'N/A')}"
+                )
+        except (ValueError, TypeError) as e:
+            # Игнорируем ошибки преобразования
+            pass
+    
     # Пытаемся получить финансовые данные
     commission = Decimal(str(sale.get("commissionAmount", 0)))
     logistics = Decimal(str(sale.get("deliveryRub", 0)))

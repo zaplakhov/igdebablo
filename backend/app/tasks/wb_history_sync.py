@@ -75,28 +75,96 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
 
             logger.info(f"Получено {len(sales_data)} записей от API для периода {chunk_start} - {chunk_end}")
 
+            # Анализируем все уникальные значения doc_type_name и supplier_oper_name
+            doc_types = set()
+            oper_names = set()
             for item in sales_data:
-                existing = db.query(SalesData).filter(
-                    SalesData.user_id == wb_account.user_id,
-                    SalesData.wb_account_id == wb_account.id,
-                    SalesData.nm_id == str(item.get("nm_id", "")),
-                    SalesData.sale_dt == item.get("rr_dt", chunk_start)
-                ).first()
+                doc_type = item.get("doc_type_name", "") or item.get("docTypeName", "")
+                oper_name = item.get("supplier_oper_name", "") or item.get("supplierOperName", "")
+                if doc_type:
+                    doc_types.add(doc_type)
+                if oper_name:
+                    oper_names.add(oper_name)
+            
+            logger.info(f"[DEBUG] Уникальные doc_type_name: {sorted(doc_types)}")
+            logger.info(f"[DEBUG] Уникальные supplier_oper_name: {sorted(oper_names)}")
 
-                retail_amount = Decimal(str(item.get("retail_amount", 0) or 0))
-                ppvz_for_pay = Decimal(str(item.get("ppvz_for_pay", 0) or 0))
-                delivery_rub = Decimal(str(item.get("delivery_rub", 0) or 0))
+            # Фильтруем только продажи: doc_type_name="Продажа" И supplier_oper_name="Продажа"
+            # Это соответствует фильтру в Excel: "Тип документа = Продажа" И "Обоснование для оплаты = Продажа"
+            sales_only = []
+            filtered_out_not_sale = 0
+            
+            for item in sales_data:
+                doc_type = item.get("doc_type_name", "") or item.get("docTypeName", "")
+                oper_name = item.get("supplier_oper_name", "") or item.get("supplierOperName", "")
+                
+                # Только продажи
+                if doc_type == "Продажа" and oper_name == "Продажа":
+                    sales_only.append(item)
+                else:
+                    filtered_out_not_sale += 1
+            
+            logger.info(f"После фильтрации продаж: {len(sales_only)} записей (из {len(sales_data)} всего)")
+            logger.info(f"Отфильтровано: {filtered_out_not_sale} не продажи")
+
+            for item in sales_only:
+                # Получаем srid для уникальной идентификации записи
+                srid = str(item.get("odid", "") or item.get("rrd_id", "") or "")
+                
+                # Проверяем существующую запись по srid (если есть) или по комбинации nm_id + sale_dt
+                if srid:
+                    existing = db.query(SalesData).filter(
+                        SalesData.user_id == wb_account.user_id,
+                        SalesData.wb_account_id == wb_account.id,
+                        SalesData.srid == srid
+                    ).first()
+                else:
+                    # Fallback на старую логику, если srid отсутствует
+                    existing = db.query(SalesData).filter(
+                        SalesData.user_id == wb_account.user_id,
+                        SalesData.wb_account_id == wb_account.id,
+                        SalesData.nm_id == str(item.get("nm_id", "")),
+                        SalesData.sale_dt == item.get("rr_dt", chunk_start)
+                    ).first()
+
+                # retail_price_withdisc_rub УЖЕ является ценой за единицу (подтверждено прямым запросом к WB API)
+                # НЕ используем retail_amount как fallback, так как это другое поле (сумма после вычетов)
+                retail_price_withdisc_rub = Decimal(str(item.get("retail_price_withdisc_rub", 0) or item.get("retailPriceWithdiscRub", 0) or 0))
+                
+                # retail_amount используется только для расчета комиссии, не для цены продажи
+                retail_amount = Decimal(str(item.get("retail_amount", 0) or item.get("retailAmount", 0) or 0))
+                
+                ppvz_for_pay = Decimal(str(item.get("ppvz_for_pay", 0) or item.get("ppvzForPay", 0) or 0))
+                delivery_rub = Decimal(str(item.get("delivery_rub", 0) or item.get("deliveryRub", 0) or 0))
                 penalty = Decimal(str(item.get("penalty", 0) or 0))
-                storage_fee = Decimal(str(item.get("storage_fee", 0) or 0))
-                acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or 0))
-                supplier_promo = Decimal(str(item.get("supplier_promo", 0) or 0))
+                storage_fee = Decimal(str(item.get("storage_fee", 0) or item.get("storageFee", 0) or 0))
+                acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or item.get("acquiringFee", 0) or 0))
+                supplier_promo = Decimal(str(item.get("supplier_promo", 0) or item.get("supplierPromo", 0) or 0))
 
                 quantity = item.get("quantity", 1)
                 if quantity == 0:
                     quantity = 1
 
-                commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else Decimal(0)
-                logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
+                # Комиссия рассчитывается как разница между retail_price_withdisc_rub и ppvz_for_pay
+                # Используем retail_price_withdisc_rub × quantity для общей суммы продажи
+                total_sale_amount = retail_price_withdisc_rub * Decimal(str(quantity))
+                commission = abs(total_sale_amount - ppvz_for_pay) if total_sale_amount > 0 else Decimal(0)
+                logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or item.get("acceptance", 0) or 0))
+
+                # retail_price_withdisc_rub УЖЕ является ценой за единицу, НЕ делим на количество
+                retail_price_per_unit = retail_price_withdisc_rub
+
+                # Логирование первых 5 записей для диагностики
+                if imported_count < 5:
+                    logger.info(f"[sync_chunk] Запись #{imported_count + 1}: "
+                               f"nm_id={item.get('nm_id')}, "
+                               f"srid={item.get('odid') or item.get('rrd_id')}, "
+                               f"quantity={quantity}, "
+                               f"retail_price_withdisc_rub={item.get('retail_price_withdisc_rub')}, "
+                               f"retail_amount={item.get('retail_amount')}, "
+                               f"retail_amount_calculated={retail_amount}, "
+                               f"retail_price_per_unit={retail_price_per_unit}, "
+                               f"ppvz_for_pay={ppvz_for_pay}")
 
                 if not existing:
                     # Создаем словарь с данными для нормализации
@@ -104,7 +172,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                         "nmId": str(item.get("nm_id", "")),
                         "supplierArticle": item.get("sa_name", ""),
                         "date": item.get("rr_dt", chunk_start.isoformat() if hasattr(chunk_start, "isoformat") else str(chunk_start)),
-                        "priceWithDisc": retail_amount or item.get("retail_price_withdisc_rub", 0) or 0,
+                        "priceWithDisc": retail_price_per_unit,
                         "quantity": quantity,
                         "commissionAmount": commission,
                         "deliveryRub": logistics,
@@ -137,8 +205,41 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                     db.add(new_sale)
                 else:
                     # Обновляем существующую запись с классификацией
-                    existing.price = Decimal(str(item.get("retail_price_withdisc_rub", 0) or 0)) / Decimal(str(quantity))
-                    existing.commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else Decimal(0)
+                    # Создаем словарь для нормализации (как для новых записей)
+                    sale_data_for_normalize = {
+                        "nmId": str(item.get("nm_id", "")),
+                        "supplierArticle": item.get("sa_name", ""),
+                        "date": item.get("rr_dt", chunk_start.isoformat() if hasattr(chunk_start, "isoformat") else str(chunk_start)),
+                        "priceWithDisc": retail_price_per_unit,
+                        "quantity": quantity,
+                        "commissionAmount": commission,
+                        "deliveryRub": logistics,
+                        "storageFee": storage_fee,
+                        "penalty": penalty,
+                        "acquiringFee": acquiring_fee,
+                        "supplierPromo": supplier_promo,
+                        "category": item.get("subject_name", ""),
+                        "brand": item.get("brand_name", ""),
+                        "saleType": 1 if item.get("delivery_method") == "FBO" else 0,
+                        "warehouseName": None if item.get("delivery_method") != "FBO" else "FBO",
+                        # Поля классификации из API v5
+                        "doc_type_name": item.get("doc_type_name", ""),
+                        "supplier_oper_name": item.get("supplier_oper_name", ""),
+                        "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
+                    }
+                    
+                    # Нормализуем данные
+                    normalized = normalize_sales_data(sale_data_for_normalize)
+                    
+                    # Классифицируем операцию
+                    operation_type = classify_operation(normalized)
+                    
+                    # Обновляем все поля, включая operation_type
+                    existing.price = retail_price_per_unit
+                    existing.quantity = quantity
+                    # Комиссия рассчитывается как разница между общей суммой продажи и ppvz_for_pay
+                    total_sale_amount = retail_price_withdisc_rub * Decimal(str(quantity))
+                    existing.commission = abs(total_sale_amount - ppvz_for_pay) if total_sale_amount > 0 else Decimal(0)
                     existing.logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
                     existing.delivery_rub = delivery_rub
                     existing.storage_fee = Decimal(str(item.get("storage_fee", 0) or 0))
@@ -147,6 +248,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                     existing.advertising = Decimal(str(item.get("supplier_promo", 0) or 0))
                     existing.document_type = item.get("doc_type_name", "")
                     existing.payment_reason = item.get("supplier_oper_name", "")
+                    existing.operation_type = operation_type  # Обновляем классификацию!
                     existing.srid = str(item.get("odid", "") or item.get("rrd_id", ""))
 
                 imported_count += 1
