@@ -184,6 +184,12 @@ class WildberriesClient:
             response.raise_for_status()
             return response.json()
 
+    @retry(
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=2, min=60, max=300),
+        retry=retry_if_exception(lambda e: (isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429) or
+                                 (isinstance(e, Exception) and "429" in str(e)))
+    )
     async def get_sales(
         self, date_from: str, date_to: str, flag: int = 1
     ) -> List[Dict]:
@@ -245,6 +251,11 @@ class WildberriesClient:
         except httpx.HTTPStatusError as e:
             error_text = e.response.text[:500] if hasattr(e.response, 'text') else "Нет текста ошибки"
             logger.warning(f"WB API: /api/v1/supplier/sales вернул {e.response.status_code}: {error_text}")
+            
+            # Обработка ошибки 429 (Too Many Requests) - лимит запросов превышен
+            if e.response.status_code == 429:
+                logger.error(f"WB API: Превышен лимит запросов (429 Too Many Requests). Нужно подождать перед повторной попыткой.")
+                raise Exception(f"429 Too Many Requests: Превышен лимит запросов к API Wildberries. Попробуйте позже.")
             
             # Если sales не работает, пробуем reportDetailByPeriod
             if e.response.status_code == 404:

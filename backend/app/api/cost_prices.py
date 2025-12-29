@@ -164,6 +164,14 @@ async def upload_cost_prices_csv(
             )
 
         content = await file.read()
+        
+        # Валидация размера файла (максимум 10MB)
+        MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+        if len(content) > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Размер файла превышает максимально допустимый ({MAX_FILE_SIZE / 1024 / 1024:.0f}MB)"
+            )
         # Пробуем разные кодировки
         try:
             csv_data = io.StringIO(content.decode('utf-8'))
@@ -176,12 +184,25 @@ async def upload_cost_prices_csv(
                 except UnicodeDecodeError:
                     csv_data = io.StringIO(content.decode('latin-1'))  # Fallback
         
+        # Валидация количества строк (максимум 10000 строк)
+        MAX_ROWS = 10000
+        csv_data.seek(0)  # Возвращаемся в начало для чтения
+        reader = csv.DictReader(csv_data)
+        rows = list(reader)
+        if len(rows) > MAX_ROWS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Количество строк в файле превышает максимально допустимое ({MAX_ROWS}). Файл содержит {len(rows)} строк."
+            )
+        
+        # Пересоздаем reader из списка строк
+        csv_data.seek(0)
         reader = csv.DictReader(csv_data)
 
         results = []
         errors = []
 
-        for row_num, row in enumerate(reader, start=2):  # Начинаем с 2, т.к. первая строка - заголовок
+        for row_num, row in enumerate(rows, start=2):  # Начинаем с 2, т.к. первая строка - заголовок
             try:
                 sku = row.get('SKU') or row.get('sku')
                 cost_price_str = row.get('CostPrice') or row.get('cost_price') or row.get('costPrice')

@@ -1,9 +1,12 @@
 """
 API роуты для аутентификации
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 from app.database import get_db
 from app.schemas.auth import UserRegister, UserLogin, Token, UserResponse
 from app.schemas.user import ProfileUpdate
@@ -14,23 +17,32 @@ from app.utils.auth import get_password_hash
 
 router = APIRouter()
 
+# Получаем limiter из app state (устанавливается в main.py)
+def get_limiter():
+    from app.main import app
+    return app.state.limiter
+
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(
+    request: Request,
     user_data: UserRegister,
     db: Session = Depends(get_db)
 ):
     """Регистрация нового пользователя"""
+    # Rate limiting обрабатывается через middleware в main.py
     user = AuthService.register_user(db, user_data)
     return user
 
 
 @router.post("/login", response_model=Token)
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
     """Вход пользователя и получение токена"""
+    # Rate limiting обрабатывается через middleware в main.py
     user = AuthService.authenticate_user(db, form_data.username, form_data.password)
     if not user:
         raise HTTPException(

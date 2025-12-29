@@ -119,10 +119,10 @@ if ! pgrep -f "celery.*worker" > /dev/null; then
     cd backend
     source venv/bin/activate
     
-    nohup celery -A app.celery_app worker --loglevel=info > /tmp/celery.log 2>&1 &
-    CELERY_PID=$!
-    echo "Celery Worker запущен (PID: $CELERY_PID)"
-    echo "Логи: /tmp/celery.log"
+    nohup celery -A app.celery_app worker --loglevel=info > /tmp/celery_worker.log 2>&1 &
+    CELERY_WORKER_PID=$!
+    echo "Celery Worker запущен (PID: $CELERY_WORKER_PID)"
+    echo "Логи: /tmp/celery_worker.log"
     
     cd ..
     sleep 3
@@ -134,12 +134,38 @@ if pgrep -f "celery.*worker" > /dev/null; then
     echo -e "${GREEN}✅ Celery Worker работает${NC}"
 else
     echo -e "${RED}❌ Не удалось запустить Celery Worker${NC}"
-    echo "Логи: /tmp/celery.log"
+    echo "Логи: /tmp/celery_worker.log"
 fi
 
-# Шаг 6: Проверка Frontend
+# Шаг 6: Запуск Celery Beat
 echo ""
-echo "📋 Шаг 6: Проверка Frontend..."
+echo "📋 Шаг 6: Запуск Celery Beat..."
+if ! pgrep -f "celery.*beat" > /dev/null; then
+    echo "Запуск Celery Beat..."
+    cd backend
+    source venv/bin/activate
+    
+    nohup celery -A app.celery_app beat --loglevel=info > /tmp/celery_beat.log 2>&1 &
+    CELERY_BEAT_PID=$!
+    echo "Celery Beat запущен (PID: $CELERY_BEAT_PID)"
+    echo "Логи: /tmp/celery_beat.log"
+    
+    cd ..
+    sleep 2
+else
+    echo -e "${YELLOW}⚠️  Celery Beat уже запущен${NC}"
+fi
+
+if pgrep -f "celery.*beat" > /dev/null; then
+    echo -e "${GREEN}✅ Celery Beat работает${NC}"
+else
+    echo -e "${RED}❌ Не удалось запустить Celery Beat${NC}"
+    echo "Логи: /tmp/celery_beat.log"
+fi
+
+# Шаг 7: Проверка Frontend
+echo ""
+echo "📋 Шаг 7: Проверка Frontend..."
 if ! curl -s http://localhost:9002 > /dev/null 2>&1; then
     echo -e "${YELLOW}⚠️  Frontend не запущен${NC}"
     echo ""
@@ -166,8 +192,9 @@ if [ $? -eq 0 ]; then
     echo "  - Frontend:       http://localhost:9002"
     echo ""
     echo "Логи:"
-    echo "  - Backend:  /tmp/backend.log"
-    echo "  - Celery:   /tmp/celery.log"
+    echo "  - Backend:       /tmp/backend.log"
+    echo "  - Celery Worker: /tmp/celery_worker.log"
+    echo "  - Celery Beat:   /tmp/celery_beat.log"
     echo ""
     echo "Для остановки сервисов:"
     echo "  ./stop_all.sh"
@@ -175,7 +202,8 @@ else
     echo ""
     echo -e "${RED}❌ НЕКОТОРЫЕ СЕРВИСЫ НЕ ЗАПУЩЕНЫ${NC}"
     echo "Проверьте логи:"
-    echo "  - Backend:  /tmp/backend.log"
-    echo "  - Celery:   /tmp/celery.log"
+    echo "  - Backend:       /tmp/backend.log"
+    echo "  - Celery Worker: /tmp/celery_worker.log"
+    echo "  - Celery Beat:   /tmp/celery_beat.log"
     exit 1
 fi

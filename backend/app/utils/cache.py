@@ -1,0 +1,195 @@
+"""
+Утилиты для кэширования данных в Redis
+"""
+import json
+import hashlib
+from typing import Optional, Any
+import redis
+from app.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
+
+# Глобальный клиент Redis для кэширования (синхронный)
+_cache_client: Optional[redis.Redis] = None
+
+
+def get_cache_client() -> Optional[redis.Redis]:
+    """Получение клиента Redis для кэширования (синхронный)"""
+    global _cache_client
+    if _cache_client is None:
+        try:
+            _cache_client = redis.from_url(
+                settings.REDIS_URL,
+                encoding="utf-8",
+                decode_responses=True
+            )
+            # Проверяем подключение
+            _cache_client.ping()
+            logger.info("Redis кэш клиент инициализирован")
+        except Exception as e:
+            logger.warning(f"Ошибка инициализации Redis кэша: {e}. Кэширование отключено.")
+            return None
+    return _cache_client
+
+
+def close_cache_client():
+    """Закрытие соединения с Redis"""
+    global _cache_client
+    if _cache_client:
+        _cache_client.close()
+        _cache_client = None
+
+
+def _make_cache_key(prefix: str, *args, **kwargs) -> str:
+    """Создание ключа кэша из префикса и параметров"""
+    # Создаем строку из всех аргументов
+    key_parts = [prefix]
+    if args:
+        key_parts.extend(str(arg) for arg in args)
+    if kwargs:
+        # Сортируем kwargs для консистентности
+        sorted_kwargs = sorted(kwargs.items())
+        key_parts.extend(f"{k}:{v}" for k, v in sorted_kwargs)
+    
+    key_string = ":".join(key_parts)
+    # Хэшируем длинные ключи
+    if len(key_string) > 200:
+        key_hash = hashlib.md5(key_string.encode()).hexdigest()
+        return f"{prefix}:hash:{key_hash}"
+    return key_string
+
+
+def get_cached(key: str) -> Optional[Any]:
+    """Получение значения из кэша"""
+    try:
+        client = get_cache_client()
+        if client is None:
+            return None
+        
+        value = client.get(key)
+        if value is None:
+            return None
+        
+        # Пытаемся распарсить JSON
+        try:
+            parsed = json.loads(value)
+            # Конвертируем Decimal строки обратно в Decimal для словарей
+            if isinstance(parsed, dict):
+                return _convert_decimal_strings(parsed)
+            return parsed
+        except (json.JSONDecodeError, TypeError):
+            # Если не JSON, возвращаем как строку
+            return value
+    except Exception as e:
+        logger.warning(f"Ошибка получения из кэша {key}: {e}")
+        return None
+
+
+def set_cached(key: str, value: Any, ttl: int = 300) -> bool:
+    """Сохранение значения в кэш с TTL (в секундах)"""
+    try:
+        client = get_cache_client()
+        if client is None:
+            return False
+        
+        # Сериализуем значение в JSON
+        if isinstance(value, (dict, list)):
+            serialized = json.dumps(value, default=str)
+        else:
+            serialized = str(value)
+        
+        client.setex(key, ttl, serialized)
+        return True
+    except Exception as e:
+        logger.warning(f"Ошибка сохранения в кэш {key}: {e}")
+        return False
+
+
+def _convert_decimal_strings(data: dict) -> dict:
+    """Конвертирует строковые представления Decimal обратно в Decimal"""
+    from decimal import Decimal
+    result = {}
+    for key, value in data.items():
+        if isinstance(value, str):
+            # Пытаемся распарсить как Decimal
+            try:
+                if '.' in value or value.isdigit() or (value.startswith('-') and value[1:].isdigit()):
+                    result[key] = Decimal(value)
+                else:
+                    result[key] = value
+            except:
+                result[key] = value
+        elif isinstance(value, dict):
+            result[key] = _convert_decimal_strings(value)
+        elif isinstance(value, list):
+            result[key] = [_convert_decimal_strings(item) if isinstance(item, dict) else item for item in value]
+        else:
+            result[key] = value
+    return result
+
+
+def delete_cached(key_pattern: str) -> int:
+    """Удаление ключей по паттерну"""
+    try:
+        client = get_cache_client()
+        if client is None:
+            return 0
+        
+        keys = client.keys(key_pattern)
+        if keys:
+            return client.delete(*keys)
+        return 0
+    except Exception as e:
+        logger.warning(f"Ошибка удаления кэша {key_pattern}: {e}")
+        return 0
+
+
+def cache_kpi(
+    user_id: int,
+    date_from: str,
+    date_to: str,
+    wb_account_id: Optional[int],
+    delivery_type: Optional[str],
+    kpi_data: dict,
+    ttl: int = 600  # 10 минут по умолчанию
+) -> bool:
+    """Кэширование KPI данных для дашборда"""
+    cache_key = _make_cache_key(
+        "kpi",
+        user_id=user_id,
+        date_from=date_from,
+        date_to=date_to,
+        wb_account_id=wb_account_id,
+        delivery_type=delivery_type
+    )
+    return set_cached(cache_key, kpi_data, ttl)
+
+
+def get_cached_kpi(
+    user_id: int,
+    date_from: str,
+    date_to: str,
+    wb_account_id: Optional[int],
+    delivery_type: Optional[str]
+) -> Optional[dict]:
+    """Получение KPI данных из кэша"""
+    cache_key = _make_cache_key(
+        "kpi",
+        user_id=user_id,
+        date_from=date_from,
+        date_to=date_to,
+        wb_account_id=wb_account_id,
+        delivery_type=delivery_type
+    )
+    return get_cached(cache_key)
+
+
+def invalidate_kpi_cache(user_id: int, wb_account_id: Optional[int] = None):
+    """Инвалидация кэша KPI для пользователя"""
+    if wb_account_id:
+        pattern = f"kpi:user_id:{user_id}:wb_account_id:{wb_account_id}:*"
+    else:
+        pattern = f"kpi:user_id:{user_id}:*"
+    delete_cached(pattern)
+

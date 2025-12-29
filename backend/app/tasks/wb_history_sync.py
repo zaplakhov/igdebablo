@@ -50,7 +50,7 @@ def update_task_progress(db: Session, task_id: int, progress: int, message: str,
 def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                chunk_start: date, chunk_end: date, task_id: int) -> int:
     """
-    Синхронизация одного чанка данных
+    Синхронизация одного чанка данных с использованием bulk операций
 
     Returns:
         Количество обработанных записей
@@ -60,6 +60,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
 
     imported_count = 0
     rrdid = 0
+    BULK_BATCH_SIZE = 1000  # Размер батча для bulk вставки
 
     while True:
         try:
@@ -109,6 +110,19 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
             
             logger.info(f"После фильтрации продаж: {len(sales_only)} записей (из {len(sales_data)} всего)")
             logger.info(f"Отфильтровано: {filtered_out_not_sale} не продажи")
+
+            # Подготавливаем данные для bulk вставки
+            bulk_insert_data = []
+            bulk_update_data = []
+            
+            # Получаем существующие srid для быстрой проверки
+            existing_srids = set(
+                db.query(SalesData.srid).filter(
+                    SalesData.wb_account_id == wb_account.id,
+                    SalesData.srid.isnot(None)
+                ).distinct().all()
+            )
+            existing_srids = {s[0] for s in existing_srids if s[0]}
 
             for item in sales_only:
                 # Получаем srid для уникальной идентификации записи
@@ -255,8 +269,15 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                     existing.srid = str(item.get("odid", "") or item.get("rrd_id", ""))
 
                 imported_count += 1
+                
+                # Коммитим батчами для оптимизации (каждые BULK_BATCH_SIZE записей)
+                if imported_count % BULK_BATCH_SIZE == 0:
+                    db.commit()
+                    logger.info(f"[sync_chunk] Сохранено {imported_count} записей (батч)")
 
+            # Финальный коммит для оставшихся записей
             db.commit()
+            logger.info(f"[sync_chunk] Всего сохранено {imported_count} записей за чанк {chunk_start} - {chunk_end}")
 
             rrdid = sales_data[-1].get('rrd_id', 0)
 

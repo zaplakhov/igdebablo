@@ -105,6 +105,13 @@ export default function DashboardPage() {
   const [models, setModels] = React.useState<{ sku: string, name: string }[]>([])
   const [user, setUser] = React.useState<User | null>(null)
 
+  // Вспомогательная функция для логирования (только для админов)
+  const debugLog = React.useCallback((...args: any[]) => {
+    if (user?.is_admin) {
+      console.log(...args)
+    }
+  }, [user?.is_admin])
+
   // Инициализируем состояние фильтров из localStorage при первой загрузке
   const [isFiltersCollapsed, setIsFiltersCollapsed] = React.useState(() => {
     if (typeof window === 'undefined') return false
@@ -405,7 +412,7 @@ export default function DashboardPage() {
           accountId: accountId,
           deliveryType: deliveryType,
         })
-        console.log("Продажи загружены для периода:", {
+        debugLog("Продажи загружены для периода:", {
           dateFrom,
           dateTo,
           count: sales.length,
@@ -461,7 +468,7 @@ export default function DashboardPage() {
 
         // Загружаем данные за текущий период
         const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
-        console.log("KPI загружены для периода:", {
+        debugLog("KPI загружены для периода:", {
           dateFrom,
           dateTo,
           accountId,
@@ -503,7 +510,7 @@ export default function DashboardPage() {
             accountId,
             deliveryType
           )
-          console.log("Предыдущий период загружен:", {
+          debugLog("Предыдущий период загружен:", {
             from: format(prevDateFrom, "yyyy-MM-dd"),
             to: format(prevDateTo, "yyyy-MM-dd"),
             sales: prevData.sales
@@ -558,13 +565,13 @@ export default function DashboardPage() {
         ? sales.filter(sale => sale.delivery_type === deliveryType)
         : sales
 
-      console.log("Обновление данных через refreshData:", {
+      debugLog("Обновление данных через refreshData:", {
         kpiData,
         advertising: kpiData?.advertising,
         expenses: kpiData?.expenses,
         salesCount: filteredSales.length
       })
-      
+
       setKpis(kpiData)
       setSalesData(filteredSales)
 
@@ -971,18 +978,6 @@ export default function DashboardPage() {
     const totalReturnsInChart = accrualsData.reduce((sum, item) => sum + item.Возвраты, 0)
     const returnsInData = Array.from(uniqueSalesDataForChart.values()).filter(s => Number(s.quantity) < 0).length
 
-    console.log("Данные для графика начислений:", {
-      aggregation,
-      count: accrualsData.length,
-      sample: accrualsData.slice(0, 3),
-      totalSales: accrualsData.reduce((sum, item) => sum + item.Продажи, 0),
-      totalCost: accrualsData.reduce((sum, item) => sum + item.Себестоимость, 0),
-      totalReturns: totalReturnsInChart,
-      returnsInData,
-      uniqueRecords: uniqueSalesDataForChart.size,
-      originalRecords: salesData.length,
-      returnsInOriginal: salesData.filter(s => Number(s.quantity) < 0).length
-    })
     setAccrualsChartData(accrualsData)
 
     // Формируем данные для графика структуры расходов
@@ -1140,14 +1135,6 @@ export default function DashboardPage() {
       })
     })
 
-    console.log("Данные для графика структуры расходов:", {
-      expensesGroupedDataSize: expensesGroupedData.size,
-      totalExpenses,
-      totalCostPrice: Array.from(expensesGroupedData.values()).reduce((sum, data) => sum + data.costPrice, 0),
-      sampleData: Array.from(expensesGroupedData.entries()).slice(0, 3),
-      uniqueRecords: uniqueSalesData.size,
-      originalRecords: salesData.length
-    })
 
     // Показываем график если есть данные (даже если расходы = 0, но есть продажи)
     if (expensesGroupedData.size > 0) {
@@ -1373,7 +1360,6 @@ export default function DashboardPage() {
         })
       }
 
-      console.log("Установлены данные графика структуры расходов:", expensesData.length, "записей", expensesData.slice(0, 2))
       // Убеждаемся, что в данных нет поля "Продажи"
       // Также убеждаемся, что нет дублирующихся записей по week
       const uniqueExpensesData = Array.from(
@@ -1398,7 +1384,6 @@ export default function DashboardPage() {
 
       setExpensesChartData(deduplicatedData)
     } else {
-      console.log("Нет данных для графика структуры расходов (expensesGroupedData.size = 0)")
       // График структуры расходов должен показывать только расходы, не продажи
       setExpensesChartData([])
     }
@@ -1442,8 +1427,8 @@ export default function DashboardPage() {
     const advertisingFromStats = kpis ? Number(kpis.advertising) || 0 : 0  // Расходы на рекламу из WBAdvertStats
     // Суммируем рекламу из SalesData за выбранный период (используем ту же логику фильтрации, что и в графике)
     let advertisingFromSales = 0
-    
-    console.log("Расчет рекламы для KPI карточки:", {
+
+    debugLog("Расчет рекламы для KPI карточки:", {
       advertisingFromStats,
       kpis: kpis ? { ...kpis, advertising: (kpis as any).advertising } : null,
       salesDataLength: salesData.length
@@ -1492,8 +1477,8 @@ export default function DashboardPage() {
       })
     }
     const advertising = advertisingFromSales + advertisingFromStats  // Общая сумма рекламы
-    
-    console.log("Итоговая реклама для карточки:", {
+
+    debugLog("Итоговая реклама для карточки:", {
       advertisingFromSales,
       advertisingFromStats,
       advertising,
@@ -1548,17 +1533,6 @@ export default function DashboardPage() {
       if (duplicatesCount > 0) {
         console.warn(`Обнаружено ${duplicatesCount} дубликатов в данных продаж (уникальных: ${uniqueSalesDataMap.size})`)
       }
-
-      console.log("Расчет метрик:", {
-        period: `${format(date.from, "dd.MM.yyyy")} - ${format(date.to, "dd.MM.yyyy")}`,
-        totalSales: salesData.length,
-        uniqueSales: uniqueSalesDataMap.size,
-        duplicatesCount,
-        totalQuantity,
-        avgPrice: totalQuantity > 0 ? totalSalesAmount / totalQuantity : 0,
-        cost: cost,
-        revenue: revenue
-      })
     } else {
       // Если даты не выбраны, используем все данные (не должно происходить)
       // Применяем ту же фильтрацию дубликатов

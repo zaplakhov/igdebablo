@@ -197,29 +197,54 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             ).all()
             
             if cost_prices:
-                logger.info(f"[sync_wb_incremental] Найдено {len(cost_prices)} записей себестоимости для применения")
+                logger.info(f"[sync_wb_incremental] В базе найдено {len(cost_prices)} записей себестоимости")
+                
+                # Диагностическое логирование: примеры SKU из себестоимости
+                logger.info(f"[sync_wb_incremental] Примеры SKU из себестоимости (первые 5): {[str(cp.sku) for cp in cost_prices[:5]]}")
                 
                 # Получаем новые продажи за период (без себестоимости или с нулевой себестоимостью)
+                # Важно: применяем себестоимость только к операциям типа 'sale' (продажи),
+                # а не к корректировкам, возвратам и другим операциям
                 new_sales = db.query(SalesData).filter(
                     SalesData.wb_account_id == wb_account_id,
                     SalesData.sale_dt >= date_from,
                     SalesData.sale_dt <= date_to,
+                    SalesData.operation_type == 'sale',  # Только продажи
                     (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
                 ).all()
                 
-                logger.info(f"[sync_wb_incremental] Найдено {len(new_sales)} новых продаж без себестоимости")
+                logger.info(f"[sync_wb_incremental] Найдено {len(new_sales)} продаж (sale) без себестоимости, к которым можно применить себестоимость")
+                
+                # Диагностическое логирование: примеры nm_id и sku из продаж
+                if new_sales:
+                    sample_sales = new_sales[:10]
+                    logger.info(f"[sync_wb_incremental] Примеры продаж (первые 10): nm_id=[{', '.join([str(s.nm_id) for s in sample_sales])}], sku=[{', '.join([str(s.sku or 'NULL') for s in sample_sales])}]")
                 
                 # Применяем себестоимость только к продажам за период
                 updated_count = 0
+                matches_by_nm_id = 0
+                matches_by_sku = 0
+                
                 for cp in cost_prices:
+                    # Приводим SKU к строке для сравнения
+                    cp_sku_str = str(cp.sku).strip() if cp.sku else ""
+                    
                     # Ищем продажи за период с данным SKU
-                    sales_to_update = db.query(SalesData).filter(
-                        SalesData.wb_account_id == wb_account_id,
-                        SalesData.sale_dt >= date_from,
-                        SalesData.sale_dt <= date_to,
-                        ((SalesData.nm_id == cp.sku) | (SalesData.sku == cp.sku)),
-                        (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
-                    ).all()
+                    # Улучшенная логика: сравниваем как строки, обрабатываем пустые значения
+                    sales_to_update = []
+                    for sale in new_sales:
+                        # Проверяем совпадение по nm_id (если в себестоимости хранится nm_id)
+                        sale_nm_id_str = str(sale.nm_id).strip() if sale.nm_id else ""
+                        if sale_nm_id_str and cp_sku_str and sale_nm_id_str == cp_sku_str:
+                            sales_to_update.append(sale)
+                            matches_by_nm_id += 1
+                            continue
+                        
+                        # Проверяем совпадение по sku (артикул продавца)
+                        sale_sku_str = str(sale.sku).strip() if sale.sku else ""
+                        if sale_sku_str and cp_sku_str and sale_sku_str == cp_sku_str:
+                            sales_to_update.append(sale)
+                            matches_by_sku += 1
                     
                     if sales_to_update:
                         for sale in sales_to_update:
@@ -246,7 +271,11 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
                             updated_count += 1
                 
                 db.commit()
-                logger.info(f"[sync_wb_incremental] Применена себестоимость к {updated_count} новым продажам за период")
+                if updated_count > 0:
+                    logger.info(f"[sync_wb_incremental] Применена себестоимость к {updated_count} продажам за период")
+                else:
+                    logger.info(f"[sync_wb_incremental] Себестоимость применена к {updated_count} продажам (все продажи уже имеют себестоимость)")
+                logger.info(f"[sync_wb_incremental] Статистика совпадений: по nm_id={matches_by_nm_id}, по sku={matches_by_sku}")
             else:
                 logger.info(f"[sync_wb_incremental] Нет загруженной себестоимости для применения")
         except Exception as e:
@@ -256,6 +285,14 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = app_now()
         db.commit()
+        
+        # Инвалидируем кэш KPI для пользователя после синхронизации
+        try:
+            from app.utils.cache import invalidate_kpi_cache
+            invalidate_kpi_cache(wb_account.user_id, wb_account_id)
+            logger.info(f"[sync_wb_incremental] Кэш KPI инвалидирован для user_id={wb_account.user_id}")
+        except Exception as e:
+            logger.warning(f"[sync_wb_incremental] Ошибка инвалидации кэша (не критично): {e}")
 
         logger.info(f"[sync_wb_incremental] Инкрементное обновление завершено успешно")
 
@@ -359,29 +396,54 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
             ).all()
             
             if cost_prices:
-                logger.info(f"[sync_wb_check_corrections] Найдено {len(cost_prices)} записей себестоимости для применения")
+                logger.info(f"[sync_wb_check_corrections] В базе найдено {len(cost_prices)} записей себестоимости")
+                
+                # Диагностическое логирование: примеры SKU из себестоимости
+                logger.info(f"[sync_wb_check_corrections] Примеры SKU из себестоимости (первые 5): {[str(cp.sku) for cp in cost_prices[:5]]}")
                 
                 # Получаем новые продажи за период (без себестоимости или с нулевой себестоимостью)
+                # Важно: применяем себестоимость только к операциям типа 'sale' (продажи),
+                # а не к корректировкам, возвратам и другим операциям
                 new_sales = db.query(SalesData).filter(
                     SalesData.wb_account_id == wb_account_id,
                     SalesData.sale_dt >= date_from,
                     SalesData.sale_dt <= date_to,
+                    SalesData.operation_type == 'sale',  # Только продажи
                     (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
                 ).all()
                 
-                logger.info(f"[sync_wb_check_corrections] Найдено {len(new_sales)} новых продаж без себестоимости")
+                logger.info(f"[sync_wb_check_corrections] Найдено {len(new_sales)} продаж (sale) без себестоимости, к которым можно применить себестоимость")
+                
+                # Диагностическое логирование: примеры nm_id и sku из продаж
+                if new_sales:
+                    sample_sales = new_sales[:10]
+                    logger.info(f"[sync_wb_check_corrections] Примеры продаж (первые 10): nm_id=[{', '.join([str(s.nm_id) for s in sample_sales])}], sku=[{', '.join([str(s.sku or 'NULL') for s in sample_sales])}]")
                 
                 # Применяем себестоимость только к продажам за период
                 updated_count = 0
+                matches_by_nm_id = 0
+                matches_by_sku = 0
+                
                 for cp in cost_prices:
+                    # Приводим SKU к строке для сравнения
+                    cp_sku_str = str(cp.sku).strip() if cp.sku else ""
+                    
                     # Ищем продажи за период с данным SKU
-                    sales_to_update = db.query(SalesData).filter(
-                        SalesData.wb_account_id == wb_account_id,
-                        SalesData.sale_dt >= date_from,
-                        SalesData.sale_dt <= date_to,
-                        ((SalesData.nm_id == cp.sku) | (SalesData.sku == cp.sku)),
-                        (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
-                    ).all()
+                    # Улучшенная логика: сравниваем как строки, обрабатываем пустые значения
+                    sales_to_update = []
+                    for sale in new_sales:
+                        # Проверяем совпадение по nm_id (если в себестоимости хранится nm_id)
+                        sale_nm_id_str = str(sale.nm_id).strip() if sale.nm_id else ""
+                        if sale_nm_id_str and cp_sku_str and sale_nm_id_str == cp_sku_str:
+                            sales_to_update.append(sale)
+                            matches_by_nm_id += 1
+                            continue
+                        
+                        # Проверяем совпадение по sku (артикул продавца)
+                        sale_sku_str = str(sale.sku).strip() if sale.sku else ""
+                        if sale_sku_str and cp_sku_str and sale_sku_str == cp_sku_str:
+                            sales_to_update.append(sale)
+                            matches_by_sku += 1
                     
                     if sales_to_update:
                         for sale in sales_to_update:
@@ -408,7 +470,11 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
                             updated_count += 1
                 
                 db.commit()
-                logger.info(f"[sync_wb_check_corrections] Применена себестоимость к {updated_count} новым продажам за период")
+                if updated_count > 0:
+                    logger.info(f"[sync_wb_check_corrections] Применена себестоимость к {updated_count} продажам за период")
+                else:
+                    logger.info(f"[sync_wb_check_corrections] Себестоимость применена к {updated_count} продажам (все продажи уже имеют себестоимость)")
+                logger.info(f"[sync_wb_check_corrections] Статистика совпадений: по nm_id={matches_by_nm_id}, по sku={matches_by_sku}")
             else:
                 logger.info(f"[sync_wb_check_corrections] Нет загруженной себестоимости для применения")
         except Exception as e:

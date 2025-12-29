@@ -241,7 +241,7 @@ class WBService:
             ).all()
         }
 
-        # Сохраняем данные в БД
+        # Сохраняем данные в БД с использованием bulk операций
         count = 0
         skipped_existing = 0
         skipped_invalid = 0
@@ -257,6 +257,21 @@ class WBService:
             SalesData.sale_dt <= date_to,
         ).count()
         logger.info(f"WB Sync: В БД уже есть {existing_count} записей для периода {date_from} - {date_to}")
+        
+        # Получаем существующие srid для быстрой проверки (оптимизация)
+        existing_srids = set(
+            db.query(SalesData.srid).filter(
+                SalesData.user_id == wb_account.user_id,
+                SalesData.wb_account_id == wb_account_id,
+                SalesData.srid.isnot(None)
+            ).distinct().all()
+        )
+        existing_srids = {s[0] for s in existing_srids if s[0]}
+        logger.info(f"WB Sync: Найдено {len(existing_srids)} существующих srid для быстрой проверки")
+        
+        # Подготавливаем данные для bulk вставки
+        bulk_insert_data = []
+        BULK_BATCH_SIZE = 500  # Размер батча для bulk операций
         
         for idx, sale in enumerate(sales):
             try:
@@ -279,14 +294,20 @@ class WBService:
                                f"srid={normalized.get('srid')}")
 
                 # Проверяем, не существует ли уже такая запись
-                # Приоритет: srid (уникальный идентификатор WB)
-                if normalized.get("srid"):
+                # Приоритет: srid (уникальный идентификатор WB) - используем быструю проверку через set
+                srid = normalized.get("srid")
+                is_existing = False
+                
+                if srid and srid in existing_srids:
+                    # Проверяем точно через запрос только если srid найден в set
                     existing = db.query(SalesData).filter(
                         SalesData.user_id == wb_account.user_id,
                         SalesData.wb_account_id == wb_account_id,
-                        SalesData.srid == normalized["srid"]
+                        SalesData.srid == srid
                     ).first()
-                else:
+                    if existing:
+                        is_existing = True
+                elif not srid:
                     # Fallback на старую логику если нет srid
                     existing = db.query(SalesData).filter(
                         SalesData.user_id == wb_account.user_id,
@@ -294,29 +315,82 @@ class WBService:
                         SalesData.nm_id == normalized["nm_id"],
                         SalesData.sale_dt == normalized["sale_dt"],
                     ).first()
+                    if existing:
+                        is_existing = True
 
-                if not existing:
-                    sales_data = SalesData(
-                        user_id=wb_account.user_id,
-                        wb_account_id=wb_account_id,
-                        **normalized,
-                        operation_type=operation_type,  # Добавить поле
-                    )
-                    db.add(sales_data)
+                if not is_existing:
+                    # Подготавливаем данные для bulk вставки
+                    insert_dict = {
+                        "user_id": wb_account.user_id,
+                        "wb_account_id": wb_account_id,
+                        "operation_type": operation_type,
+                        **normalized
+                    }
+                    bulk_insert_data.append(insert_dict)
                     count += 1
                     # Суммируем для статистики
                     total_commission += float(normalized.get("commission", 0))
                     total_logistics += float(normalized.get("logistics", 0))
+                    
+                    # Добавляем srid в set для последующих проверок
+                    if srid:
+                        existing_srids.add(srid)
+                    
+                    # Выполняем bulk вставку батчами
+                    if len(bulk_insert_data) >= BULK_BATCH_SIZE:
+                        try:
+                            db.bulk_insert_mappings(SalesData, bulk_insert_data)
+                            db.commit()
+                            logger.info(f"WB Sync: Bulk вставка {len(bulk_insert_data)} записей (всего обработано: {count})")
+                            bulk_insert_data = []
+                        except Exception as e:
+                            db.rollback()
+                            logger.error(f"WB Sync: Ошибка bulk вставки: {e}")
+                            # Fallback на обычную вставку при ошибке
+                            for item in bulk_insert_data:
+                                try:
+                                    sales_data = SalesData(**item)
+                                    db.add(sales_data)
+                                except:
+                                    pass
+                            db.commit()
+                            bulk_insert_data = []
                 else:
                     skipped_existing += 1
             except Exception as e:
                 skipped_invalid += 1
                 logger.warning(f"WB Sync: Ошибка обработки продажи {idx}: {e}, данные: {dict(list(sale.items())[:5])}")
                 continue
+        
+        # Вставляем оставшиеся записи
+        if bulk_insert_data:
+            try:
+                db.bulk_insert_mappings(SalesData, bulk_insert_data)
+                db.commit()
+                logger.info(f"WB Sync: Финальная bulk вставка {len(bulk_insert_data)} записей")
+            except Exception as e:
+                db.rollback()
+                logger.error(f"WB Sync: Ошибка финальной bulk вставки: {e}")
+                # Fallback на обычную вставку
+                for item in bulk_insert_data:
+                    try:
+                        sales_data = SalesData(**item)
+                        db.add(sales_data)
+                    except:
+                        pass
+                db.commit()
 
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = datetime.utcnow()
         db.commit()
+        
+        # Инвалидируем кэш KPI для пользователя после синхронизации
+        try:
+            from app.utils.cache import invalidate_kpi_cache
+            invalidate_kpi_cache(wb_account.user_id, wb_account_id)
+            logger.info(f"WB Sync: Кэш KPI инвалидирован для user_id={wb_account.user_id}")
+        except Exception as e:
+            logger.warning(f"WB Sync: Ошибка инвалидации кэша (не критично): {e}")
         
         logger.info(f"WB Sync: Обработано {len(sales)} продаж. "
                    f"Сохранено новых: {count}, пропущено (уже есть): {skipped_existing}, "
@@ -466,7 +540,7 @@ class WBService:
         delivery_type: Optional[str] = None,
     ) -> Dict:
         """
-        Получение KPI для дашборда
+        Получение KPI для дашборда с кэшированием
         
         Args:
             db: Сессия БД
@@ -481,10 +555,27 @@ class WBService:
         """
         import logging
         from app.models.sales_data import SalesData
+        from app.utils.cache import get_cached_kpi, cache_kpi
         logger = logging.getLogger(__name__)
         
         logger.info(f"WB KPI: Запрос данных для периода {date_from} - {date_to}, "
                    f"user_id={user_id}, wb_account_id={wb_account_id}, delivery_type={delivery_type}")
+        
+        # Пытаемся получить из кэша
+        date_from_str = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
+        date_to_str = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
+        cached_kpi = get_cached_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type)
+        if cached_kpi is not None:
+            logger.info(f"WB KPI: Данные получены из кэша для периода {date_from} - {date_to}")
+            # Конвертируем Decimal обратно из строк
+            from decimal import Decimal
+            for key, value in cached_kpi.items():
+                if isinstance(value, str) and ('.' in value or value.isdigit()):
+                    try:
+                        cached_kpi[key] = Decimal(value)
+                    except:
+                        pass
+            return cached_kpi
         
         # Получаем WB аккаунты пользователя
         from app.models.wb_account import WBAccount
@@ -753,7 +844,7 @@ class WBService:
         gross_profit = total_revenue - total_expenses
         returns_percent = (total_returns / total_sales * 100) if total_sales > 0 else Decimal(0)
 
-        return {
+        result = {
             "sales": total_sales,
             "revenue": total_revenue,
             "cost": total_cost,
@@ -764,6 +855,16 @@ class WBService:
             "returns_quantity": total_quantity_returned,
             "advertising": total_advertising_from_stats,  # Расходы на рекламу из WBAdvertStats
         }
+        
+        # Сохраняем в кэш (TTL 10 минут)
+        from app.utils.cache import cache_kpi
+        date_from_str = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
+        date_to_str = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
+        # Конвертируем Decimal в строки для кэширования
+        cache_data = {k: str(v) if isinstance(v, Decimal) else v for k, v in result.items()}
+        cache_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type, cache_data, ttl=600)
+        
+        return result
 
     @staticmethod
     def analyze_sales_data(

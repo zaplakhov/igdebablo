@@ -10,12 +10,13 @@ try:
         "igdebablo",
         broker=settings.REDIS_URL,
         backend=settings.REDIS_URL,
-        include=["app.tasks.wb_sync_tasks", "app.tasks.wb_history_sync", "app.tasks.wb_period_sync"]
+        include=["app.tasks.wb_sync_tasks", "app.tasks.wb_history_sync", "app.tasks.wb_period_sync", "app.tasks.wb_incremental_sync"]
     )
 
     # Импортируем модули задач для регистрации
     import app.tasks.wb_history_sync
     import app.tasks.wb_period_sync
+    import app.tasks.wb_incremental_sync
 
     # Импортируем расписание для Celery Beat
     try:

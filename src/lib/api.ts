@@ -42,6 +42,10 @@ async function request<T>(
   });
 
   if (!response.ok) {
+    // Если 401 Unauthorized, удаляем токен
+    if (response.status === 401) {
+      removeToken();
+    }
     const error = await response.json().catch(() => ({ detail: response.statusText }));
     throw new Error(error.detail || `HTTP error! status: ${response.status}`);
   }

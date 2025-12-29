@@ -166,6 +166,23 @@ export default function SettingsPage() {
       }
     }
     loadAccounts()
+
+    // Периодическое обновление списка аккаунтов для отображения актуальной даты синхронизации
+    // Обновляем каждые 30 секунд, чтобы видеть изменения после инкрементной синхронизации
+    const intervalId = setInterval(() => {
+      loadAccounts()
+    }, 30000)
+
+    // Обновление при фокусе на страницу (если прошло более 10 секунд)
+    const handleFocus = () => {
+      loadAccounts()
+    }
+    window.addEventListener('focus', handleFocus)
+
+    return () => {
+      clearInterval(intervalId)
+      window.removeEventListener('focus', handleFocus)
+    }
   }, [router])
 
   // Загрузка информации о последней загрузке себестоимости
@@ -317,6 +334,13 @@ export default function SettingsPage() {
             delete newIntervals[taskId]
             return newIntervals
           })
+          // Обновляем список аккаунтов, чтобы получить актуальное значение last_sync_at
+          try {
+            const accounts = await api.wb.getAccounts()
+            setWbAccounts(accounts)
+          } catch (error) {
+            console.error('Ошибка при обновлении списка аккаунтов:', error)
+          }
           toast({
             title: t('common.success'),
             description: `Загружено ${task.records_imported.toLocaleString()} записей истории продаж`,
@@ -770,7 +794,8 @@ export default function SettingsPage() {
                                               month: "2-digit",
                                               year: "numeric",
                                               hour: "2-digit",
-                                              minute: "2-digit"
+                                              minute: "2-digit",
+                                              timeZone: "Europe/Moscow"
                                             })}
                                           </p>
                                         </TooltipContent>

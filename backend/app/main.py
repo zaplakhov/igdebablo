@@ -6,32 +6,92 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 from app.config import settings
 import logging
 import sys
+import os
 from pathlib import Path
+import sqlalchemy as sa
+from app.utils.cache import get_cache_client
 
-# Настройка логирования
+# Настройка структурированного логирования с structlog
+import structlog
+from structlog.stdlib import LoggerFactory
+from structlog.processors import JSONRenderer, TimeStamper, add_log_level, StackInfoRenderer
+from structlog.dev import ConsoleRenderer
+
 log_dir = Path(__file__).parent.parent / "logs"
 log_dir.mkdir(exist_ok=True)
 
-# Настройка форматирования логов
+# Настройка structlog
+structlog.configure(
+    processors=[
+        structlog.stdlib.filter_by_level,
+        structlog.stdlib.add_logger_name,
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.PositionalArgumentsFormatter(),
+        TimeStamper(fmt="iso"),
+        structlog.processors.StackInfoRenderer(),
+        structlog.processors.format_exc_info,
+        structlog.processors.UnicodeDecoder(),
+        # Используем JSON для production, Console для development
+        JSONRenderer() if not settings.DEBUG else ConsoleRenderer(),
+    ],
+    context_class=dict,
+    logger_factory=LoggerFactory(),
+    wrapper_class=structlog.stdlib.BoundLogger,
+    cache_logger_on_first_use=True,
+)
+
+# Настройка стандартного логирования для совместимости
 log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 date_format = '%Y-%m-%d %H:%M:%S'
 
-# Настройка root logger
 logging.basicConfig(
     level=logging.INFO,
     format=log_format,
     datefmt=date_format,
     handlers=[
-        logging.StreamHandler(sys.stdout),  # Вывод в консоль
-        logging.FileHandler(log_dir / "app.log", encoding='utf-8'),  # Вывод в файл
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler(log_dir / "app.log", encoding='utf-8'),
     ]
 )
 
-logger = logging.getLogger(__name__)
-logger.info("Приложение запущено, логирование настроено")
+logger = structlog.get_logger(__name__)
+logger.info("Приложение запущено", version=settings.VERSION, debug=settings.DEBUG)
+
+# Инициализация Sentry для мониторинга ошибок (опционально)
+try:
+    import sentry_sdk
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
+    
+    SENTRY_DSN = os.getenv("SENTRY_DSN")
+    if SENTRY_DSN:
+        sentry_sdk.init(
+            dsn=SENTRY_DSN,
+            integrations=[
+                FastApiIntegration(),
+                SqlalchemyIntegration(),
+            ],
+            traces_sample_rate=0.1,  # 10% транзакций для мониторинга производительности
+            environment="production" if not settings.DEBUG else "development",
+            release=settings.VERSION,
+        )
+        logger.info("Sentry инициализирован для мониторинга ошибок")
+    else:
+        logger.info("Sentry DSN не настроен, мониторинг ошибок отключен")
+except ImportError:
+    logger.warning("sentry-sdk не установлен, мониторинг ошибок недоступен")
+except Exception as e:
+    logger.warning(f"Ошибка инициализации Sentry: {e}")
+
+# Инициализация rate limiter
+limiter = Limiter(key_func=get_remote_address)
 
 # Создание приложения
 app = FastAPI(
@@ -39,6 +99,11 @@ app = FastAPI(
     version=settings.VERSION,
     debug=settings.DEBUG,
 )
+
+# Подключение rate limiter к приложению
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 # Настройка CORS - важно добавить ПЕРЕД другими middleware
 app.add_middleware(
