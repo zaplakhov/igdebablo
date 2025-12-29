@@ -40,6 +40,16 @@ else
     echo -e "${YELLOW}⚠️  Celery Beat не был запущен${NC}"
 fi
 
+# Остановка Frontend
+echo ""
+echo "📋 Остановка Frontend..."
+if pgrep -f "next dev" > /dev/null; then
+    pkill -f "next dev"
+    echo -e "${GREEN}✅ Frontend остановлен${NC}"
+else
+    echo -e "${YELLOW}⚠️  Frontend не был запущен${NC}"
+fi
+
 # Остановка PostgreSQL (опционально)
 echo ""
 read -p "Остановить PostgreSQL? [y/N] " -n 1 -r

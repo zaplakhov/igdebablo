@@ -163,16 +163,46 @@ else
     echo "Логи: /tmp/celery_beat.log"
 fi
 
-# Шаг 7: Проверка Frontend
+# Шаг 7: Запуск Frontend
 echo ""
-echo "📋 Шаг 7: Проверка Frontend..."
+echo "📋 Шаг 7: Запуск Frontend..."
 if ! curl -s http://localhost:9002 > /dev/null 2>&1; then
-    echo -e "${YELLOW}⚠️  Frontend не запущен${NC}"
-    echo ""
-    echo "Для запуска Frontend выполните:"
-    echo "  npm run dev"
-else
+    echo "Запуск Frontend..."
+    
+    # Проверяем, запущен ли уже
+    if pgrep -f "next dev" > /dev/null; then
+        echo -e "${YELLOW}⚠️  Frontend уже запущен${NC}"
+    else
+        # Проверяем наличие node_modules
+        if [ ! -d "node_modules" ]; then
+            echo "Установка зависимостей Frontend..."
+            npm install
+        fi
+        
+        # Запуск в фоне
+        nohup npm run dev > /tmp/frontend.log 2>&1 &
+        FRONTEND_PID=$!
+        echo "Frontend запущен (PID: $FRONTEND_PID)"
+        echo "Логи: /tmp/frontend.log"
+        
+        # Ожидание готовности
+        echo "Ожидание готовности Frontend..."
+        for i in {1..15}; do
+            sleep 2
+            if curl -s http://localhost:9002 > /dev/null 2>&1; then
+                echo -e "${GREEN}✅ Frontend готов${NC}"
+                break
+            fi
+            echo "  Ожидание... ($i/15)"
+        done
+    fi
+fi
+
+if curl -s http://localhost:9002 > /dev/null 2>&1; then
     echo -e "${GREEN}✅ Frontend работает${NC}"
+else
+    echo -e "${YELLOW}⚠️  Frontend запускается (может потребоваться больше времени)${NC}"
+    echo "Логи: /tmp/frontend.log"
 fi
 
 # Финальная проверка
