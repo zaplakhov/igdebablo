@@ -567,8 +567,7 @@ class WBService:
         cached_kpi = get_cached_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type)
         if cached_kpi is not None:
             logger.info(f"WB KPI: Данные получены из кэша для периода {date_from} - {date_to}")
-            # Конвертируем Decimal обратно из строк
-            from decimal import Decimal
+            # Конвертируем Decimal обратно из строк (Decimal уже импортирован в начале файла)
             for key, value in cached_kpi.items():
                 if isinstance(value, str) and ('.' in value or value.isdigit()):
                     try:
