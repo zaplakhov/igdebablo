@@ -130,15 +130,24 @@ def _convert_decimal_strings(data: dict) -> dict:
 
 
 def delete_cached(key_pattern: str) -> int:
-    """Удаление ключей по паттерну"""
+    """Удаление ключей по паттерну (использует SCAN для производительности)"""
     try:
         client = get_cache_client()
         if client is None:
             return 0
         
-        keys = client.keys(key_pattern)
-        if keys:
-            return client.delete(*keys)
+        # Используем SCAN вместо keys() для лучшей производительности на больших БД
+        # SCAN не блокирует Redis и работает итеративно
+        keys_to_delete = []
+        cursor = 0
+        while True:
+            cursor, keys = client.scan(cursor, match=key_pattern, count=100)
+            keys_to_delete.extend(keys)
+            if cursor == 0:
+                break
+        
+        if keys_to_delete:
+            return client.delete(*keys_to_delete)
         return 0
     except Exception as e:
         logger.warning(f"Ошибка удаления кэша {key_pattern}: {e}")

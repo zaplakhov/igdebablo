@@ -23,26 +23,29 @@ def get_limiter():
     return app.state.limiter
 
 
+limiter = get_limiter()
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit("5/minute")
 async def register(
     request: Request,
     user_data: UserRegister,
     db: Session = Depends(get_db)
 ):
-    """Регистрация нового пользователя"""
-    # Rate limiting обрабатывается через middleware в main.py
+    """Регистрация нового пользователя (Rate limit: 5 запросов в минуту)"""
     user = AuthService.register_user(db, user_data)
     return user
 
 
 @router.post("/login", response_model=Token)
+@limiter.limit("10/minute")
 async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
-    """Вход пользователя и получение токена"""
-    # Rate limiting обрабатывается через middleware в main.py
+    """Вход пользователя и получение токена (Rate limit: 10 запросов в минуту)"""
     user = AuthService.authenticate_user(db, form_data.username, form_data.password)
     if not user:
         raise HTTPException(
