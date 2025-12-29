@@ -3,6 +3,7 @@ Celery задача для инкрементного обновления да�
 """
 from celery import shared_task
 from datetime import date, datetime, timedelta
+from app.utils.timezone import app_now
 from sqlalchemy.orm import Session
 import logging
 import asyncio
@@ -10,8 +11,10 @@ import asyncio
 from app.database import SessionLocal
 from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
+from app.models.cost_price import CostPrice
 from app.services.wb_service import WBService
 from app.services.advertising_sync_service import AdvertisingSyncService
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -184,8 +187,74 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             logger.warning(f"[sync_wb_incremental] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
             # Не прерываем процесс, если синхронизация рекламы не удалась
 
+        # Применяем себестоимость к новым продажам за синхронизированный период
+        try:
+            logger.info(f"[sync_wb_incremental] Начало применения себестоимости к новым продажам за период {date_from} - {date_to}")
+            
+            # Получаем все себестоимости пользователя
+            cost_prices = db.query(CostPrice).filter(
+                CostPrice.user_id == wb_account.user_id
+            ).all()
+            
+            if cost_prices:
+                logger.info(f"[sync_wb_incremental] Найдено {len(cost_prices)} записей себестоимости для применения")
+                
+                # Получаем новые продажи за период (без себестоимости или с нулевой себестоимостью)
+                new_sales = db.query(SalesData).filter(
+                    SalesData.wb_account_id == wb_account_id,
+                    SalesData.sale_dt >= date_from,
+                    SalesData.sale_dt <= date_to,
+                    (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
+                ).all()
+                
+                logger.info(f"[sync_wb_incremental] Найдено {len(new_sales)} новых продаж без себестоимости")
+                
+                # Применяем себестоимость только к продажам за период
+                updated_count = 0
+                for cp in cost_prices:
+                    # Ищем продажи за период с данным SKU
+                    sales_to_update = db.query(SalesData).filter(
+                        SalesData.wb_account_id == wb_account_id,
+                        SalesData.sale_dt >= date_from,
+                        SalesData.sale_dt <= date_to,
+                        ((SalesData.nm_id == cp.sku) | (SalesData.sku == cp.sku)),
+                        (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
+                    ).all()
+                    
+                    if sales_to_update:
+                        for sale in sales_to_update:
+                            sale.cost_price = cp.cost_price
+                            # Пересчитываем прибыль, ROI и маржу
+                            quantity = abs(sale.quantity)
+                            cost_price_decimal = Decimal(str(cp.cost_price))
+                            total_cost = cost_price_decimal * quantity
+                            total_revenue = Decimal(str(sale.price)) * quantity
+                            total_expenses = (
+                                Decimal(str(sale.commission)) +
+                                Decimal(str(sale.logistics)) +
+                                Decimal(str(sale.storage_fee or 0)) +
+                                abs(Decimal(str(sale.penalty or 0))) +
+                                Decimal(str(sale.acquiring_fee or 0)) +
+                                Decimal(str(sale.advertising or 0))
+                            )
+                            profit = total_revenue - total_cost - total_expenses
+                            sale.profit = float(profit)
+                            if total_cost > 0:
+                                sale.roi = float((profit / total_cost) * 100)
+                            if total_revenue > 0:
+                                sale.margin = float((profit / total_revenue) * 100)
+                            updated_count += 1
+                
+                db.commit()
+                logger.info(f"[sync_wb_incremental] Применена себестоимость к {updated_count} новым продажам за период")
+            else:
+                logger.info(f"[sync_wb_incremental] Нет загруженной себестоимости для применения")
+        except Exception as e:
+            logger.warning(f"[sync_wb_incremental] Ошибка при применении себестоимости (не критично): {e}", exc_info=True)
+            # Не прерываем процесс, если применение себестоимости не удалось
+
         # Обновляем время последней синхронизации
-        wb_account.last_sync_at = datetime.utcnow()
+        wb_account.last_sync_at = app_now()
         db.commit()
 
         logger.info(f"[sync_wb_incremental] Инкрементное обновление завершено успешно")
@@ -280,8 +349,74 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
             logger.warning(f"[sync_wb_check_corrections] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
             # Не прерываем процесс, если синхронизация рекламы не удалась
 
+        # Применяем себестоимость к новым продажам за проверенный период
+        try:
+            logger.info(f"[sync_wb_check_corrections] Начало применения себестоимости к новым продажам за период {date_from} - {date_to}")
+            
+            # Получаем все себестоимости пользователя
+            cost_prices = db.query(CostPrice).filter(
+                CostPrice.user_id == wb_account.user_id
+            ).all()
+            
+            if cost_prices:
+                logger.info(f"[sync_wb_check_corrections] Найдено {len(cost_prices)} записей себестоимости для применения")
+                
+                # Получаем новые продажи за период (без себестоимости или с нулевой себестоимостью)
+                new_sales = db.query(SalesData).filter(
+                    SalesData.wb_account_id == wb_account_id,
+                    SalesData.sale_dt >= date_from,
+                    SalesData.sale_dt <= date_to,
+                    (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
+                ).all()
+                
+                logger.info(f"[sync_wb_check_corrections] Найдено {len(new_sales)} новых продаж без себестоимости")
+                
+                # Применяем себестоимость только к продажам за период
+                updated_count = 0
+                for cp in cost_prices:
+                    # Ищем продажи за период с данным SKU
+                    sales_to_update = db.query(SalesData).filter(
+                        SalesData.wb_account_id == wb_account_id,
+                        SalesData.sale_dt >= date_from,
+                        SalesData.sale_dt <= date_to,
+                        ((SalesData.nm_id == cp.sku) | (SalesData.sku == cp.sku)),
+                        (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
+                    ).all()
+                    
+                    if sales_to_update:
+                        for sale in sales_to_update:
+                            sale.cost_price = cp.cost_price
+                            # Пересчитываем прибыль, ROI и маржу
+                            quantity = abs(sale.quantity)
+                            cost_price_decimal = Decimal(str(cp.cost_price))
+                            total_cost = cost_price_decimal * quantity
+                            total_revenue = Decimal(str(sale.price)) * quantity
+                            total_expenses = (
+                                Decimal(str(sale.commission)) +
+                                Decimal(str(sale.logistics)) +
+                                Decimal(str(sale.storage_fee or 0)) +
+                                abs(Decimal(str(sale.penalty or 0))) +
+                                Decimal(str(sale.acquiring_fee or 0)) +
+                                Decimal(str(sale.advertising or 0))
+                            )
+                            profit = total_revenue - total_cost - total_expenses
+                            sale.profit = float(profit)
+                            if total_cost > 0:
+                                sale.roi = float((profit / total_cost) * 100)
+                            if total_revenue > 0:
+                                sale.margin = float((profit / total_revenue) * 100)
+                            updated_count += 1
+                
+                db.commit()
+                logger.info(f"[sync_wb_check_corrections] Применена себестоимость к {updated_count} новым продажам за период")
+            else:
+                logger.info(f"[sync_wb_check_corrections] Нет загруженной себестоимости для применения")
+        except Exception as e:
+            logger.warning(f"[sync_wb_check_corrections] Ошибка при применении себестоимости (не критично): {e}", exc_info=True)
+            # Не прерываем процесс, если применение себестоимости не удалось
+
         # Обновляем время последней синхронизации
-        wb_account.last_sync_at = datetime.utcnow()
+        wb_account.last_sync_at = app_now()
         db.commit()
 
     except Exception as e:

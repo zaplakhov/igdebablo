@@ -279,7 +279,7 @@ async def get_cost_prices(
     return cost_prices
 
 
-@router.get("/last-upload", response_model=dict)
+@router.get("/last-upload-date", response_model=dict)
 async def get_last_upload_date(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
@@ -301,6 +301,37 @@ async def get_last_upload_date(
             "last_upload": None,
             "has_data": False
         }
+
+
+@router.post("/recalculate-sales", status_code=status.HTTP_200_OK)
+async def recalculate_sales_with_cost_prices(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Пересчет себестоимости для всех существующих продаж
+    Используется для обновления продаж, которые были синхронизированы до загрузки себестоимости
+    """
+    # Получаем все себестоимости пользователя
+    cost_prices = db.query(CostPrice).filter(
+        CostPrice.user_id == current_user.id
+    ).all()
+    
+    updated_count = 0
+    
+    for cp in cost_prices:
+        count = update_sales_data_with_cost_price(
+            db, current_user.id, cp.sku, cp.cost_price
+        )
+        updated_count += count
+    
+    db.commit()
+    
+    return {
+        "message": "Пересчет завершен",
+        "updated_sales": updated_count,
+        "cost_prices_processed": len(cost_prices)
+    }
 
 
 @router.get("/{sku}", response_model=CostPriceResponse)

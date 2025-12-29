@@ -7,10 +7,12 @@ from celery import shared_task
 from app.models.wb_account import WBAccount
 from app.models.sync_task import SyncTask
 from app.models.sales_data import SalesData
+from app.models.cost_price import CostPrice
 from app.services.wb_stats_client import WBStatsClient
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.utils.encryption import decrypt_token
 from app.utils.wb_parser import normalize_sales_data, classify_operation
+from app.utils.timezone import app_now
 from decimal import Decimal
 import logging
 import time
@@ -475,9 +477,78 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
         task.completed_at = datetime.now()
 
         wb_account.is_fully_synced = True
-        wb_account.last_sync_at = datetime.now()
+        wb_account.last_sync_at = app_now()
         if task_type == "full_history":
             wb_account.first_sync_task_id = task.id
+
+        # Применяем себестоимость к новым продажам после полной синхронизации
+        try:
+            logger.info(f"[sync_wb_full_history_impl] Начало применения себестоимости к новым продажам")
+            
+            # Получаем все себестоимости пользователя
+            cost_prices = db.query(CostPrice).filter(
+                CostPrice.user_id == wb_account.user_id
+            ).all()
+            
+            if cost_prices:
+                logger.info(f"[sync_wb_full_history_impl] Найдено {len(cost_prices)} записей себестоимости для применения")
+                
+                # Получаем период синхронизации из задачи
+                sync_date_from = task.date_from if task.date_from else WB_DATA_AVAILABLE_FROM
+                sync_date_to = task.date_to if task.date_to else date.today()
+                
+                # Получаем новые продажи за период (без себестоимости или с нулевой себестоимостью)
+                new_sales = db.query(SalesData).filter(
+                    SalesData.wb_account_id == wb_account_id,
+                    SalesData.sale_dt >= sync_date_from,
+                    SalesData.sale_dt <= sync_date_to,
+                    (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
+                ).all()
+                
+                logger.info(f"[sync_wb_full_history_impl] Найдено {len(new_sales)} новых продаж без себестоимости")
+                
+                # Применяем себестоимость только к продажам за период
+                updated_count = 0
+                for cp in cost_prices:
+                    # Ищем продажи за период с данным SKU
+                    sales_to_update = db.query(SalesData).filter(
+                        SalesData.wb_account_id == wb_account_id,
+                        SalesData.sale_dt >= sync_date_from,
+                        SalesData.sale_dt <= sync_date_to,
+                        ((SalesData.nm_id == cp.sku) | (SalesData.sku == cp.sku)),
+                        (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
+                    ).all()
+                    
+                    if sales_to_update:
+                        for sale in sales_to_update:
+                            sale.cost_price = cp.cost_price
+                            # Пересчитываем прибыль, ROI и маржу с использованием Decimal для точности
+                            quantity = abs(sale.quantity)
+                            cost_price_decimal = Decimal(str(cp.cost_price))
+                            total_cost = cost_price_decimal * quantity
+                            total_revenue = Decimal(str(sale.price)) * quantity
+                            total_expenses = (
+                                Decimal(str(sale.commission)) +
+                                Decimal(str(sale.logistics)) +
+                                Decimal(str(sale.storage_fee or 0)) +
+                                abs(Decimal(str(sale.penalty or 0))) +
+                                Decimal(str(sale.acquiring_fee or 0)) +
+                                Decimal(str(sale.advertising or 0))
+                            )
+                            profit = total_revenue - total_cost - total_expenses
+                            sale.profit = float(profit)
+                            if total_cost > 0:
+                                sale.roi = float((profit / total_cost) * 100)
+                            if total_revenue > 0:
+                                sale.margin = float((profit / total_revenue) * 100)
+                            updated_count += 1
+                
+                logger.info(f"[sync_wb_full_history_impl] Применена себестоимость к {updated_count} новым продажам")
+            else:
+                logger.info(f"[sync_wb_full_history_impl] Нет загруженной себестоимости для применения")
+        except Exception as e:
+            logger.warning(f"[sync_wb_full_history_impl] Ошибка при применении себестоимости (не критично): {e}", exc_info=True)
+            # Не прерываем процесс, если применение себестоимости не удалось
 
         db.commit()
         logger.info(f"Синхронизация успешно завершена для аккаунта {wb_account_id}: {records_imported} записей")
