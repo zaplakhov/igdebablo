@@ -62,35 +62,11 @@ type UnitEconomicsData = {
   logistics: number;
   profit: number;
   roi: number;
+  total_revenue: number;
+  total_expenses: number;
+  items_count: number;
 };
 
-const calculateSummary = (data: UnitEconomicsData[]): Summary => {
-  return data.reduce((acc, item) => {
-    const expenses = item.commission + item.logistics;
-    acc.sales += item.price;
-    acc.cost += item.costPrice;
-    acc.grossProfit += (item.price - item.costPrice);
-    acc.expenses += expenses;
-    acc.netProfit += item.profit;
-    return acc;
-  }, { sales: 0, cost: 0, grossProfit: 0, expenses: 0, netProfit: 0 });
-};
-
-// Адаптер для преобразования SalesData в UnitEconomicsData
-function adaptSalesDataToUnitEconomics(sales: SalesData[]): UnitEconomicsData[] {
-  return sales.map((sale, index) => ({
-    id: sale.id,
-    productName: sale.sku || sale.nm_id,
-    category: sale.category || "Без категории",
-    sku: sale.sku || sale.nm_id,
-    price: Number(sale.price),
-    costPrice: Number(sale.cost_price || 0),
-    commission: Number(sale.commission),
-    logistics: Number(sale.logistics),
-    profit: Number(sale.profit || 0),
-    roi: Number(sale.roi || 0),
-  }))
-}
 
 export default function UnitEconomicsPage() {
   const router = useRouter()
@@ -108,6 +84,7 @@ export default function UnitEconomicsPage() {
   const [wbAccounts, setWbAccounts] = React.useState<WBAccount[]>([]);
   const [isSyncing, setIsSyncing] = React.useState(false);
   const [currentPage, setCurrentPage] = React.useState(1);
+  const [refreshTrigger, setRefreshTrigger] = React.useState(0);
   const itemsPerPage = 50;
 
   // Инициализация дат только на клиенте для избежания hydration mismatch
@@ -177,12 +154,7 @@ export default function UnitEconomicsPage() {
       })
 
       // Перезагружаем данные после синхронизации
-      const sales = await api.wb.getSales({
-        dateFrom: dateFrom,
-        dateTo: dateTo,
-      })
-      const adapted = adaptSalesDataToUnitEconomics(sales)
-      setAllData(adapted)
+      setRefreshTrigger(prev => prev + 1)
     } catch (error: any) {
       toast({
         title: "Ошибка синхронизации",
@@ -213,12 +185,54 @@ export default function UnitEconomicsPage() {
         const dateFrom = format(date.from!, "yyyy-MM-dd")
         const dateTo = format(date.to!, "yyyy-MM-dd")
         const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
-        const sales = await api.wb.getSales({
+
+        // Определяем уровень группировки для таблицы
+        // Если SKU не выбрано, но выбрана категория - группируем по SKU чтобы показать список товаров в категории
+        // Если категория не выбрана - группируем по категориям для верхнего уровня
+        const groupBy = selectedCategory !== 'all' || selectedSku !== 'all' ? 'sku' : 'category';
+
+        const economics = await api.wb.getUnitEconomics({
           dateFrom: dateFrom,
           dateTo: dateTo,
           accountId: accountId,
+          groupBy: groupBy,
+          category: selectedCategory !== 'all' ? selectedCategory : undefined,
+          sku: selectedSku !== 'all' ? selectedSku : undefined
         })
-        const adapted = adaptSalesDataToUnitEconomics(sales)
+
+        // Преобразуем ответ API в формат UnitEconomicsData для совместимости
+        // В реальности лучше обновить типы, но пока адаптируем
+        const adapted: UnitEconomicsData[] = economics
+          .filter((item: any) => {
+            // Фильтруем "unknown" категории
+            const cat = item.category || '';
+            return cat !== 'unknown' && cat !== '';
+          })
+          .map((item: any) => {
+            const itemsCount = Number(item.items_count) || 1;
+            const totalExpenses = Number(item.total_expenses) || 0;
+            const totalRevenue = Number(item.total_revenue) || 0;
+            const totalCost = Number(item.total_cost) || 0;
+            const totalProfit = Number(item.total_profit) || 0;
+            const avgRoi = Number(item.avg_roi) || 0;
+
+            return {
+              id: Math.random(),
+              productName: item.sku || item.category || "Без названия",
+              category: item.category || "Без категории",
+              sku: item.sku || "",
+              price: totalRevenue / itemsCount,
+              costPrice: totalCost / itemsCount,
+              commission: totalExpenses / itemsCount,
+              logistics: 0,
+              profit: totalProfit,
+              roi: avgRoi,
+              total_revenue: totalRevenue,
+              total_expenses: totalExpenses,
+              items_count: itemsCount
+            };
+          });
+
         setAllData(adapted)
       } catch (error: any) {
         toast({
@@ -232,21 +246,18 @@ export default function UnitEconomicsPage() {
     }
 
     loadData()
-  }, [date, selectedAccount, toast]);
+  }, [date, selectedAccount, selectedCategory, selectedSku, refreshTrigger, toast]);
 
   const { filteredData, activeSelectionLabel } = React.useMemo(() => {
-    let data = allData;
+    // В новой логике данные от API уже отфильтрованы и агрегированы
     let label = "Все категории";
-
     if (selectedSku !== 'all') {
-      data = data.filter(item => item.sku === selectedSku);
-      label = data[0]?.productName || "Выбранная позиция";
+      label = `Товар: ${selectedSku}`;
     } else if (selectedCategory !== 'all') {
-      data = data.filter(item => item.category === selectedCategory);
-      label = selectedCategory;
+      label = `Категория: ${selectedCategory}`;
     }
 
-    return { filteredData: data, activeSelectionLabel: label };
+    return { filteredData: allData, activeSelectionLabel: label };
   }, [allData, selectedCategory, selectedSku]);
 
   // Сброс страницы при изменении фильтров
@@ -264,263 +275,313 @@ export default function UnitEconomicsPage() {
   const totalPages = Math.ceil(filteredData.length / itemsPerPage);
 
   const availableSkus = React.useMemo(() => {
-    let data = selectedCategory === 'all' ? allData : allData.filter(item => item.category === selectedCategory);
-    // Убираем дубликаты по sku, оставляя только уникальные значения
-    const uniqueSkus = new Map<string, UnitEconomicsData>();
-    data.forEach(item => {
-      if (item.sku && item.sku.trim() !== "" && !uniqueSkus.has(item.sku)) {
-        uniqueSkus.set(item.sku, item);
-      }
-    });
-    return Array.from(uniqueSkus.values());
-  }, [allData, selectedCategory])
+    if (selectedCategory === 'all') return [];
+    return allData.filter(item => item.sku);
+  }, [allData, selectedCategory]);
+
+  // Список категорий для фильтра
+  const [availableCategories, setAvailableCategories] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    const loadCategories = async () => {
+      if (!date?.from || !date?.to) return;
+      try {
+        const cats = await api.wb.getUnitEconomics({
+          dateFrom: format(date.from!, "yyyy-MM-dd"),
+          dateTo: format(date.to!, "yyyy-MM-dd"),
+          accountId: selectedAccount !== "all" ? parseInt(selectedAccount) : undefined,
+          groupBy: 'category'
+        });
+        setAvailableCategories(
+          cats
+            .map((c: any) => c.category)
+            .filter((cat: string) => cat && cat !== 'unknown')
+        );
+      } catch (e) { }
+    }
+    loadCategories();
+  }, [date, selectedAccount, refreshTrigger]);
+
+  const handleReset = () => {
+    setSelectedCategory('all');
+    setSelectedSku('all');
+  };
 
   const handleCategoryChange = React.useCallback((value: string) => {
     setSelectedCategory(value);
     setSelectedSku('all');
   }, []);
 
-  const categories = React.useMemo(() => {
-    return [...new Set(allData.map(item => item.category).filter(cat => cat && cat.trim() !== ""))];
-  }, [allData]);
-
   const summary = React.useMemo(() => {
-    return calculateSummary(filteredData);
+    return filteredData.reduce((acc, item: any) => {
+      acc.sales += (item.total_revenue || 0);
+      acc.cost += (item.costPrice * (item.items_count || 1));
+      acc.netProfit += (item.profit || 0);
+      acc.expenses += (item.total_expenses || 0);
+      return acc;
+    }, { sales: 0, cost: 0, netProfit: 0, expenses: 0, grossProfit: 0 });
   }, [filteredData]);
 
   const summaryCards = React.useMemo(() => {
+    const isLoss = summary.netProfit < 0;
     return [
-      { title: "Продажи", value: summary.sales, icon: TrendingUp, color: "text-blue-500", bgColor: "bg-blue-500/10" },
+      { title: "Выручка", value: summary.sales, icon: TrendingUp, color: "text-blue-500", bgColor: "bg-blue-500/10" },
       { title: "Себестоимость", value: summary.cost, icon: ShoppingCart, color: "text-orange-500", bgColor: "bg-orange-500/10" },
-      { title: "Валовая прибыль", value: summary.grossProfit, icon: DollarSign, color: "text-indigo-500", bgColor: "bg-indigo-500/10" },
-      { title: "Расходы", value: summary.expenses, icon: ArrowDown, color: "text-red-500", bgColor: "bg-red-500/10" },
-      { title: "Чистая прибыль", value: summary.netProfit, icon: Wallet, color: "text-green-500", bgColor: "bg-green-500/10" },
+      { title: "Расходы (комиссия+лог)", value: summary.expenses, icon: ArrowDown, color: "text-red-500", bgColor: "bg-red-500/10" },
+      {
+        title: "Чистая прибыль",
+        value: summary.netProfit,
+        icon: Wallet,
+        color: isLoss ? "text-red-500" : "text-green-500",
+        bgColor: isLoss ? "bg-red-500/10" : "bg-green-500/10"
+      },
+      {
+        title: "ROI",
+        value: summary.cost > 0 ? (summary.netProfit / summary.cost) * 100 : 0,
+        icon: DollarSign,
+        color: isLoss ? "text-red-500" : "text-indigo-500",
+        bgColor: isLoss ? "bg-red-500/10" : "bg-indigo-500/10",
+        suffix: "%"
+      },
     ];
   }, [summary]);
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">{t('nav.unitEconomics')}</h1>
-        <p className="text-muted-foreground">
-          Анализ прибыльности ваших товаров.
-        </p>
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">{t('nav.unitEconomics')}</h1>
+          <p className="text-muted-foreground">
+            Детальный анализ прибыльности по категориям и товарам.
+          </p>
+        </div>
+        <Button
+          onClick={handleSync}
+          variant="outline"
+          disabled={isSyncing || !date?.from || !date?.to}
+          className="w-full md:w-auto"
+        >
+          {isSyncing ? "Синхронизация..." : "Обновить данные"}
+        </Button>
       </div>
 
-      {isLoading && (
-        <div className="flex items-center justify-center p-8">
-          <p className="text-muted-foreground">Загрузка данных...</p>
-        </div>
-      )}
-
-      {!isLoading && allData.length === 0 && (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center p-8 gap-4">
-            <p className="text-muted-foreground text-center">
-              Нет данных за выбранный период.
-            </p>
-            {wbAccounts.length === 0 ? (
-              <div className="flex flex-col items-center gap-2">
-                <p className="text-sm text-muted-foreground">
-                  Подключите аккаунт Wildberries в настройках, чтобы начать работу.
-                </p>
-                <Button onClick={() => router.push('/settings')} variant="default">
-                  Перейти в настройки
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2">
-                <p className="text-sm text-muted-foreground">
-                  Синхронизируйте данные для загрузки информации о продажах.
-                </p>
+      <Card className="p-4 bg-muted/30 border-none shadow-none">
+        <div className="flex flex-wrap items-center gap-6">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Период</span>
+            <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
+              <PopoverTrigger asChild>
                 <Button
-                  onClick={handleSync}
-                  variant="default"
-                  disabled={isSyncing || !date?.from || !date?.to}
+                  id="date"
+                  variant={"outline"}
+                  className={cn(
+                    "w-[240px] justify-start text-left font-normal bg-background",
+                    !date && "text-muted-foreground"
+                  )}
                 >
-                  {isSyncing ? "Синхронизация..." : "Синхронизировать данные"}
-                </Button>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Период</span>
-          <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                id="date"
-                variant={"outline"}
-                className={cn(
-                  "w-[260px] justify-start text-left font-normal",
-                  !date && "text-muted-foreground"
-                )}
-              >
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {date?.from ? (
-                  date.to ? (
-                    <>
-                      {format(date.from, "dd.MM.yyyy")} -{" "}
-                      {format(date.to, "dd.MM.yyyy")}
-                    </>
+                  <CalendarIcon className="mr-2 h-4 w-4" />
+                  {date?.from ? (
+                    date.to ? (
+                      <>
+                        {format(date.from, "dd.MM.yyyy")} -{" "}
+                        {format(date.to, "dd.MM.yyyy")}
+                      </>
+                    ) : (
+                      format(date.from, "dd.MM.yyyy")
+                    )
                   ) : (
-                    format(date.from, "dd.MM.yyyy")
-                  )
-                ) : (
-                  <span>Выберите дату</span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              className="w-auto p-0"
-              align="start"
-            >
-              <Calendar
-                initialFocus
-                mode="range"
-                defaultMonth={date?.from}
-                selected={date}
-                onSelect={handleDateSelect}
-                numberOfMonths={2}
-                locale={ru}
-              />
-            </PopoverContent>
-          </Popover>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Маркетплейс</span>
-          <Select defaultValue="wb">
-            <SelectTrigger className="w-[180px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="wb">Wildberries</SelectItem>
-              <SelectItem value="ozon">Ozon</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Магазин</span>
-          <Select
-            value={selectedAccount}
-            onValueChange={setSelectedAccount}
-            disabled={wbAccounts.length === 0}
-          >
-            <SelectTrigger className="w-[200px]">
-              <SelectValue placeholder={wbAccounts.length === 0 ? "Нет подключённых магазинов" : "Все магазины"} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Все магазины</SelectItem>
-              {wbAccounts.map((account, index) => (
-                <SelectItem key={account.id} value={account.id.toString()}>
-                  Аккаунт #{index + 1}{account.seller_id ? ` (${account.seller_id})` : ''}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Категория</span>
-          <Select onValueChange={handleCategoryChange} value={selectedCategory}>
-            <SelectTrigger className="w-[200px]">
-              <SelectValue placeholder="Все категории" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Все категории</SelectItem>
-              {categories.map(cat => (
-                <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Позиция</span>
-          <Select onValueChange={setSelectedSku} value={selectedSku}>
-            <SelectTrigger className="w-[200px]">
-              <SelectValue placeholder="Все позиции" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Все позиции</SelectItem>
-              {availableSkus.map((item, index) => (
-                <SelectItem key={`${item.sku}-${index}`} value={item.sku}>{item.productName} ({item.sku})</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
+                    <span>Выберите дату</span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  initialFocus
+                  mode="range"
+                  defaultMonth={date?.from}
+                  selected={date}
+                  onSelect={handleDateSelect}
+                  numberOfMonths={2}
+                  locale={ru}
+                />
+              </PopoverContent>
+            </Popover>
+          </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Финансовый итог по: <span className="text-primary">{activeSelectionLabel}</span></CardTitle>
-          <CardDescription>Обзор ключевых показателей по выбранной группе товаров.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-          {summaryCards.map(card => (
-            <Card key={card.title} className="flex flex-col justify-between min-w-0">
-              <CardHeader className="flex flex-row items-center justify-between pb-2 min-w-0">
-                <CardTitle className="text-sm font-medium truncate">{card.title}</CardTitle>
-                <div className={cn("p-1.5 rounded-md flex-shrink-0", card.bgColor)}>
-                  <card.icon className={cn("h-4 w-4", card.color)} />
-                </div>
-              </CardHeader>
-              <CardContent className="min-w-0">
-                <div className="text-sm sm:text-base md:text-lg lg:text-xl xl:text-2xl font-bold break-words overflow-hidden leading-tight">
-                  {card.value.toLocaleString("ru-RU", { style: 'currency', currency: 'RUB', minimumFractionDigits: 0, maximumFractionDigits: 0 })}
-                </div>
-                <p className="text-xs text-muted-foreground break-words">
-                  {((card.value / summary.sales) * 100 || 0).toFixed(1)}% от продаж
-                </p>
-              </CardContent>
-            </Card>
-          ))}
-        </CardContent>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Магазин</span>
+            <Select
+              value={selectedAccount}
+              onValueChange={setSelectedAccount}
+              disabled={wbAccounts.length === 0}
+            >
+              <SelectTrigger className="w-[200px] bg-background">
+                <SelectValue placeholder={wbAccounts.length === 0 ? "Нет магазинов" : "Все магазины"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Все магазины</SelectItem>
+                {wbAccounts.map((account, index) => (
+                  <SelectItem key={account.id} value={account.id.toString()}>
+                    {account.seller_id || `Магазин #${index + 1}`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Категория</span>
+            <Select onValueChange={handleCategoryChange} value={selectedCategory}>
+              <SelectTrigger className="w-[200px] bg-background">
+                <SelectValue placeholder="Все категории" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Все категории</SelectItem>
+                {availableCategories.map(cat => (
+                  <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">SKU / Артикул</span>
+            <div className="flex items-center gap-2">
+              <Select onValueChange={setSelectedSku} value={selectedSku} disabled={selectedCategory === 'all'}>
+                <SelectTrigger className="w-[200px] bg-background">
+                  <SelectValue placeholder={selectedCategory === 'all' ? "Выберите категорию" : "Все SKU"} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Все SKU</SelectItem>
+                  {availableSkus.map((item, index) => (
+                    <SelectItem key={`${item.sku}-${index}`} value={item.sku}>{item.sku}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {(selectedCategory !== 'all' || selectedSku !== 'all') && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleReset}
+                  className="text-xs text-muted-foreground hover:text-primary"
+                >
+                  Сбросить
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
       </Card>
 
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+        {summaryCards.map(card => (
+          <Card key={card.title} className="relative overflow-hidden border-none shadow-sm">
+            <div className={cn("absolute top-0 left-0 w-1 h-full", card.color.replace('text-', 'bg-'))} />
+            <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+              <CardTitle className="text-sm font-medium text-muted-foreground">{card.title}</CardTitle>
+              <card.icon className={cn("h-4 w-4", card.color)} />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">
+                {card.suffix === '%'
+                  ? `${card.value.toFixed(1)}%`
+                  : card.value.toLocaleString("ru-RU", { style: 'currency', currency: 'RUB', minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                {card.title === "Выручка" ? "За выбранный период" : `${((card.value / (summary.sales || 1)) * 100).toFixed(1)}% от выручки`}
+              </p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Детализация</CardTitle>
-          <CardDescription>
-            Подробная информация по каждой позиции в выбранной группе.
-          </CardDescription>
+      <Card className="border-none shadow-sm">
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle>
+              {selectedCategory === 'all' ? "Результаты по категориям" : `Товары в категории: ${selectedCategory}`}
+            </CardTitle>
+            <CardDescription>
+              {selectedCategory === 'all'
+                ? "Сравнение эффективности разных товарных групп"
+                : "Анализ прибыльности конкретных артикулов"}
+            </CardDescription>
+          </div>
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead>Продукт</TableHead>
-                <TableHead>Категория</TableHead>
-                <TableHead className="text-right">Цена</TableHead>
-                <TableHead className="text-right">Себестоимость</TableHead>
-                <TableHead className="text-right">Комиссия</TableHead>
-                <TableHead className="text-right">Логистика</TableHead>
+              <TableRow className="bg-muted/50 hover:bg-muted/50">
+                <TableHead className="w-[300px]">
+                  {selectedCategory === 'all' ? "Категория" : "Продукт / SKU"}
+                </TableHead>
+                <TableHead className="text-right">Кол-во</TableHead>
+                <TableHead className="text-right">Выручка</TableHead>
+                <TableHead className="text-right">Расходы</TableHead>
                 <TableHead className="text-right">Прибыль</TableHead>
+                <TableHead className="text-right">Маржа</TableHead>
                 <TableHead className="text-right">ROI (%)</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {paginatedData.length === 0 ? (
+              {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={7} className="text-center py-20">
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                      <p className="text-muted-foreground">Загрузка данных...</p>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ) : paginatedData.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-20 text-muted-foreground">
                     Нет данных для отображения
                   </TableCell>
                 </TableRow>
               ) : (
-                paginatedData.map((item) => (
-                  <TableRow key={item.id} className={cn(selectedSku === item.sku && "bg-secondary")}>
-                    <TableCell className="font-medium">{item.productName} ({item.sku})</TableCell>
-                    <TableCell>{item.category}</TableCell>
-                    <TableCell className="text-right">{item.price.toLocaleString("ru-RU")}₽</TableCell>
-                    <TableCell className="text-right">{item.costPrice.toLocaleString("ru-RU")}₽</TableCell>
-                    <TableCell className="text-right">{item.commission.toLocaleString("ru-RU")}₽</TableCell>
-                    <TableCell className="text-right">{item.logistics.toLocaleString("ru-RU")}₽</TableCell>
-                    <TableCell className="font-semibold text-green-600 text-right">{item.profit.toLocaleString("ru-RU")}₽</TableCell>
-                    <TableCell className="font-semibold text-blue-600 text-right">{item.roi}%</TableCell>
-                  </TableRow>
-                ))
+                paginatedData.map((item: any) => {
+                  const profit = item.profit;
+                  const isNegative = profit < 0;
+                  const margin = (item.total_revenue > 0) ? (profit / item.total_revenue) * 100 : 0;
+
+                  return (
+                    <TableRow key={item.sku || item.category} className="cursor-pointer hover:bg-muted/30 transition-colors" onClick={() => {
+                      if (selectedCategory === 'all') {
+                        setSelectedCategory(item.category);
+                      } else if (selectedSku === 'all') {
+                        setSelectedSku(item.sku);
+                      }
+                    }}>
+                      <TableCell className="font-medium">
+                        <div className="flex flex-col">
+                          <span>{item.sku || item.category}</span>
+                          {item.sku && <span className="text-xs text-muted-foreground font-normal">{item.category}</span>}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">{item.items_count}</TableCell>
+                      <TableCell className="text-right font-medium">
+                        {(item.total_revenue).toLocaleString("ru-RU")}₽
+                      </TableCell>
+                      <TableCell className="text-right text-muted-foreground text-xs">
+                        {((item as any).total_expenses || 0).toLocaleString("ru-RU")}₽
+                      </TableCell>
+                      <TableCell className={cn("text-right font-bold", isNegative ? "text-red-500" : "text-green-600")}>
+                        {profit.toLocaleString("ru-RU")}₽
+                      </TableCell>
+                      <TableCell className={cn("text-right text-xs", isNegative ? "text-red-400" : "text-emerald-500")}>
+                        {margin.toFixed(1)}%
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className={cn(
+                          "inline-flex items-center px-2 py-1 rounded-md text-xs font-semibold",
+                          isNegative ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"
+                        )}>
+                          {item.roi.toFixed(1)}%
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
               )}
             </TableBody>
           </Table>

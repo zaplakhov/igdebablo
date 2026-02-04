@@ -2,7 +2,7 @@
 Pydantic схемы для Wildberries API
 """
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -82,6 +82,7 @@ class UnitEconomicsResponse(BaseModel):
     total_profit: Decimal
     avg_roi: Decimal
     avg_margin: Decimal
+    total_expenses: Decimal
     items_count: int
 
 

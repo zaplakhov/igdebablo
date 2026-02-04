@@ -177,11 +177,13 @@ class WBService:
         import logging
         logger = logging.getLogger(__name__)
         
+        print(f"[WB SYNC DEBUG] Starting sync for account {wb_account_id}, user {wb_account.user_id}, period {date_from} - {date_to}")
         async with WildberriesClient(decrypted_api_key) as client:
             sales = await client.get_sales(
                 date_from.isoformat(), date_to.isoformat()
             )
         
+        print(f"[WB SYNC DEBUG] Received {len(sales)} sales from API")
         logger.info(f"WB Sync: Получено {len(sales)} продаж от API для периода {date_from} - {date_to}")
         
         # Проверяем наличие возвратов в данных от API
@@ -256,6 +258,7 @@ class WBService:
             SalesData.sale_dt >= date_from,
             SalesData.sale_dt <= date_to,
         ).count()
+        print(f"[WB SYNC DEBUG] Existing records in DB: {existing_count}")
         logger.info(f"WB Sync: В БД уже есть {existing_count} записей для периода {date_from} - {date_to}")
         
         # Получаем существующие srid для быстрой проверки (оптимизация)
@@ -398,6 +401,7 @@ class WBService:
                    f"Возвратов в API: {len(returns_in_api)}, возвратов сохранено: {returns_saved}. "
                    f"Суммарные расходы: commission={total_commission:.2f}, logistics={total_logistics:.2f}")
 
+        print(f"[WB SYNC DEBUG] FINISHED: processed={len(sales)}, saved={count}, skipped={skipped_existing}, invalid={skipped_invalid}")
         return count
 
     @staticmethod
@@ -446,7 +450,15 @@ class WBService:
             query = query.filter(SalesData.delivery_type == delivery_type)
 
         # Логирование для диагностики
+        import sys
+        sys.stderr.write(f"[GET_SALES_DEBUG] Fetching sales for user_id={user_id}, from={date_from}, to={date_to}\n")
+        
         result = query.order_by(SalesData.sale_dt.desc()).all()
+        sys.stderr.write(f"[GET_SALES_DEBUG] Found {len(result)} records\n")
+        
+        if len(result) > 0:
+            sys.stderr.write(f"[GET_SALES_DEBUG] First record: {result[0].sku} - {result[0].price}\n")
+        sys.stderr.flush()
         
         # Проверяем, есть ли данные в БД для этого пользователя и аккаунта
         total_count = db.query(SalesData).filter(SalesData.user_id == user_id).count()
@@ -508,25 +520,50 @@ class WBService:
         grouped = {}
         for sale in sales_data:
             key = getattr(sale, group_by) or "unknown"
+            # Если группируем по SKU, то ключом будет tuple (sku, category, nm_id) для сохранения контекста
+            # Если по категории, то просто category
+            
+            if group_by == "sku":
+                # Для SKU сохраняем больше метаданных
+                key = (sale.sku, sale.category, sale.nm_id)
+            
             if key not in grouped:
                 grouped[key] = []
-            grouped[key].append({
+            
+            # Собираем данные для расчета экономики
+            sale_dict = {
                 "price": sale.price,
                 "quantity": sale.quantity,
                 "cost_price": sale.cost_price or Decimal(0),
-                "commission": sale.commission,
-                "logistics": sale.logistics,
+                "commission": sale.commission or Decimal(0),
+                "logistics": sale.logistics or Decimal(0),
+                "storage_fee": sale.storage_fee or Decimal(0),
+                "penalty": sale.penalty or Decimal(0),
+                "acquiring_fee": sale.acquiring_fee or Decimal(0),
+                "advertising": sale.advertising or Decimal(0),
                 "profit": sale.profit or Decimal(0),
-            })
+                "cashback_commission_change": sale.cashback_commission_change or Decimal(0)
+            }
+            grouped[key].append(sale_dict)
 
         # Рассчитываем показатели для каждой группы
         result = []
         for key, items in grouped.items():
             economics = calculate_unit_economics(items)
-            result.append({
-                group_by: key,
-                **economics
-            })
+            
+            if group_by == "sku":
+                sku_val, cat_val, nm_id_val = key
+                result.append({
+                    "sku": sku_val,
+                    "category": cat_val,
+                    "nm_id": nm_id_val,
+                    **economics
+                })
+            else:
+                result.append({
+                    "category": key,
+                    **economics
+                })
 
         return result
 

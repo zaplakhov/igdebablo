@@ -19,9 +19,8 @@ from decimal import Decimal
 logger = logging.getLogger(__name__)
 
 
-def get_sync_db() -> Session:
-    """Получение сессии БД для Celery задачи"""
-    return SessionLocal()
+# def get_sync_db() -> Session:  <-- Удаляем, так как используем SessionLocal напрямую
+#     return SessionLocal()
 
 
 @shared_task
@@ -32,7 +31,7 @@ def sync_wb_incremental_for_all_accounts():
     """
     logger.info("[sync_wb_incremental_for_all_accounts] Начало ежедневного инкрементного обновления для всех аккаунтов")
 
-    db = get_sync_db()
+    db = SessionLocal()
     try:
         # Получаем все активные аккаунты WB
         accounts = db.query(WBAccount).all()
@@ -63,7 +62,7 @@ def check_corrections_for_all_accounts(days_back: int = 7):
     """
     logger.info(f"[check_corrections_for_all_accounts] Начало проверки корректировок за последние {days_back} дней")
 
-    db = get_sync_db()
+    db = SessionLocal()
     try:
         # Получаем все активные аккаунты WB
         accounts = db.query(WBAccount).all()
@@ -99,7 +98,7 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
     """
     logger.info(f"[sync_wb_incremental] Начало инкрементного обновления для аккаунта {wb_account_id}")
 
-    db = get_sync_db()
+    db = SessionLocal()
     try:
         # Получаем аккаунт
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
@@ -318,7 +317,7 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
     """
     logger.info(f"[sync_wb_check_corrections] Начало проверки корректировок за последние {days_back} дней")
 
-    db = get_sync_db()
+    db = SessionLocal()
     try:
         # Получаем аккаунт
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()

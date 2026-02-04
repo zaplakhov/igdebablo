@@ -52,169 +52,165 @@ def _sync_shop_stats_impl(shop_id: int, task_self=None):
     Выполняет полный цикл обновления данных:
     1. Определение периода синхронизации
     2. Загрузка данных с пагинацией
-    3. UPSERT операция для сохранения данных
-    
-    Args:
-        shop_id: ID магазина для синхронизации
-        task_self: Объект задачи Celery (если используется)
+    3. Bulk UPSERT операция для сохранения данных
     """
     self = task_self
-    db = get_db()
-    try:
-        # Получаем магазин
-        shop = db.query(Shop).filter(Shop.id == shop_id).first()
-        if not shop:
-            logger.error(f"Shop {shop_id} not found")
-            return {"status": "error", "message": f"Shop {shop_id} not found"}
-        
-        if not shop.is_active:
-            logger.info(f"Shop {shop_id} is not active, skipping sync")
-            return {"status": "skipped", "message": "Shop is not active"}
-        
-        # Расшифровываем API ключ
-        decrypted_api_key = decrypt_token(shop.api_key)
-        
-        # Определение периода синхронизации
-        date_to = datetime.now().date()
-        
-        if shop.last_sync_at:
-            # Если не первый запуск - берем дату последней синхронизации минус 14 дней (overlap)
-            date_from = (shop.last_sync_at.date() - timedelta(days=14))
-        else:
-            # Первый запуск - 90 дней назад
-            date_from = date_to - timedelta(days=90)
-        
-        date_from_str = date_from.isoformat()
-        date_to_str = date_to.isoformat()
-        
-        logger.info(f"Syncing shop {shop_id} from {date_from_str} to {date_to_str}")
-        
-        # Создаем клиент WB
-        client = WBStatsClient(decrypted_api_key)
-        
+    # Используем with для автоматического закрытия сессии
+    with SessionLocal() as db:
         try:
-            # Цикл загрузки данных о продажах с пагинацией
-            rrd_id = 0
-            total_records = 0
-            limit = 100000
+            # Получаем магазин
+            shop = db.query(Shop).filter(Shop.id == shop_id).first()
+            if not shop:
+                logger.error(f"Shop {shop_id} not found")
+                return {"status": "error", "message": f"Shop {shop_id} not found"}
             
-            while True:
-                # Получаем данные с пагинацией
-                sales_data = client.get_sales_report(
-                    date_from=date_from_str,
-                    date_to=date_to_str,
-                    limit=limit,
-                    rrd_id=int(rrd_id) if rrd_id else 0
-                )
+            if not shop.is_active:
+                logger.info(f"Shop {shop_id} is not active, skipping sync")
+                return {"status": "skipped", "message": "Shop is not active"}
+            
+            # Расшифровываем API ключ
+            decrypted_api_key = decrypt_token(shop.api_key)
+            
+            # Определение периода синхронизации
+            date_to = datetime.now().date()
+            
+            if shop.last_sync_at:
+                # Если не первый запуск - берем дату последней синхронизации минус 14 дней (overlap)
+                date_from = (shop.last_sync_at.date() - timedelta(days=14))
+            else:
+                # Первый запуск - 90 дней назад
+                date_from = date_to - timedelta(days=90)
+            
+            date_from_str = date_from.isoformat()
+            date_to_str = date_to.isoformat()
+            
+            logger.info(f"Syncing shop {shop_id} from {date_from_str} to {date_to_str}")
+            
+            # Создаем клиент WB
+            client = WBStatsClient(decrypted_api_key)
+            
+            try:
+                # Цикл загрузки данных о продажах с пагинацией
+                rrd_id = 0
+                total_records = 0
+                limit = 100000
                 
-                if not sales_data:
-                    break
-                
-                # Сохраняем данные через UPSERT
-                for item in sales_data:
-                    rrd_id_value = str(item.get("rrd_id", ""))
-                    if not rrd_id_value:
-                        continue
+                # Подготовка SQL для массовой вставки
+                upsert_query = text("""
+                    INSERT INTO wb_sales_report (
+                        rrd_id, shop_id, realizationreport_id, date_from, date_to,
+                        nm_id, sa_name, barcode, doc_type_name,
+                        retail_amount, ppvz_for_pay, delivery_rub, penalty, commission_percent,
+                        created_at, updated_at
+                    ) VALUES (
+                        :rrd_id, :shop_id, :realizationreport_id, :date_from, :date_to,
+                        :nm_id, :sa_name, :barcode, :doc_type_name,
+                        :retail_amount, :ppvz_for_pay, :delivery_rub, :penalty, :commission_percent,
+                        NOW(), NOW()
+                    )
+                    ON CONFLICT (rrd_id, shop_id) 
+                    DO UPDATE SET
+                        realizationreport_id = EXCLUDED.realizationreport_id,
+                        date_from = EXCLUDED.date_from,
+                        date_to = EXCLUDED.date_to,
+                        nm_id = EXCLUDED.nm_id,
+                        sa_name = EXCLUDED.sa_name,
+                        barcode = EXCLUDED.barcode,
+                        doc_type_name = EXCLUDED.doc_type_name,
+                        retail_amount = EXCLUDED.retail_amount,
+                        ppvz_for_pay = EXCLUDED.ppvz_for_pay,
+                        delivery_rub = EXCLUDED.delivery_rub,
+                        penalty = EXCLUDED.penalty,
+                        commission_percent = EXCLUDED.commission_percent,
+                        updated_at = NOW()
+                """)
+
+                while True:
+                    # Получаем данные с пагинацией
+                    sales_data = client.get_sales_report(
+                        date_from=date_from_str,
+                        date_to=date_to_str,
+                        limit=limit,
+                        rrd_id=int(rrd_id) if rrd_id else 0
+                    )
                     
-                    # Подготовка данных для UPSERT
-                    upsert_query = text("""
-                        INSERT INTO wb_sales_report (
-                            rrd_id, shop_id, realizationreport_id, date_from, date_to,
-                            nm_id, sa_name, barcode, doc_type_name,
-                            retail_amount, ppvz_for_pay, delivery_rub, penalty, commission_percent,
-                            created_at, updated_at
-                        ) VALUES (
-                            :rrd_id, :shop_id, :realizationreport_id, :date_from, :date_to,
-                            :nm_id, :sa_name, :barcode, :doc_type_name,
-                            :retail_amount, :ppvz_for_pay, :delivery_rub, :penalty, :commission_percent,
-                            NOW(), NOW()
-                        )
-                        ON CONFLICT (rrd_id, shop_id) 
-                        DO UPDATE SET
-                            realizationreport_id = EXCLUDED.realizationreport_id,
-                            date_from = EXCLUDED.date_from,
-                            date_to = EXCLUDED.date_to,
-                            nm_id = EXCLUDED.nm_id,
-                            sa_name = EXCLUDED.sa_name,
-                            barcode = EXCLUDED.barcode,
-                            doc_type_name = EXCLUDED.doc_type_name,
-                            retail_amount = EXCLUDED.retail_amount,
-                            ppvz_for_pay = EXCLUDED.ppvz_for_pay,
-                            delivery_rub = EXCLUDED.delivery_rub,
-                            penalty = EXCLUDED.penalty,
-                            commission_percent = EXCLUDED.commission_percent,
-                            updated_at = NOW()
-                    """)
+                    if not sales_data:
+                        break
                     
-                    # Парсим даты
-                    date_from_parsed = None
-                    date_to_parsed = None
-                    if item.get("date_from"):
-                        try:
-                            date_from_parsed = datetime.fromisoformat(item["date_from"].replace("Z", "+00:00")).date()
-                        except:
-                            date_from_parsed = date_from
-                    else:
+                    # Подготовка данных для Bulk Insert
+                    batch_params = []
+                    for item in sales_data:
+                        rrd_id_value = str(item.get("rrd_id", ""))
+                        if not rrd_id_value:
+                            continue
+                        
+                        # Парсим даты
                         date_from_parsed = date_from
-                    
-                    if item.get("date_to"):
-                        try:
-                            date_to_parsed = datetime.fromisoformat(item["date_to"].replace("Z", "+00:00")).date()
-                        except:
-                            date_to_parsed = date_to
-                    else:
+                        if item.get("date_from"):
+                            try:
+                                date_from_parsed = datetime.fromisoformat(item["date_from"].replace("Z", "+00:00")).date()
+                            except:
+                                pass
+                        
                         date_to_parsed = date_to
+                        if item.get("date_to"):
+                            try:
+                                date_to_parsed = datetime.fromisoformat(item["date_to"].replace("Z", "+00:00")).date()
+                            except:
+                                pass
+                        
+                        batch_params.append({
+                            "rrd_id": rrd_id_value,
+                            "shop_id": shop_id,
+                            "realizationreport_id": item.get("realizationreport_id"),
+                            "date_from": date_from_parsed,
+                            "date_to": date_to_parsed,
+                            "nm_id": str(item.get("nm_id", "")),
+                            "sa_name": item.get("sa_name"),
+                            "barcode": item.get("barcode"),
+                            "doc_type_name": item.get("doc_type_name"),
+                            "retail_amount": float(item.get("retail_amount", 0) or 0),
+                            "ppvz_for_pay": float(item.get("ppvz_for_pay", 0) or 0),
+                            "delivery_rub": float(item.get("delivery_rub", 0) or 0),
+                            "penalty": float(item.get("penalty", 0) or 0),
+                            "commission_percent": float(item.get("commission_percent", 0) or 0) if item.get("commission_percent") else None,
+                        })
+
+                    # Выполняем массовую вставку батчами по 1000 записей
+                    if batch_params:
+                        chunk_size = 1000
+                        for i in range(0, len(batch_params), chunk_size):
+                            chunk = batch_params[i:i + chunk_size]
+                            db.execute(upsert_query, chunk)
+                        total_records += len(batch_params)
                     
-                    db.execute(upsert_query, {
-                        "rrd_id": rrd_id_value,
-                        "shop_id": shop_id,
-                        "realizationreport_id": item.get("realizationreport_id"),
-                        "date_from": date_from_parsed,
-                        "date_to": date_to_parsed,
-                        "nm_id": str(item.get("nm_id", "")),
-                        "sa_name": item.get("sa_name"),
-                        "barcode": item.get("barcode"),
-                        "doc_type_name": item.get("doc_type_name"),
-                        "retail_amount": float(item.get("retail_amount", 0) or 0),
-                        "ppvz_for_pay": float(item.get("ppvz_for_pay", 0) or 0),
-                        "delivery_rub": float(item.get("delivery_rub", 0) or 0),
-                        "penalty": float(item.get("penalty", 0) or 0),
-                        "commission_percent": float(item.get("commission_percent", 0) or 0) if item.get("commission_percent") else None,
-                    })
-                    total_records += 1
-                
-                # Проверяем, есть ли еще данные для загрузки
-                # Если получили меньше limit записей, значит это последняя страница
-                if len(sales_data) < limit:
-                    break
-                
-                # Обновляем rrd_id для следующей итерации (берем последний rrd_id из полученных данных)
-                if sales_data:
-                    last_rrd_id = sales_data[-1].get("rrd_id")
-                    if last_rrd_id:
-                        try:
-                            new_rrd_id = int(last_rrd_id)
-                            if new_rrd_id != rrd_id:
-                                rrd_id = new_rrd_id
-                            else:
-                                # Если rrd_id не изменился, значит больше данных нет
+                    # Проверяем, есть ли еще данные для загрузки
+                    if len(sales_data) < limit:
+                        break
+                    
+                    # Обновляем rrd_id
+                    if sales_data:
+                        last_rrd_id = sales_data[-1].get("rrd_id")
+                        if last_rrd_id:
+                            try:
+                                new_rrd_id = int(last_rrd_id)
+                                if new_rrd_id != rrd_id:
+                                    rrd_id = new_rrd_id
+                                else:
+                                    break
+                            except (ValueError, TypeError):
                                 break
-                        except (ValueError, TypeError):
-                            # Если не удалось преобразовать в int, прекращаем цикл
+                        else:
                             break
                     else:
                         break
-                else:
-                    break
-            
-            # Загружаем данные о хранении
-            storage_data = client.get_storage_report(
-                date_from=date_from_str,
-                date_to=date_to_str
-            )
-            
-            storage_records = 0
-            for item in storage_data:
+                
+                # Загружаем данные о хранении
+                storage_data = client.get_storage_report(
+                    date_from=date_from_str,
+                    date_to=date_to_str
+                )
+                
                 upsert_storage_query = text("""
                     INSERT INTO wb_storage (
                         shop_id, date, nm_id, warehouse_name, amount, created_at, updated_at
@@ -227,57 +223,62 @@ def _sync_shop_stats_impl(shop_id: int, task_self=None):
                         updated_at = NOW()
                 """)
                 
-                # Парсим дату
-                storage_date = date_from
-                if item.get("date"):
-                    try:
-                        storage_date = datetime.fromisoformat(item["date"].replace("Z", "+00:00")).date()
-                    except:
-                        pass
+                storage_batch = []
+                for item in storage_data:
+                    storage_date = date_from
+                    if item.get("date"):
+                        try:
+                            storage_date = datetime.fromisoformat(item["date"].replace("Z", "+00:00")).date()
+                        except:
+                            pass
+                    
+                    storage_batch.append({
+                        "shop_id": shop_id,
+                        "date": storage_date,
+                        "nm_id": str(item.get("nm_id", "")),
+                        "warehouse_name": item.get("warehouse_name", ""),
+                        "amount": float(item.get("amount", 0) or 0),
+                    })
                 
-                db.execute(upsert_storage_query, {
+                if storage_batch:
+                    chunk_size = 1000
+                    for i in range(0, len(storage_batch), chunk_size):
+                        chunk = storage_batch[i:i + chunk_size]
+                        db.execute(upsert_storage_query, chunk)
+                
+                storage_records = len(storage_batch)
+                
+                # Коммитим изменения
+                db.commit()
+                
+                # Обновляем время последней синхронизации
+                shop.last_sync_at = datetime.now()
+                db.commit()
+                
+                logger.info(f"Successfully synced shop {shop_id}: {total_records} sales records, {storage_records} storage records")
+                
+                return {
+                    "status": "success",
                     "shop_id": shop_id,
-                    "date": storage_date,
-                    "nm_id": str(item.get("nm_id", "")),
-                    "warehouse_name": item.get("warehouse_name", ""),
-                    "amount": float(item.get("amount", 0) or 0),
-                })
-                storage_records += 1
-            
-            # Коммитим изменения
-            db.commit()
-            
-            # Обновляем время последней синхронизации
-            shop.last_sync_at = datetime.now()
-            db.commit()
-            
-            logger.info(f"Successfully synced shop {shop_id}: {total_records} sales records, {storage_records} storage records")
-            
-            return {
-                "status": "success",
-                "shop_id": shop_id,
-                "sales_records": total_records,
-                "storage_records": storage_records,
-                "date_from": date_from_str,
-                "date_to": date_to_str,
-            }
-            
+                    "sales_records": total_records,
+                    "storage_records": storage_records,
+                    "date_from": date_from_str,
+                    "date_to": date_to_str,
+                }
+                
+            except Exception as e:
+                db.rollback()
+                logger.error(f"Error syncing shop {shop_id}: {str(e)}", exc_info=True)
+                if self and hasattr(self, 'retry'):
+                    raise self.retry(exc=e)
+                else:
+                    raise
+            finally:
+                client.close()
+                
         except Exception as e:
-            db.rollback()
-            logger.error(f"Error syncing shop {shop_id}: {str(e)}", exc_info=True)
-            # Повторяем задачу при ошибке (если используется Celery)
-            if self and hasattr(self, 'retry'):
-                raise self.retry(exc=e)
-            else:
-                raise
-        finally:
-            client.close()
-            
-    except Exception as e:
-        logger.error(f"Fatal error in sync_shop_stats for shop {shop_id}: {str(e)}", exc_info=True)
-        raise
-    finally:
-            db.close()
+            logger.error(f"Fatal error in sync_shop_stats for shop {shop_id}: {str(e)}", exc_info=True)
+            raise
 
 
 # Обертка для Celery (если доступен)

@@ -12,16 +12,38 @@ from app.services.auth_service import AuthService
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
+from fastapi import Request
+
+async def get_token_from_request(request: Request):
+    # Пытаемся получить токен из cookies
+    token = request.cookies.get("access_token")
+    if token:
+        if token.startswith("Bearer "):
+            return token.split(" ")[1]
+        return token
+    
+    # Пытаемся получить из заголовка Authorization
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        return auth_header.split(" ")[1]
+    
+    return None
+
 async def get_current_user(
-    token: str = Depends(oauth2_scheme),
+    request: Request,
     db: Session = Depends(get_db)
 ) -> User:
-    """Получение текущего пользователя из JWT токена"""
+    """Получение текущего пользователя из JWT токена (Cookie или Header)"""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Не удалось подтвердить учетные данные",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+    token = await get_token_from_request(request)
+    
+    if token is None:
+        raise credentials_exception
 
     payload = decode_access_token(token)
     if payload is None:

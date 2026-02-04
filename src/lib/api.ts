@@ -2,50 +2,29 @@
  * API клиент для взаимодействия с бэкендом
  */
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
 
-// Утилита для получения токена
-export function getToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem('token');
-}
-
-// Утилита для сохранения токена
-function setToken(token: string): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem('token', token);
-}
-
-// Утилита для удаления токена
-function removeToken(): void {
-  if (typeof window === 'undefined') return;
-  localStorage.removeItem('token');
-}
+// Утилита для получения токена (больше не используется, так как используем cookies)
+// export function getToken(): string | null { ... }
 
 async function request<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+  // Authorization header больше не нужен, так как токен передается в cookie
 
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
     headers,
+    credentials: 'include', // Важно: отправка cookies с запросом
   });
 
   if (!response.ok) {
-    // Если 401 Unauthorized, удаляем токен
-    if (response.status === 401) {
-      removeToken();
-    }
     const error = await response.json().catch(() => ({ detail: response.statusText }));
     throw new Error(error.detail || `HTTP error! status: ${response.status}`);
   }
@@ -146,26 +125,24 @@ export interface WBAccountCreateResponse {
 
 export const api = {
   auth: {
-    async login(email: string, password: string): Promise<{ access_token: string; token_type: string }> {
+    async login(email: string, password: string): Promise<{ message: string; user_id: number }> {
       const formData = new URLSearchParams();
       formData.append('username', email);
       formData.append('password', password);
 
       const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
+        // headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, // Браузер сам установит правильный заголовок для URLSearchParams
         body: formData,
+        credentials: 'include', // Важно: для приема cookie
       });
 
       if (!response.ok) {
         throw new Error('Неверный email или пароль');
       }
 
-      const data = await response.json();
-      setToken(data.access_token);
-      return data;
+      // Токен теперь в httpOnly cookie, нам не нужно его сохранять
+      return response.json();
     },
 
     async register(email: string, password: string): Promise<User> {
@@ -176,7 +153,9 @@ export const api = {
     },
 
     async getMe(): Promise<User> {
-      return request<User>('/api/auth/me');
+      return request<User>('/api/auth/me', {
+        credentials: 'include'
+      });
     },
 
     async updateProfile(data: {
@@ -192,11 +171,7 @@ export const api = {
     },
 
     async logout(): Promise<void> {
-      try {
-        await request('/api/auth/logout', { method: 'POST' });
-      } finally {
-        removeToken();
-      }
+      await request('/api/auth/logout', { method: 'POST' });
     },
   },
 
@@ -245,7 +220,7 @@ export const api = {
       const dateFrom = params.date_from || params.dateFrom;
       const dateTo = params.date_to || params.dateTo;
       const accountId = params.wb_account_id || params.accountId;
-      
+
       if (dateFrom) queryParams.append('date_from', dateFrom);
       if (dateTo) queryParams.append('date_to', dateTo);
       if (params.category) queryParams.append('category', params.category);
@@ -271,7 +246,7 @@ export const api = {
       const dateFrom = params.date_from || params.dateFrom;
       const dateTo = params.date_to || params.dateTo;
       const groupBy = params.group_by || params.groupBy;
-      
+
       if (dateFrom) queryParams.append('date_from', dateFrom);
       if (dateTo) queryParams.append('date_to', dateTo);
       if (groupBy) queryParams.append('group_by', groupBy);
@@ -315,15 +290,10 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
 
-      const token = getToken();
-      const headers: HeadersInit = {};
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-
+      // Используем fetch напрямую для FormData, но с credentials: 'include'
       const response = await fetch(`${API_BASE_URL}/api/cost-prices/upload-csv`, {
         method: 'POST',
-        headers,
+        credentials: 'include', // Аутентификация через cookie
         body: formData,
       });
 

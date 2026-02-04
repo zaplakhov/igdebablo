@@ -186,6 +186,7 @@ async def sync_wb_data(
     db: Session = Depends(get_db),
 ):
     """Синхронизация данных из Wildberries API"""
+    print(f"[SYNC ENDPOINT] Request received from user_id={current_user.id}, date_from={sync_request.date_from}, date_to={sync_request.date_to}, account_id={sync_request.account_id}")
     # Если account_id не указан, берем первый активный аккаунт
     if not sync_request.account_id:
         account = db.query(WBAccount).filter(
@@ -193,6 +194,7 @@ async def sync_wb_data(
             WBAccount.is_active == True
         ).first()
         if not account:
+            print(f"[SYNC ENDPOINT] No active WB account for user_id={current_user.id}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Нет активных аккаунтов WB"

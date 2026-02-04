@@ -105,3 +105,9 @@ next-env.d.ts
 # firebase
 firebase-debug.log
 firestore-debug.log
+
+# Session files (agent work logs)
+session-*.md
+
+# Backup files
+*.bak

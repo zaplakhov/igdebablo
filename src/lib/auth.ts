@@ -1,16 +1,22 @@
 /**
  * Утилиты для работы с аутентификацией
  */
-import { api, getToken } from './api';
+import { api } from './api';
 import { useRouter } from 'next/navigation';
 
+// С HttpOnly cookies мы не можем проверить токен на клиенте синхронно.
+// Мы предполагаем, что пользователь авторизован, если не доказано обратное (401 от API).
+// Реальная проверка происходит через checkAuth() который делает запрос /api/auth/me
 export function isAuthenticated(): boolean {
-  return getToken() !== null;
+  if (typeof window === 'undefined') return false;
+  // Просто возвращаем true, чтобы не ломать логику рендеринга.
+  // Если токена нет, запрос к API вернет 401 и пользователя перекинет на логин.
+  return true;
 }
 
 export function requireAuth(): boolean {
   if (typeof window === 'undefined') return false;
-  
+
   if (!isAuthenticated()) {
     window.location.href = '/';
     return false;

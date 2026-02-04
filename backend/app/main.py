@@ -115,127 +115,63 @@ app.add_middleware(
     expose_headers=["*"],
 )
 
-# Обработчики исключений для добавления CORS заголовков при ошибках
-# Важно: порядок имеет значение - более специфичные обработчики должны быть первыми
+# Middleware для логирования всех запросов (для отладки)
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    import sys
+    if request.url.path != "/health":
+        sys.stderr.write(f"[REQUEST LOG] {request.method} {request.url.path} from {request.client.host if request.client else 'unknown'}\n")
+        sys.stderr.flush()
+    response = await call_next(request)
+    if request.url.path != "/health":
+        sys.stderr.write(f"[REQUEST LOG] Response: {response.status_code}\n")
+        sys.stderr.flush()
+    return response
+
+# Обработчики исключений
+# Мы полагаемся на CORSMiddleware для заголовков,
+# поэтому здесь только форматируем JSON ответы
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    """Обработчик ошибок валидации запроса с CORS заголовками"""
-    origin = request.headers.get("origin")
-    # ВСЕГДА добавляем CORS заголовки, если есть origin
-    if origin:
-        headers = {
-            "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Credentials": "true",
-            "Access-Control-Allow-Methods": "*",
-            "Access-Control-Allow-Headers": "*",
-        }
-    else:
-        headers = {}
-    
+    """Обработчик ошибок валидации запроса"""
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={"detail": exc.errors()},
-        headers=headers,
     )
 
 @app.exception_handler(ResponseValidationError)
 async def response_validation_exception_handler(request: Request, exc: ResponseValidationError):
-    """Обработчик ошибок валидации ответа с CORS заголовками"""
-    origin = request.headers.get("origin")
-    # ВСЕГДА добавляем CORS заголовки, если есть origin
-    if origin:
-        headers = {
-            "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Credentials": "true",
-            "Access-Control-Allow-Methods": "*",
-            "Access-Control-Allow-Headers": "*",
-        }
-    else:
-        headers = {}
-    
+    """Обработчик ошибок валидации ответа"""
     logger.error(f"Response validation error: {exc}", exc_info=True)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": f"Ошибка валидации ответа: {str(exc)}"},
-        headers=headers,
+        content={"detail": "Response validation error"},
     )
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    """Обработчик HTTP исключений FastAPI с CORS заголовками"""
-    origin = request.headers.get("origin")
-    # ВСЕГДА добавляем CORS заголовки, если есть origin
-    if origin:
-        headers = {
-            "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Credentials": "true",
-            "Access-Control-Allow-Methods": "*",
-            "Access-Control-Allow-Headers": "*",
-        }
-    else:
-        headers = {}
-    
+    """Обработчик HTTP исключений FastAPI"""
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail},
-        headers=headers,
     )
 
 @app.exception_handler(StarletteHTTPException)
 async def starlette_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    """Обработчик HTTP исключений Starlette с CORS заголовками"""
-    origin = request.headers.get("origin")
-    # ВСЕГДА добавляем CORS заголовки, если есть origin
-    if origin:
-        headers = {
-            "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Credentials": "true",
-            "Access-Control-Allow-Methods": "*",
-            "Access-Control-Allow-Headers": "*",
-        }
-    else:
-        headers = {}
-    
+    """Обработчик HTTP исключений Starlette"""
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail},
-        headers=headers,
     )
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    """Глобальный обработчик исключений с CORS заголовками"""
+    """Глобальный обработчик исключений"""
     logger.error(f"Unhandled exception: {exc}", exc_info=True)
-    
-    # Добавляем CORS заголовки - ВСЕГДА, даже если origin не в списке
-    origin = request.headers.get("origin")
-    # Разрешаем CORS для всех origins из настроек или для текущего origin
-    if origin:
-        # Проверяем, есть ли origin в списке разрешенных
-        if origin in settings.cors_origins_list:
-            headers = {
-                "Access-Control-Allow-Origin": origin,
-                "Access-Control-Allow-Credentials": "true",
-                "Access-Control-Allow-Methods": "*",
-                "Access-Control-Allow-Headers": "*",
-            }
-        else:
-            # Если origin не в списке, но запрос пришел с origin, все равно добавляем заголовки
-            # для отладки (в production это должно быть более строго)
-            headers = {
-                "Access-Control-Allow-Origin": origin,
-                "Access-Control-Allow-Credentials": "true",
-                "Access-Control-Allow-Methods": "*",
-                "Access-Control-Allow-Headers": "*",
-            }
-    else:
-        headers = {}
-    
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": f"Internal server error: {str(exc)}"},
-        headers=headers,
+        content={"detail": "Internal server error"},
     )
 
 
@@ -267,4 +203,3 @@ app.include_router(subscriptions.router, prefix="/api/subscriptions", tags=["sub
 app.include_router(cron.router, prefix="/api/cron", tags=["cron"])
 app.include_router(telegram.router, prefix="/api/telegram", tags=["telegram"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
-

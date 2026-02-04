@@ -10,9 +10,9 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"  # Изменен на 5433, чтобы не конфликтовать с локальным PostgreSQL
+      - "5433:5432" # Изменен на 5433, чтобы не конфликтовать с локальным PostgreSQL
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -28,7 +28,7 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -68,7 +68,7 @@ services:
       - ./backend:/app
       - backend_logs:/app/logs
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')"]
+      test: [ "CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -77,14 +77,29 @@ services:
       sh -c "
         echo '⏳ Ожидание готовности PostgreSQL...' &&
         sleep 5 &&
-        echo '📦 Применение миграций...' &&
-        alembic upgrade head || echo '⚠️  Миграции уже применены или ошибка' &&
         echo '🚀 Запуск сервера...' &&
-        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --access-log
       "
     networks:
       - igdebablo-network
     restart: unless-stopped
+
+  # Migrations Service (Init Container)
+  migrations:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: igdebablo-migrations
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-igdebablo}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: alembic upgrade head
+    networks:
+      - igdebablo-network
 
   # Celery Worker
   celery_worker:
@@ -101,7 +116,7 @@ services:
       - ./backend:/app
       - backend_logs:/app/logs
     healthcheck:
-      test: ["CMD", "celery", "-A", "app.celery_app", "inspect", "ping"]
+      test: [ "CMD", "celery", "-A", "app.celery_app", "inspect", "ping" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -137,7 +152,7 @@ services:
       - ./backend:/app
       - backend_logs:/app/logs
     healthcheck:
-      test: ["CMD", "test", "-f", "/app/celerybeat-schedule"]
+      test: [ "CMD", "test", "-f", "/app/celerybeat-schedule" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -157,7 +172,6 @@ services:
     networks:
       - igdebablo-network
     restart: unless-stopped
-
   # Frontend (опционально, можно запускать локально)
   # frontend:
   #   build:
@@ -185,4 +199,3 @@ volumes:
 networks:
   igdebablo-network:
     driver: bridge
-
