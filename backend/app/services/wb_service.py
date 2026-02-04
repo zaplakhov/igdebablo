@@ -18,6 +18,7 @@ from app.utils.wb_parser import normalize_sales_data, calculate_unit_economics, 
 from app.utils.encryption import encrypt_token, decrypt_token
 from app.config import settings
 from app.services.commission_service import CommissionService
+from app.services.metrics_service import MetricsService
 
 
 class WBService:
@@ -565,6 +566,126 @@ class WBService:
                     **economics
                 })
 
+        return result
+
+    @staticmethod
+    def get_dashboard_kpis_v2(
+        db: Session,
+        user_id: int,
+        date_from: date,
+        date_to: date,
+        wb_account_id: Optional[int] = None,
+        delivery_type: Optional[str] = None,
+    ) -> Dict:
+        """
+        Получение KPI для дашборда с использованием MetricsService (v2)
+        
+        Рефакторинг старого метода с разделением ответственности:
+        - Получение данных из БД (этот метод)
+        - Расчёт метрик (MetricsService)
+        - Кэширование (cache utils)
+        
+        Args:
+            db: Сессия БД
+            user_id: ID пользователя
+            date_from: Дата начала
+            date_to: Дата окончания
+            wb_account_id: ID аккаунта WB (опционально)
+            delivery_type: Тип доставки FBO или FBS (опционально)
+            
+        Returns:
+            Словарь с KPI
+        """
+        import logging
+        from app.utils.cache import get_cached_kpi, cache_kpi
+        logger = logging.getLogger(__name__)
+        
+        logger.info(f"WB KPI v2: Запрос данных для периода {date_from} - {date_to}")
+        
+        # 1. Проверка кэша
+        date_from_str = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
+        date_to_str = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
+        cached_kpi = get_cached_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type)
+        if cached_kpi is not None:
+            logger.info("WB KPI v2: Данные из кэша")
+            for key, value in cached_kpi.items():
+                if isinstance(value, str) and ('.' in value or value.isdigit()):
+                    try:
+                        cached_kpi[key] = Decimal(value)
+                    except:
+                        pass
+            return cached_kpi
+        
+        # 2. Получение WB аккаунтов
+        wb_accounts_query = db.query(WBAccount).filter(WBAccount.user_id == user_id)
+        if wb_account_id:
+            wb_accounts_query = wb_accounts_query.filter(WBAccount.id == wb_account_id)
+        wb_accounts = wb_accounts_query.all()
+        
+        if not wb_accounts:
+            logger.warning(f"WB KPI v2: У пользователя {user_id} нет WB аккаунтов")
+            return {
+                "sales": Decimal(0),
+                "revenue": Decimal(0),
+                "cost": Decimal(0),
+                "expenses": Decimal(0),
+                "gross_profit": Decimal(0),
+                "returns": Decimal(0),
+                "returns_percent": Decimal(0),
+                "returns_quantity": 0,
+                "advertising": Decimal(0),
+            }
+        
+        wb_account_ids = [acc.id for acc in wb_accounts]
+        
+        # 3. Получение данных о продажах
+        sales_query = db.query(SalesData).filter(
+            SalesData.sale_dt >= date_from,
+            SalesData.sale_dt <= date_to,
+            SalesData.wb_account_id.in_(wb_account_ids)
+        )
+        if delivery_type:
+            sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
+        
+        sales_data = sales_query.all()
+        logger.info(f"WB KPI v2: Получено {len(sales_data)} записей")
+        
+        # 4. Получение расходов на рекламу
+        from app.models.wb_advert_stats import WBAdvertStats
+        advertising_total = db.query(
+            func.sum(WBAdvertStats.spend)
+        ).filter(
+            WBAdvertStats.user_id == user_id,
+            WBAdvertStats.wb_account_id.in_(wb_account_ids),
+            WBAdvertStats.date >= date_from,
+            WBAdvertStats.date <= date_to
+        ).scalar() or Decimal(0)
+        
+        # 5. Расчёт метрик через MetricsService
+        kpis = MetricsService.calculate_all_kpis(
+            sales_data=sales_data,
+            advertising_total=advertising_total
+        )
+        
+        # 6. Формирование результата (для обратной совместимости)
+        result = {
+            "sales": kpis["sales"],
+            "revenue": kpis["revenue"],
+            "cost": kpis["cost"],
+            "expenses": kpis["expenses"],
+            "gross_profit": kpis["gross_profit"],
+            "returns": kpis["returns"],
+            "returns_percent": kpis["returns_percent"],
+            "returns_quantity": kpis["returns_quantity"],
+            "advertising": kpis["advertising"],
+        }
+        
+        # 7. Сохранение в кэш
+        cache_data = {k: str(v) if isinstance(v, Decimal) else v for k, v in result.items()}
+        cache_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type, cache_data, ttl=600)
+        
+        logger.info(f"WB KPI v2: revenue={result['revenue']}, expenses={result['expenses']}, profit={result['gross_profit']}")
+        
         return result
 
     @staticmethod
