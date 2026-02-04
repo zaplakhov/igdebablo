@@ -1,74 +1,60 @@
 # Документация проекта "И где бабло?"
 
-## 📚 Навигация по документации
+## 📋 Оглавление
 
- ### Для начала работы
- - **[SETUP.md](SETUP.md)** - Подробная инструкция по запуску и проверке всех сервисов
- - **[QUICK_START.md](QUICK_START.md)** - Быстрый старт за 3 шага
- - **[DOCKER_QUICK_START.md](DOCKER_QUICK_START.md)** - Быстрый старт с Docker
- - **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** - Решение типичных проблем (включая Redis/Celery)
+### Начало работы
+- **[SETUP.md](SETUP.md)** — Полная инструкция по установке и настройке
+- **[QUICK_START.md](QUICK_START.md)** — Быстрый старт за 5 минут
+- **[DOCKER_QUICK_START.md](DOCKER_QUICK_START.md)** — Запуск через Docker
 
-### Техническая документация
-- **[DEVELOPMENT.md](DEVELOPMENT.md)** - Руководство для разработчиков
-- **[api.md](api.md)** - Полная документация API (все endpoints)
-- **[api-guide.md](api-guide.md)** - Руководство по использованию API
+### Разработка
+- **[DEVELOPMENT.md](DEVELOPMENT.md)** — Руководство разработчика
+- **[TESTING.md](TESTING.md)** — Тестирование
+- **[TESTING_WB.md](TESTING_WB.md)** — Тестирование WB интеграции
 
-### Статус и планирование
-- **[STATUS.md](STATUS.md)** - Текущий статус реализации проекта
-- **[SUMMARY.md](SUMMARY.md)** - Краткий обзор проекта
-- **[plan.md](plan.md)** - План разработки MVP
-- **[blueprint.md](blueprint.md)** - Техническое описание проекта
+### Архитектура
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** — Архитектура системы
+- **[WB_CLASSIFICATION.md](WB_CLASSIFICATION.md)** — Классификация операций Wildberries
 
-### Развертывание
-- **[DOCKER.md](DOCKER.md)** - Подробные инструкции по Docker
-- **[deployment.md](deployment.md)** - Развертывание на VPS
-- **[FINAL_CHECKLIST.md](FINAL_CHECKLIST.md)** - Чеклист готовности к развертыванию
+### API
+- **[api.md](api.md)** — REST API документация
+- **[api-guide.md](api-guide.md)** — Руководство по API
 
-### Настройка и интеграция
-- **[TELEGRAM_BOT_SETUP.md](TELEGRAM_BOT_SETUP.md)** - Настройка Telegram бота
-- **[ADMIN_SETUP.md](ADMIN_SETUP.md)** - Настройка администратора
-- **[TESTING_WB.md](TESTING_WB.md)** - Тестирование с Wildberries токеном
-- **[TESTING.md](TESTING.md)** - Общее руководство по тестированию
+### Развёртывание
+- **[DOCKER.md](DOCKER.md)** — Docker развёртывание
+- **[deployment.md](deployment.md)** — Production развёртывание
+- **[DATABASE_RECREATE.md](DATABASE_RECREATE.md)** — Пересоздание БД
 
-### Дополнительно
-- **[ENCRYPTION.md](ENCRYPTION.md)** - Шифрование данных
-- **[DATABASE_RECREATE.md](DATABASE_RECREATE.md)** - Пересоздание базы данных
-- **[FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md)** - Интеграция фронтенда
+### Настройка сервисов
+- **[ADMIN_SETUP.md](ADMIN_SETUP.md)** — Настройка администратора
+- **[TELEGRAM_BOT_SETUP.md](TELEGRAM_BOT_SETUP.md)** — Telegram бот
+- **[ENCRYPTION.md](ENCRYPTION.md)** — Шифрование данных
+- **[SECURITY_AUDIT.md](SECURITY_AUDIT.md)** — Аудит безопасности
 
-### Решение проблем
-- **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** - Решение типичных проблем
+### Скрипты
+- **[SCRIPTS.md](SCRIPTS.md)** — Описание скриптов управления
 
-## 🗂️ Структура документации
+### Устранение проблем
+- **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** — Решение типичных проблем
+- **[FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md)** — Интеграция фронтенда
+
+---
+
+## 🏗️ Структура сервисов
 
 ```
-docs/
-├── README.md (этот файл) - Навигация по документации
-│
-├── Запуск и настройка
-│   ├── QUICK_START.md
-│   ├── DOCKER_QUICK_START.md
-│   └── DOCKER.md
-│
-├── Разработка
-│   ├── DEVELOPMENT.md
-│   ├── api.md
-│   └── api-guide.md
-│
-├── Статус проекта
-│   ├── STATUS.md
-│   ├── SUMMARY.md
-│   └── plan.md
-│
-└── Дополнительно
-    ├── TELEGRAM_BOT_SETUP.md
-    ├── ADMIN_SETUP.md
-    └── ...
+MetricsService          — Расчёт KPI и unit-экономики
+WBService               — Интеграция с Wildberries API
+RateLimitManager        — Защита от rate-limiting
+TokenValidator          — Валидация WB токенов
+SyncLog                 — Журнал синхронизации
 ```
 
-## 💡 Быстрые ссылки
+## 📊 Ключевые формулы
 
-- **Запуск проекта:** [SETUP.md](SETUP.md)
-- **API документация:** [api.md](api.md) или http://localhost:8000/docs
-- **Статус проекта:** [STATUS.md](STATUS.md)
-- **Решение проблем:** [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
-
+```
+Revenue = SoldValue - ReturnsValue
+Expenses = Cost + Commission + Logistics + Storage + Ads + Penalties
+GrossProfit = Revenue - Expenses
+ReturnsPercent = (ReturnsValue / Revenue) × 100%
+```
