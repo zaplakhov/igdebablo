@@ -143,6 +143,99 @@ class WBService:
         return wb_account
 
     @staticmethod
+    async def create_account_v2(
+        db: Session, user_id: int, api_key: str, seller_id: Optional[str] = None
+    ) -> WBAccount:
+        """
+        Создание аккаунта Wildberries с улучшенной валидацией (v2)
+        
+        Улучшения по сравнению с v1:
+        - Проверка формата токена
+        - Проверка прав на финансовые данные
+        - Защита от дублирования токенов
+        
+        Args:
+            db: Сессия БД
+            user_id: ID пользователя
+            api_key: API токен WB
+            seller_id: ID продавца (опционально)
+            
+        Returns:
+            Созданный аккаунт WB
+            
+        Raises:
+            HTTPException: При ошибке валидации или создания
+        """
+        from app.utils.token_validator import (
+            validate_token_format,
+            check_token_permissions,
+            check_duplicate_token,
+            TokenValidationError,
+        )
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # 1. Проверка формата токена
+        try:
+            validate_token_format(api_key)
+        except TokenValidationError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e)
+            )
+        
+        # 2. Проверка на дублирование
+        try:
+            check_duplicate_token(db, user_id, api_key)
+        except TokenValidationError as e:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(e)
+            )
+        
+        # 3. Проверка прав токена
+        client = None
+        try:
+            client = WildberriesClient(api_key)
+            permissions = await check_token_permissions(client)
+            logger.info(f"Token permissions verified: {permissions}")
+        except TokenValidationError as e:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(e)
+            )
+        except httpx.ConnectError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Не удалось подключиться к API Wildberries. Проверьте интернет-соединение."
+            )
+        except Exception as e:
+            logger.error(f"Token validation error: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Ошибка при проверке токена: {str(e)}"
+            )
+        finally:
+            if client:
+                await client.close()
+        
+        # 4. Шифрование и сохранение
+        encrypted_api_key = encrypt_token(api_key)
+        
+        wb_account = WBAccount(
+            user_id=user_id,
+            api_key=encrypted_api_key,
+            seller_id=seller_id,
+            is_active=True,
+        )
+        db.add(wb_account)
+        db.commit()
+        db.refresh(wb_account)
+        
+        logger.info(f"WB account created: id={wb_account.id}, user_id={user_id}")
+        return wb_account
+
+    @staticmethod
     async def sync_sales_data(
         db: Session,
         wb_account_id: int,
