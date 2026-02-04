@@ -93,11 +93,40 @@ except Exception as e:
 # Инициализация rate limiter
 limiter = Limiter(key_func=get_remote_address)
 
-# Создание приложения
+# Создание приложения с расширенной документацией OpenAPI
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
+    description="""
+## И где бабло? - Аналитика для Wildberries
+
+API для управления данными Wildberries маркетплейса.
+
+### Возможности:
+* 📊 **Аналитика продаж** - KPI, выручка, прибыль
+* 📦 **Управление товарами** - себестоимость, артикулы
+* 🔄 **Синхронизация** - автоматическое обновление данных из WB
+* 📈 **Unit-экономика** - детальный анализ по SKU
+* 🔔 **Уведомления** - Telegram бот для оповещений
+
+### Аутентификация:
+Используется JWT Bearer токен. Получите токен через `/api/auth/login`.
+    """,
     debug=settings.DEBUG,
+    openapi_tags=[
+        {"name": "auth", "description": "Аутентификация и авторизация"},
+        {"name": "wildberries", "description": "Управление WB аккаунтами и данными"},
+        {"name": "users", "description": "Управление пользователями"},
+        {"name": "cost-prices", "description": "Себестоимость товаров"},
+        {"name": "analytics", "description": "Аналитика и отчёты"},
+        {"name": "notifications", "description": "Уведомления"},
+        {"name": "telegram", "description": "Telegram интеграция"},
+        {"name": "subscriptions", "description": "Подписки"},
+        {"name": "cron", "description": "Фоновые задачи"},
+    ],
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json",
 )
 
 # Подключение rate limiter к приложению
@@ -189,6 +218,48 @@ async def root():
 async def health_check():
     """Проверка здоровья приложения"""
     return {"status": "healthy"}
+
+
+@app.get("/status", tags=["system"])
+async def system_status():
+    """
+    Расширенный статус системы
+    
+    Возвращает информацию о:
+    - Версии API
+    - Состоянии БД
+    - Состоянии Redis
+    - Статистике кэша
+    """
+    from app.database import engine
+    from app.utils.cache import get_cache_stats
+    
+    status_info = {
+        "api_version": settings.VERSION,
+        "environment": "development" if settings.DEBUG else "production",
+        "database": {"status": "unknown"},
+        "cache": {"status": "unknown"},
+    }
+    
+    # Проверка БД
+    try:
+        with engine.connect() as conn:
+            conn.execute(sa.text("SELECT 1"))
+        status_info["database"] = {"status": "connected"}
+    except Exception as e:
+        status_info["database"] = {"status": "error", "message": str(e)}
+    
+    # Проверка кэша
+    try:
+        cache_stats = get_cache_stats()
+        status_info["cache"] = {
+            "status": "connected" if cache_stats.get("redis_connected") else "disconnected",
+            **cache_stats
+        }
+    except Exception as e:
+        status_info["cache"] = {"status": "error", "message": str(e)}
+    
+    return status_info
 
 
 # Импорт роутов

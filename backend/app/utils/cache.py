@@ -202,3 +202,181 @@ def invalidate_kpi_cache(user_id: int, wb_account_id: Optional[int] = None):
         pattern = f"kpi:user_id:{user_id}:*"
     delete_cached(pattern)
 
+
+# ============== Многоуровневое кэширование ==============
+
+# In-memory cache для горячих данных (L1)
+_memory_cache: dict = {}
+_memory_cache_ttl: dict = {}
+
+import time
+from functools import wraps
+
+
+def get_memory_cached(key: str) -> Optional[Any]:
+    """Получение из in-memory кэша (L1)"""
+    if key in _memory_cache:
+        # Проверяем TTL
+        if key in _memory_cache_ttl:
+            if time.time() > _memory_cache_ttl[key]:
+                # Истёк срок
+                del _memory_cache[key]
+                del _memory_cache_ttl[key]
+                return None
+        return _memory_cache[key]
+    return None
+
+
+def set_memory_cached(key: str, value: Any, ttl: int = 60) -> bool:
+    """Сохранение в in-memory кэш (L1)"""
+    _memory_cache[key] = value
+    _memory_cache_ttl[key] = time.time() + ttl
+    
+    # Ограничиваем размер кэша
+    if len(_memory_cache) > 1000:
+        # Удаляем старые записи
+        oldest_key = min(_memory_cache_ttl, key=_memory_cache_ttl.get)
+        del _memory_cache[oldest_key]
+        del _memory_cache_ttl[oldest_key]
+    
+    return True
+
+
+def clear_memory_cache():
+    """Очистка in-memory кэша"""
+    global _memory_cache, _memory_cache_ttl
+    _memory_cache = {}
+    _memory_cache_ttl = {}
+
+
+def get_multi_level_cached(key: str) -> Optional[Any]:
+    """
+    Многоуровневое получение из кэша
+    
+    L1: In-memory (быстро, но ограничено)
+    L2: Redis (медленнее, но распределённо)
+    """
+    # L1 - Memory
+    value = get_memory_cached(key)
+    if value is not None:
+        return value
+    
+    # L2 - Redis
+    value = get_cached(key)
+    if value is not None:
+        # Сохраняем в L1 для быстрого доступа
+        set_memory_cached(key, value, ttl=30)  # Короткий TTL для L1
+        return value
+    
+    return None
+
+
+def set_multi_level_cached(key: str, value: Any, ttl: int = 300) -> bool:
+    """
+    Многоуровневое сохранение в кэш
+    
+    Сохраняет в оба уровня с разными TTL
+    """
+    # L1 - Memory (короткий TTL)
+    set_memory_cached(key, value, ttl=min(60, ttl))
+    
+    # L2 - Redis (полный TTL)
+    return set_cached(key, value, ttl)
+
+
+def cached(prefix: str, ttl: int = 300, use_multi_level: bool = True):
+    """
+    Декоратор для кэширования результатов функции
+    
+    Пример использования:
+        @cached("user_stats", ttl=600)
+        def get_user_stats(user_id: int) -> dict:
+            ...
+    
+    Args:
+        prefix: Префикс для ключа кэша
+        ttl: Время жизни кэша в секундах
+        use_multi_level: Использовать многоуровневый кэш
+    """
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            # Создаём ключ кэша
+            cache_key = _make_cache_key(prefix, *args, **kwargs)
+            
+            # Пытаемся получить из кэша
+            if use_multi_level:
+                cached_value = get_multi_level_cached(cache_key)
+            else:
+                cached_value = get_cached(cache_key)
+            
+            if cached_value is not None:
+                return cached_value
+            
+            # Выполняем функцию
+            result = func(*args, **kwargs)
+            
+            # Сохраняем в кэш
+            if result is not None:
+                if use_multi_level:
+                    set_multi_level_cached(cache_key, result, ttl)
+                else:
+                    set_cached(cache_key, result, ttl)
+            
+            return result
+        
+        @wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            # Создаём ключ кэша
+            cache_key = _make_cache_key(prefix, *args, **kwargs)
+            
+            # Пытаемся получить из кэша
+            if use_multi_level:
+                cached_value = get_multi_level_cached(cache_key)
+            else:
+                cached_value = get_cached(cache_key)
+            
+            if cached_value is not None:
+                return cached_value
+            
+            # Выполняем функцию
+            result = await func(*args, **kwargs)
+            
+            # Сохраняем в кэш
+            if result is not None:
+                if use_multi_level:
+                    set_multi_level_cached(cache_key, result, ttl)
+                else:
+                    set_cached(cache_key, result, ttl)
+            
+            return result
+        
+        # Определяем, асинхронная функция или нет
+        import asyncio
+        if asyncio.iscoroutinefunction(func):
+            return async_wrapper
+        return wrapper
+    
+    return decorator
+
+
+def get_cache_stats() -> dict:
+    """Получение статистики кэша"""
+    stats = {
+        "memory_cache_size": len(_memory_cache),
+        "memory_cache_keys": list(_memory_cache.keys())[:10],  # Первые 10 ключей
+    }
+    
+    try:
+        client = get_cache_client()
+        if client:
+            info = client.info("memory")
+            stats["redis_memory_used"] = info.get("used_memory_human", "unknown")
+            stats["redis_connected"] = True
+        else:
+            stats["redis_connected"] = False
+    except Exception as e:
+        stats["redis_connected"] = False
+        stats["redis_error"] = str(e)
+    
+    return stats
