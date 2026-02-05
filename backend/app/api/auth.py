@@ -146,3 +146,15 @@ async def update_profile(
     db.refresh(current_user)
     return current_user
 
+
+@router.post("/complete-onboarding", response_model=UserResponse)
+async def complete_onboarding(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """Завершение онбординга пользователя"""
+    current_user.onboarding_completed = True
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+

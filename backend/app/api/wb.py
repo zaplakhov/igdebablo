@@ -52,6 +52,7 @@ async def create_wb_account_with_sync(
         wb_account_id=wb_account.id,
         task_type="full_history",
         status="pending",
+        date_from=account_data.date_from,  # Передаём дату начала из запроса
     )
     db.add(sync_task)
     db.commit()
@@ -60,7 +61,9 @@ async def create_wb_account_with_sync(
     # Пытаемся запустить задачу через Celery
     try:
         # Используем полное имя зарегистрированной задачи
-        sync_wb_full_history.delay(sync_task.id, wb_account.id)
+        # Передаём date_from в задачу (если указан)
+        date_from_str = account_data.date_from.isoformat() if account_data.date_from else None
+        sync_wb_full_history.delay(sync_task.id, wb_account.id, date_from_str)
     except Exception as e:
         # Если Celery недоступен (например, Redis не запущен),
         # просто записываем сообщение, но не прерываем создание аккаунта
@@ -151,6 +154,12 @@ async def delete_wb_account(
         sync_tasks_count = db.query(SyncTask).filter(
             SyncTask.wb_account_id == account_id
         ).delete()
+        
+        # Удаляем все связанные данные о заказах
+        from app.models.order_data import OrderData
+        orders_count = db.query(OrderData).filter(
+            OrderData.wb_account_id == account_id
+        ).delete()
 
         # Удаляем все связанные данные о продажах
         sales_count = db.query(SalesData).filter(
@@ -204,10 +213,16 @@ async def sync_wb_data(
         account_id = sync_request.account_id
     
     try:
-        count = await WBService.sync_sales_data(
+        # 1. Синхронизация продаж
+        sales_count = await WBService.sync_sales_data(
             db, account_id, sync_request.date_from, sync_request.date_to
         )
-        return {"message": f"Синхронизировано записей: {count}", "count": count}
+        
+        # 1.1 Синхронизация заказов
+        orders_count = await WBService.sync_orders_data(
+            db, account_id, sync_request.date_from, sync_request.date_to
+        )
+        return {"message": f"Синхронизировано продаж: {sales_count}, заказов: {orders_count}", "sales_count": sales_count, "orders_count": orders_count}
     except RetryError as e:
         # Ошибка после всех retry попыток
         original_error = str(e.__cause__) if e.__cause__ else str(e)

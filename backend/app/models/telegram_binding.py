@@ -17,7 +17,7 @@ class TelegramBindingCode(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Связи
-    user = relationship("User", backref="telegram_binding_codes")
+    user = relationship("User", back_populates="telegram_binding_codes")
 
 
 

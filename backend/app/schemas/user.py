@@ -15,6 +15,7 @@ class UserResponse(BaseModel):
     tax_accounting: Optional[str] = None
     is_active: bool
     is_admin: bool
+    onboarding_completed: bool = False
     created_at: datetime
 
     class Config:

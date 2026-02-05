@@ -194,89 +194,32 @@ class WildberriesClient:
         self, date_from: str, date_to: str, flag: int = 1
     ) -> List[Dict]:
         """
-        Получение данных о продажах за период
-        
-        Сначала пробует стандартный endpoint /api/v1/supplier/sales,
-        затем reportDetailByPeriod для получения полных финансовых данных.
-        
-        Args:
-            date_from: Дата начала периода (формат: YYYY-MM-DD)
-            date_to: Дата окончания периода (формат: YYYY-MM-DD)
-            flag: Флаг (0 - все продажи, 1 - только оплаченные)
-            
-        Returns:
-            Список продаж с финансовыми данными
+        Получение данных о продажах за период.
+        Приоритетно использует reportDetailByPeriod (v5), так как он содержит 
+        полные финансовые данные, включая логистику, хранение и штрафы как отдельные записи.
         """
         import logging
         logger = logging.getLogger(__name__)
         
-        # Сначала пробуем стандартный endpoint sales (он более надежный)
-        endpoint = "/api/v1/supplier/sales"
-        params = {
-            "dateFrom": date_from,
-            "dateTo": date_to,
-            "flag": flag,
-        }
-        
         try:
-            logger.info(f"WB API: Пробуем endpoint /api/v1/supplier/sales для периода {date_from} - {date_to}")
-            response = await self.session.request("GET", endpoint, params=params)
-            if response.status_code == 200:
-                sales = response.json()
-                logger.info(f"WB API: Получено {len(sales)} продаж из /api/v1/supplier/sales")
-                
-                if sales and len(sales) > 0:
-                    first_sale = sales[0]
-                    logger.info(f"WB API: Первая продажа содержит поля: {list(first_sale.keys())[:10]}")
-                    
-                    # Проверяем наличие финансовых данных
-                    has_commission = "commissionAmount" in first_sale or first_sale.get("commissionAmount", 0) != 0
-                    has_delivery = "deliveryRub" in first_sale or first_sale.get("deliveryRub", 0) != 0
-                    
-                    if has_commission or has_delivery:
-                        logger.info(f"WB API: Найдены финансовые данные в /api/v1/supplier/sales")
-                        return sales
-                    else:
-                        logger.warning(f"WB API: В /api/v1/supplier/sales нет финансовых данных, пробуем reportDetailByPeriod")
-                        # Пробуем reportDetailByPeriod для получения финансовых данных
-                        try:
-                            return await self.get_sales_from_report(date_from, date_to)
-                        except Exception as e:
-                            logger.warning(f"WB API: reportDetailByPeriod не работает: {e}, используем данные без финансов")
-                            # Возвращаем данные без финансовых полей (лучше что-то, чем ничего)
-                            return sales
-                return sales
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPStatusError as e:
-            error_text = e.response.text[:500] if hasattr(e.response, 'text') else "Нет текста ошибки"
-            logger.warning(f"WB API: /api/v1/supplier/sales вернул {e.response.status_code}: {error_text}")
-            
-            # Обработка ошибки 429 (Too Many Requests) - лимит запросов превышен
-            if e.response.status_code == 429:
-                logger.error(f"WB API: Превышен лимит запросов (429 Too Many Requests). Нужно подождать перед повторной попыткой.")
-                raise Exception(f"429 Too Many Requests: Превышен лимит запросов к API Wildberries. Попробуйте позже.")
-            
-            # Если sales не работает, пробуем reportDetailByPeriod
-            if e.response.status_code == 404:
-                logger.info(f"WB API: /api/v1/supplier/sales не найден (404), пробуем reportDetailByPeriod")
-                try:
-                    return await self.get_sales_from_report(date_from, date_to)
-                except Exception as report_error:
-                    logger.error(f"WB API: reportDetailByPeriod тоже не работает: {report_error}")
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail=f"Оба endpoint не работают. Sales: {e.response.status_code}, ReportDetail: {str(report_error)}"
-                    )
-            raise
+            logger.info(f"WB API: Получение полных данных через reportDetailByPeriod для {date_from} - {date_to}")
+            return await self.get_sales_from_report(date_from, date_to)
         except Exception as e:
-            logger.error(f"WB API: Ошибка при получении продаж: {type(e).__name__}: {str(e)}")
-            # Последняя попытка - reportDetailByPeriod
+            logger.warning(f"WB API: Ошибка reportDetailByPeriod: {e}. Пробуем стандартный /api/v1/supplier/sales")
+            
+            endpoint = "/api/v1/supplier/sales"
+            params = {
+                "dateFrom": date_from,
+                "dateTo": date_to,
+                "flag": flag,
+            }
+            
             try:
-                logger.info(f"WB API: Пробуем reportDetailByPeriod как fallback")
-                return await self.get_sales_from_report(date_from, date_to)
-            except Exception as report_error:
-                logger.error(f"WB API: reportDetailByPeriod тоже не работает: {report_error}")
+                response = await self.session.request("GET", endpoint, params=params)
+                response.raise_for_status()
+                return response.json()
+            except Exception as e2:
+                logger.error(f"WB API: Ошибка обоих методов: {e2}")
                 raise
 
     async def get_orders(

@@ -19,16 +19,21 @@ class User(Base):
     tax_accounting = Column(String, nullable=True)  # Налоговый учет: 'none', 'simplified_6_no_vat', 'simplified_6_vat_22', 'general_vat_22'
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False)
+    onboarding_completed = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # Связи
-    subscriptions = relationship("Subscription", back_populates="user")
-    wb_accounts = relationship("WBAccount", back_populates="user")
-    shops = relationship("Shop", back_populates="user")
-    cost_prices = relationship("CostPrice", back_populates="user")
-    sales_data = relationship("SalesData", back_populates="user")
-    wb_advert_stats = relationship("WBAdvertStats", back_populates="user")
-    notifications = relationship("Notification", back_populates="user")
-    notification_logs = relationship("NotificationLog", back_populates="user")
+    subscriptions = relationship("Subscription", back_populates="user", cascade="all, delete-orphan")
+    wb_accounts = relationship("WBAccount", back_populates="user", cascade="all, delete-orphan")
+    shops = relationship("Shop", back_populates="user", cascade="all, delete-orphan")
+    cost_prices = relationship("CostPrice", back_populates="user", cascade="all, delete-orphan")
+    sales_data = relationship("SalesData", back_populates="user", cascade="all, delete-orphan")
+    wb_advert_stats = relationship("WBAdvertStats", back_populates="user", cascade="all, delete-orphan")
+    notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
+    notification_logs = relationship("NotificationLog", back_populates="user", cascade="all, delete-orphan")
+    sync_tasks = relationship("SyncTask", back_populates="user", cascade="all, delete-orphan")
+    telegram_binding_codes = relationship("TelegramBindingCode", back_populates="user", cascade="all, delete-orphan")
+    orders_data = relationship("OrderData", back_populates="user", cascade="all, delete-orphan")
+
 

@@ -16,7 +16,7 @@ import { BotMessageSquare, Settings, LifeBuoy, LogOut, User as UserIcon } from "
 import { ThemeToggle } from '@/components/common/theme-toggle';
 import * as React from "react"
 import { api, User } from "@/lib/api"
-import { useRouter } from "next/navigation"
+import { useRouter, usePathname } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
 import { useLanguage } from "@/contexts/LanguageContext"
 import { Button } from "@/components/ui/button"
@@ -108,6 +108,7 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
+  const pathname = usePathname()
   const { t } = useLanguage()
   const [user, setUser] = React.useState<User | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
@@ -123,6 +124,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       try {
         const userData = await api.auth.getMe()
         setUser(userData)
+
+        // Редирект на онбординг, если он не завершен (и мы не на странице онбординга)
+        if (!userData.onboarding_completed && pathname !== '/onboarding') {
+          router.push("/onboarding")
+          return
+        }
+
+        // Редирект с онбординга на dashboard, если онбординг уже завершён
+        if (userData.onboarding_completed && pathname === '/onboarding') {
+          router.push("/dashboard")
+          return
+        }
       } catch {
         router.push("/")
       } finally {
@@ -130,7 +143,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       }
     }
     loadUser()
-  }, [router])
+  }, [router, pathname])
 
   const handleLogout = async () => {
     try {

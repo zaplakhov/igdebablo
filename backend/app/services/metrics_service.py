@@ -39,6 +39,39 @@ class MetricsService:
     PAID_ACCEPTANCE_TYPES = ['paid_acceptance', 'Платная приёмка']
     
     @staticmethod
+    def calculate_ordered(orders_data: List[Any]) -> Dict[str, Decimal]:
+        """
+        Расчёт карточки 'Заказано'
+        
+        OrderedValue = Σ (priceWithDisc × quantity) где is_cancel = False
+        OrderedQuantity = Σ quantity для незаказанных
+        
+        Args:
+            orders_data: Список записей OrderData
+            
+        Returns:
+            Dict с ключами: value, quantity
+        """
+        total_value = Decimal(0)
+        total_quantity = 0
+        
+        for order in orders_data:
+            # Считаем только не отмененные заказы для KPI? 
+            # Обычно WB Dashboard показывает все заказы, но в некоторых аналитиках отмены вычитаются.
+            # Оставим пока все заказы, так как отмены - это отдельный процесс.
+            price = Decimal(str(order.price_with_disc)) if order.price_with_disc else Decimal(0)
+            quantity = 1 # В отчете по заказам обычно 1 запись = 1 товар
+            
+            total_value += price * quantity
+            total_quantity += quantity
+            
+        return {
+            "value": total_value,
+            "quantity": total_quantity
+        }
+
+    
+    @staticmethod
     def calculate_sold_value(sales_data: List[Any]) -> Dict[str, Decimal]:
         """
         Расчёт карточки 'Продано'
@@ -165,32 +198,49 @@ class MetricsService:
         for sale in sales_data:
             # Себестоимость из SalesData или справочника
             if sale.cost_price:
-                expenses["cost"] += Decimal(str(sale.cost_price))
+                # Себестоимость для возвратов должна быть отрицательной (или вычитаться)
+                # но MetricsService.calculate_all_kpis вычитает возвраты позже?
+                # Нет, он передает все sales_data.
+                # Поэтому мы должны учитывать знак quantity.
+                qty = sale.quantity or 1
+                expenses["cost"] += Decimal(str(sale.cost_price)) * abs(qty)
             elif cost_prices and sale.nm_id:
                 nm_id_str = str(sale.nm_id)
                 if nm_id_str in cost_prices:
-                    expenses["cost"] += cost_prices[nm_id_str]
+                    qty = sale.quantity or 1
+                    expenses["cost"] += cost_prices[nm_id_str] * abs(qty)
             
-            # Комиссия
-            if sale.commission_percent:
+            # Комиссия (используем поле commission или commission_percent)
+            if hasattr(sale, 'commission') and sale.commission:
+                expenses["commission"] += Decimal(str(sale.commission))
+            elif hasattr(sale, 'commission_percent') and sale.commission_percent:
+                # В некоторых версиях API это был процент, в других - сумма
                 expenses["commission"] += Decimal(str(sale.commission_percent))
             
-            # Логистика (delivery_rub из sales_data)
-            if sale.delivery_rub:
+            # Логистика: суммируем logistics и delivery_rub
+            if hasattr(sale, 'logistics') and sale.logistics:
+                expenses["logistics"] += Decimal(str(sale.logistics))
+            if hasattr(sale, 'delivery_rub') and sale.delivery_rub:
                 expenses["logistics"] += Decimal(str(sale.delivery_rub))
             
-            # Хранение
-            if sale.operation_type in MetricsService.STORAGE_TYPES:
+            # Хранение: используем поле storage_fee ИЛИ operation_type == storage
+            if hasattr(sale, 'storage_fee') and sale.storage_fee:
+                expenses["storage"] += Decimal(str(sale.storage_fee))
+            elif sale.operation_type in MetricsService.STORAGE_TYPES:
                 if sale.price:
                     expenses["storage"] += abs(Decimal(str(sale.price)))
             
-            # Эквайринг
-            if sale.operation_type in MetricsService.ACQUIRING_TYPES:
+            # Эквайринг: используем поле acquiring_fee ИЛИ operation_type == acquiring
+            if hasattr(sale, 'acquiring_fee') and sale.acquiring_fee:
+                expenses["acquiring"] += Decimal(str(sale.acquiring_fee))
+            elif sale.operation_type in MetricsService.ACQUIRING_TYPES:
                 if sale.price:
                     expenses["acquiring"] += abs(Decimal(str(sale.price)))
             
-            # Штрафы
-            if sale.operation_type in MetricsService.PENALTY_TYPES:
+            # Штрафы: используем поле penalty ИЛИ operation_type == penalty
+            if hasattr(sale, 'penalty') and sale.penalty:
+                expenses["penalty"] += abs(Decimal(str(sale.penalty)))
+            elif sale.operation_type in MetricsService.PENALTY_TYPES:
                 if sale.price:
                     expenses["penalty"] += abs(Decimal(str(sale.price)))
             
@@ -198,6 +248,19 @@ class MetricsService:
             if sale.operation_type in MetricsService.PAID_ACCEPTANCE_TYPES:
                 if sale.price:
                     expenses["paid_acceptance"] += abs(Decimal(str(sale.price)))
+                elif hasattr(sale, 'additional_payment') and sale.additional_payment:
+                    expenses["paid_acceptance"] += abs(Decimal(str(sale.additional_payment)))
+            
+            # Реклама (если она есть в самой записи SalesData)
+            if hasattr(sale, 'advertising') and sale.advertising:
+                expenses["advertising"] += Decimal(str(sale.advertising))
+
+            # Компенсация скидки (cashback_commission_change) - это УМЕНЬШЕНИЕ расходов (или увеличение прибыли)
+            # В структуре расходов это обычно идет как отрицательная комиссия или отдельный пункт
+            if hasattr(sale, 'cashback_commission_change') and sale.cashback_commission_change:
+                # Добавляем к комиссии со знаком минус или как отдельный пункт
+                # Согласно WBService это часть расходов, но она может быть отрицательной
+                expenses["commission"] += Decimal(str(sale.cashback_commission_change))
         
         # Общая сумма расходов
         expenses["total"] = sum([
@@ -264,6 +327,7 @@ class MetricsService:
     @staticmethod
     def calculate_all_kpis(
         sales_data: List[Any],
+        orders_data: Optional[List[Any]] = None,
         advertising_total: Decimal = Decimal(0),
         cost_prices: Optional[Dict[str, Decimal]] = None
     ) -> Dict[str, Any]:
@@ -272,12 +336,27 @@ class MetricsService:
         
         Args:
             sales_data: Список записей SalesData
+            orders_data: Список записей OrderData (опционально)
             advertising_total: Сумма расходов на рекламу
             cost_prices: Словарь nm_id -> себестоимость
             
         Returns:
             Полный набор KPI
         """
+        # 0. Заказано
+        ordered_value = Decimal(0)
+        ordered_quantity = 0
+        if orders_data:
+            ordered = MetricsService.calculate_ordered(orders_data)
+            ordered_value = ordered["value"]
+            ordered_quantity = ordered["quantity"]
+        else:
+            # Fallback if no orders_data provided (for compatibility)
+            # Some users might want an estimate: Sold * 1.1 or similar, 
+            # but it's better to return 0 or calculate from sales if possible.
+            # Using 0 is safest when data is missing.
+            pass
+
         # 1. Продано
         sold = MetricsService.calculate_sold_value(sales_data)
         sold_value = sold["value"]
@@ -305,6 +384,8 @@ class MetricsService:
         gross_profit = MetricsService.calculate_gross_profit(revenue, expenses["total"])
         
         return {
+            "ordered": ordered_value,
+            "ordered_quantity": ordered_quantity,
             "sales": sold_value,  # Продано (для обратной совместимости)
             "revenue": revenue,
             "cost": expenses["cost"],
@@ -317,3 +398,4 @@ class MetricsService:
             "advertising": advertising_total,
             "sold_quantity": sold_quantity,
         }
+

@@ -17,7 +17,7 @@ NC='\033[0m'
 
 # Шаг 1: Проверка здоровья
 echo "📋 Шаг 1: Проверка здоровья сервисов..."
-if ! python testpy/health_check.py --critical-only --no-color > /dev/null 2>&1; then
+if ! python backend/tests/integration/health_check.py --critical-only --no-color > /dev/null 2>&1; then
     echo -e "${YELLOW}⚠️  Некоторые критически важные сервисы не работают${NC}"
     echo ""
     echo "Запуск сервисов..."
@@ -210,7 +210,7 @@ echo ""
 echo "================================"
 echo "🔍 ФИНАЛЬНАЯ ПРОВЕРКА"
 echo "================================"
-python testpy/health_check.py
+python backend/tests/integration/health_check.py
 
 if [ $? -eq 0 ]; then
     echo ""

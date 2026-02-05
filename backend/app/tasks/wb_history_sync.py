@@ -292,7 +292,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
 
 
 @shared_task(bind=True, name='app.tasks.wb_history_sync.sync_wb_full_history')
-def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
+def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_str: str = None):
     """
     Celery задача для полной синхронизации истории Wildberries
 
@@ -300,8 +300,9 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
         self: Celery Task instance (bind=True)
         task_id: ID задачи синхронизации
         wb_account_id: ID аккаунта WB
+        date_from_str: Опциональная дата начала синхронизации (YYYY-MM-DD)
     """
-    logger.info(f"[sync_wb_full_history_impl] НАЧАЛО: task_id={task_id}, wb_account_id={wb_account_id}")
+    logger.info(f"[sync_wb_full_history_impl] НАЧАЛО: task_id={task_id}, wb_account_id={wb_account_id}, date_from={date_from_str}")
     db = get_sync_db()
     client = None
 
@@ -320,7 +321,16 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int):
 
         if not wb_account.is_fully_synced:
             logger.info(f"[sync_wb_full_history_impl] Запуск полной синхронизации")
-            start_date = WB_DATA_AVAILABLE_FROM
+            # Используем дату из параметра, из задачи или значение по умолчанию
+            if date_from_str:
+                start_date = datetime.strptime(date_from_str, "%Y-%m-%d").date()
+                logger.info(f"[sync_wb_full_history_impl] Используем дату начала из параметра: {start_date}")
+            elif task.date_from:
+                start_date = task.date_from
+                logger.info(f"[sync_wb_full_history_impl] Используем дату начала из задачи: {start_date}")
+            else:
+                start_date = WB_DATA_AVAILABLE_FROM
+                logger.info(f"[sync_wb_full_history_impl] Используем дату по умолчанию: {start_date}")
 
             task_type = "full_history"
         else:

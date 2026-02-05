@@ -11,6 +11,7 @@ class WBAccountCreate(BaseModel):
     """Схема для создания аккаунта WB"""
     api_key: str
     seller_id: Optional[str] = None
+    date_from: Optional[date] = None  # Дата начала загрузки статистики
 
 
 class WBAccountResponse(BaseModel):
@@ -97,6 +98,9 @@ class DashboardKPIs(BaseModel):
     returns_percent: Decimal
     returns_quantity: int = 0  # Количество возвращенных товаров (штук)
     advertising: Decimal = Decimal(0)  # Расходы на рекламу из WBAdvertStats
+    ordered: Decimal = Decimal(0)  # Сумма заказов
+    ordered_quantity: int = 0  # Количество заказов
+
 
 
 class WBCommissionCreate(BaseModel):

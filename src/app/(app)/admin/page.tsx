@@ -44,14 +44,14 @@ import { checkAuth } from "@/lib/auth"
 import { useLanguage } from "@/contexts/LanguageContext"
 
 // Компонент меню действий для пользователя (отдельный компонент для избежания проблем с гидратацией)
-function UserActionsMenu({ 
-  user, 
-  currentUser, 
-  onBlock, 
-  onChangePassword, 
+function UserActionsMenu({
+  user,
+  currentUser,
+  onBlock,
+  onChangePassword,
   onDelete,
-  t 
-}: { 
+  t
+}: {
   user: User
   currentUser: User | null
   onBlock: () => void
@@ -136,7 +136,7 @@ export default function AdminPage() {
   const [newUserEmail, setNewUserEmail] = React.useState("");
   const [newUserPassword, setNewUserPassword] = React.useState("");
   const [passwordCopied, setPasswordCopied] = React.useState(false);
-  
+
   // Изменение пароля
   const [isChangePasswordDialogOpen, setIsChangePasswordDialogOpen] = React.useState(false);
   const [selectedUserId, setSelectedUserId] = React.useState<number | null>(null);
@@ -144,7 +144,7 @@ export default function AdminPage() {
   const [changePasswordValue, setChangePasswordValue] = React.useState("");
   const [changePasswordCopied, setChangePasswordCopied] = React.useState(false);
   const [isChangingPassword, setIsChangingPassword] = React.useState(false);
-  
+
   // Удаление пользователя
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
   const [userToDelete, setUserToDelete] = React.useState<{ id: number; email: string } | null>(null);
@@ -160,12 +160,12 @@ export default function AdminPage() {
     password += "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)];
     password += "0123456789"[Math.floor(Math.random() * 10)];
     password += "!@#$%^&*"[Math.floor(Math.random() * 8)];
-    
+
     // Заполняем остаток случайными символами
     for (let i = password.length; i < length; i++) {
       password += charset[Math.floor(Math.random() * charset.length)];
     }
-    
+
     // Перемешиваем символы
     return password.split('').sort(() => Math.random() - 0.5).join('');
   };
@@ -413,21 +413,21 @@ export default function AdminPage() {
     }
   }
 
-   return (
-     <div className="space-y-8">
-       <div className="flex items-center justify-between">
-         <div>
-           <h1 className="text-3xl font-bold">{t('admin.title')}</h1>
-           <p className="text-muted-foreground">{t('admin.description')}</p>
-         </div>
+  return (
+    <div className="space-y-8">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">{t('admin.title')}</h1>
+          <p className="text-muted-foreground">{t('admin.description')}</p>
+        </div>
 
-         <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
           <Button onClick={() => setIsCreateDialogOpen(true)}>
             <UserPlus className="mr-2 h-4 w-4" />
             {language === 'ru' ? 'Добавить пользователя' : 'Add User'}
           </Button>
-         </div>
-       </div>
+        </div>
+      </div>
 
       <Card>
         <CardHeader>
@@ -483,7 +483,7 @@ export default function AdminPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <UserActionsMenu 
+                      <UserActionsMenu
                         key={`${user.id}-${isChangePasswordDialogOpen}-${isDeleteDialogOpen}`}
                         user={user}
                         currentUser={currentUser}
@@ -594,8 +594,8 @@ export default function AdminPage() {
       </Dialog>
 
       {/* Диалог изменения пароля */}
-      <Dialog 
-        open={isChangePasswordDialogOpen} 
+      <Dialog
+        open={isChangePasswordDialogOpen}
         onOpenChange={(open) => {
           setIsChangePasswordDialogOpen(open);
           if (!open) {
@@ -634,7 +634,7 @@ export default function AdminPage() {
                   id="change-password"
                   type="text"
                   value={changePasswordValue}
-                  readOnly
+                  onChange={(e) => setChangePasswordValue(e.target.value)}
                   disabled={isChangingPassword}
                   className="font-mono text-sm"
                 />
@@ -681,8 +681,8 @@ export default function AdminPage() {
       </Dialog>
 
       {/* Диалог удаления пользователя */}
-      <Dialog 
-        open={isDeleteDialogOpen} 
+      <Dialog
+        open={isDeleteDialogOpen}
         onOpenChange={(open) => {
           setIsDeleteDialogOpen(open);
           if (!open) {

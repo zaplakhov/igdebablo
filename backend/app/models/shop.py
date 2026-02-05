@@ -21,8 +21,8 @@ class Shop(Base):
 
     # Связи
     user = relationship("User", back_populates="shops")
-    sales_reports = relationship("WBSalesReport", back_populates="shop")
-    storage_reports = relationship("WBStorage", back_populates="shop")
+    sales_reports = relationship("WBSalesReport", back_populates="shop", cascade="all, delete-orphan")
+    storage_reports = relationship("WBStorage", back_populates="shop", cascade="all, delete-orphan")
 
 
 

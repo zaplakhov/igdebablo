@@ -156,13 +156,22 @@ class WBStatsClient:
         logger.info(f"[WB API] Статус код: {response.status_code}")
         logger.info(f"[WB API] Размер ответа: {len(response.content)} байт")
 
-        # Проверяем статус код и обрабатываем 429
         if response.status_code == 429:
             raise requests.exceptions.HTTPError("429 Too Many Requests", response=response)
 
         response.raise_for_status()
 
-        data = response.json()
+        # Обработка пустого ответа (204 No Content или пустой body)
+        if response.status_code == 204 or not response.content:
+            logger.info(f"[WB API] Пустой ответ (204) или отсутствие контента")
+            return []
+
+        try:
+            data = response.json()
+        except requests.exceptions.JSONDecodeError as e:
+            logger.error(f"[WB API] Ошибка декодирования JSON: {e}")
+            logger.error(f"[WB API] Контент ответа: {response.text[:500]}")
+            return []
 
         logger.info(f"[WB API] Тип данных: {type(data)}")
 
@@ -203,13 +212,19 @@ class WBStatsClient:
         
         response = self.session.get(endpoint, params=params, timeout=30)
         
-        # Проверяем статус код и обрабатываем 429
         if response.status_code == 429:
             raise requests.exceptions.HTTPError("429 Too Many Requests", response=response)
         
         response.raise_for_status()
         
-        data = response.json()
+        # Обработка пустого ответа (204 No Content или пустой body)
+        if response.status_code == 204 or not response.content:
+            return []
+            
+        try:
+            data = response.json()
+        except requests.exceptions.JSONDecodeError:
+            return []
         
         # API может возвращать данные как список или объект с данными
         if isinstance(data, list):

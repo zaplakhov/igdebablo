@@ -19,9 +19,13 @@ from app.utils.encryption import encrypt_token, decrypt_token
 from app.config import settings
 from app.services.commission_service import CommissionService
 from app.services.metrics_service import MetricsService
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class WBService:
+
     """Сервис для работы с данными Wildberries"""
 
     @staticmethod
@@ -498,6 +502,80 @@ class WBService:
         print(f"[WB SYNC DEBUG] FINISHED: processed={len(sales)}, saved={count}, skipped={skipped_existing}, invalid={skipped_invalid}")
         return count
 
+
+    @staticmethod
+    async def sync_orders_data(
+        db: Session,
+        wb_account_id: int,
+        date_from: date,
+        date_to: date,
+    ) -> int:
+        """
+        Синхронизация данных о заказах из WB API
+        """
+        from app.models.order_data import OrderData
+        from app.utils.wb_parser import normalize_order_data
+        
+        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+        if not wb_account:
+            return 0
+            
+        api_key = decrypt_token(wb_account.api_key)
+        client = WildberriesClient(api_key)
+        
+        try:
+            date_from_str = date_from.isoformat()
+            date_to_str = date_to.isoformat()
+            
+            orders = await client.get_orders(date_from_str, date_to_str)
+            logger.info(f"WB Sync Orders: Получено {len(orders)} записей от API")
+            
+            # Получаем существующие srid для заказов
+            existing_srids = set(
+                db.query(OrderData.srid).filter(
+                    OrderData.wb_account_id == wb_account_id
+                ).distinct().all()
+            )
+            existing_srids = {s[0] for s in existing_srids if s[0]}
+            
+            count = 0
+            bulk_data = []
+            
+            for order in orders:
+                normalized = normalize_order_data(order)
+                srid = normalized.get("srid")
+                
+                if srid and srid in existing_srids:
+                    continue
+                    
+                bulk_data.append({
+                    "user_id": wb_account.user_id,
+                    "wb_account_id": wb_account_id,
+                    **normalized
+                })
+                count += 1
+                if srid:
+                    existing_srids.add(srid)
+                
+                if len(bulk_data) >= 500:
+                    db.bulk_insert_mappings(OrderData, bulk_data)
+                    db.commit()
+                    bulk_data = []
+            
+            if bulk_data:
+                db.bulk_insert_mappings(OrderData, bulk_data)
+                db.commit()
+                
+            logger.info(f"WB Sync Orders: Синхронизировано {count} новых заказов")
+            return count
+        except Exception as e:
+            logger.error(f"WB Sync Orders Error: {e}")
+            db.rollback()
+            return 0
+        finally:
+            await client.session.aclose()
+
+
     @staticmethod
     def get_sales_data(
         db: Session,
@@ -741,7 +819,17 @@ class WBService:
             sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
         
         sales_data = sales_query.all()
-        logger.info(f"WB KPI v2: Получено {len(sales_data)} записей")
+        logger.info(f"WB KPI v2: Получено {len(sales_data)} записей продаж")
+        
+        # 3.1 Получение данных о заказах
+        from app.models.order_data import OrderData
+        orders_query = db.query(OrderData).filter(
+            OrderData.date >= datetime.combine(date_from, datetime.min.time()),
+            OrderData.date <= datetime.combine(date_to, datetime.max.time()),
+            OrderData.wb_account_id.in_(wb_account_ids)
+        )
+        orders_data = orders_query.all()
+        logger.info(f"WB KPI v2: Получено {len(orders_data)} записей заказов")
         
         # 4. Получение расходов на рекламу
         from app.models.wb_advert_stats import WBAdvertStats
@@ -757,11 +845,15 @@ class WBService:
         # 5. Расчёт метрик через MetricsService
         kpis = MetricsService.calculate_all_kpis(
             sales_data=sales_data,
+            orders_data=orders_data,
             advertising_total=advertising_total
         )
+
         
         # 6. Формирование результата (для обратной совместимости)
         result = {
+            "ordered": kpis["ordered"],
+            "ordered_quantity": kpis["ordered_quantity"],
             "sales": kpis["sales"],
             "revenue": kpis["revenue"],
             "cost": kpis["cost"],
@@ -772,6 +864,7 @@ class WBService:
             "returns_quantity": kpis["returns_quantity"],
             "advertising": kpis["advertising"],
         }
+
         
         # 7. Сохранение в кэш
         cache_data = {k: str(v) if isinstance(v, Decimal) else v for k, v in result.items()}
@@ -791,330 +884,12 @@ class WBService:
         delivery_type: Optional[str] = None,
     ) -> Dict:
         """
-        Получение KPI для дашборда с кэшированием
-        
-        Args:
-            db: Сессия БД
-            user_id: ID пользователя
-            date_from: Дата начала
-            date_to: Дата окончания
-            wb_account_id: ID аккаунта WB (опционально)
-            delivery_type: Тип доставки FBO или FBS (опционально)
-            
-        Returns:
-            Словарь с KPI
+        Получение KPI для дашборда с кэшированием (теперь через v2/MetricsService)
         """
-        import logging
-        from app.models.sales_data import SalesData
-        from app.utils.cache import get_cached_kpi, cache_kpi
-        logger = logging.getLogger(__name__)
-        
-        logger.info(f"WB KPI: Запрос данных для периода {date_from} - {date_to}, "
-                   f"user_id={user_id}, wb_account_id={wb_account_id}, delivery_type={delivery_type}")
-        
-        # Пытаемся получить из кэша
-        date_from_str = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
-        date_to_str = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
-        cached_kpi = get_cached_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type)
-        if cached_kpi is not None:
-            logger.info(f"WB KPI: Данные получены из кэша для периода {date_from} - {date_to}")
-            # Конвертируем Decimal обратно из строк (Decimal уже импортирован в начале файла)
-            for key, value in cached_kpi.items():
-                if isinstance(value, str) and ('.' in value or value.isdigit()):
-                    try:
-                        cached_kpi[key] = Decimal(value)
-                    except:
-                        pass
-            return cached_kpi
-        
-        # Получаем WB аккаунты пользователя
-        from app.models.wb_account import WBAccount
-        wb_accounts_query = db.query(WBAccount).filter(WBAccount.user_id == user_id)
-        
-        # Если указан wb_account_id, фильтруем по нему
-        if wb_account_id:
-            wb_accounts_query = wb_accounts_query.filter(WBAccount.id == wb_account_id)
-        
-        wb_accounts = wb_accounts_query.all()
-        
-        if not wb_accounts:
-            logger.warning(f"WB KPI: У пользователя {user_id} нет WB аккаунтов")
-            return {
-                "sales": Decimal(0),
-                "revenue": Decimal(0),
-                "cost": Decimal(0),
-                "expenses": Decimal(0),
-                "gross_profit": Decimal(0),
-                "returns": Decimal(0),
-                "returns_percent": Decimal(0),
-                "returns_quantity": 0,
-            }
-        
-        wb_account_ids = [acc.id for acc in wb_accounts]
-        logger.info(f"WB KPI: Найдены WB аккаунты пользователя {user_id}: {wb_account_ids}")
-         
-         # Получаем sales_data по wb_account_id (НЕ по user_id!)
-         
-        sales_data = db.query(SalesData).filter(
-            SalesData.sale_dt >= date_from,
-            SalesData.sale_dt <= date_to
+        return WBService.get_dashboard_kpis_v2(
+            db, user_id, date_from, date_to, wb_account_id, delivery_type
         )
-         
-        # Фильтруем по WB аккаунтам пользователя
-        sales_data = sales_data.filter(SalesData.wb_account_id.in_(wb_account_ids))
-         
-        # Фильтр по delivery_type если указан
-        if delivery_type:
-            sales_data = sales_data.filter(SalesData.delivery_type == delivery_type)
-         
-        sales_data = sales_data.all()
 
-        # Диагностика: считаем количество продаж по типам доставки
-        fbo_count = sum(1 for sale in sales_data if sale.delivery_type == "FBO")
-        fbs_count = sum(1 for sale in sales_data if sale.delivery_type == "FBS")
-        null_count = sum(1 for sale in sales_data if not sale.delivery_type)
-
-        # Проверяем наличие возвратов в исходных данных
-        returns_in_original = [s for s in sales_data if s.quantity < 0]
-        logger.info(f"WB KPI: Получено {len(sales_data)} записей из БД для периода {date_from} - {date_to}. "
-                   f"Распределение по типам: FBO={fbo_count}, FBS={fbs_count}, NULL={null_count}. "
-                   f"Возвратов в исходных данных: {len(returns_in_original)}")
-        if len(returns_in_original) > 0:
-            sample_return = returns_in_original[0]
-            logger.info(f"WB KPI: Пример возврата из БД: nm_id={sample_return.nm_id}, date={sample_return.sale_dt}, "
-                       f"quantity={sample_return.quantity}, price={sample_return.price}")
-
-        # Получаем расходы на рекламу из WBAdvertStats
-        from app.models.wb_advert_stats import WBAdvertStats
-        from sqlalchemy import func
-        
-        advertising_expenses_query = db.query(
-            func.sum(WBAdvertStats.spend)
-        ).filter(
-            WBAdvertStats.user_id == user_id,
-            WBAdvertStats.wb_account_id.in_(wb_account_ids),
-            WBAdvertStats.date >= date_from,
-            WBAdvertStats.date <= date_to
-        )
-        
-        total_advertising_from_stats = advertising_expenses_query.scalar() or Decimal(0)
-        logger.info(f"WB KPI: Расходы на рекламу из WBAdvertStats за период: {total_advertising_from_stats}")
-        
-        total_sales = Decimal(0)
-        total_revenue = Decimal(0)
-        total_for_pay = Decimal(0)  # Сумма "К перечислению" (forPay)
-        total_logistics = Decimal(0)  # Сумма логистики (из logistics_delivery)
-        total_cost = Decimal(0)
-        total_expenses = Decimal(0)
-        total_returns = Decimal(0)
-        total_quantity_sold = 0  # Общее количество проданного товара
-        total_quantity_returned = 0  # Общее количество возвращенного товара
-        
-        sales_with_expenses = 0
-        sales_without_expenses = 0
-        
-        # Проверка на дубликаты по комбинации nm_id, sale_dt, operation_type (важно!)
-        # Обрабатываем все записи без дедупликации
-        # Дедупликация удалена согласно PLAN_FIX_WB_DATA.md
-        # Теперь все записи из WB API сохраняются и учитываются в KPI
-        logger.info(f"WB KPI: Обрабатываем {len(sales_data)} записей без дедупликации")
-
-        # Считаем возвраты по operation_type для диагностики
-        returns_count = sum(1 for s in sales_data if s.operation_type == 'return')
-        sales_count = sum(1 for s in sales_data if s.operation_type == 'sale')
-
-        logger.info(f"WB KPI: В данных: продаж={sales_count}, возвратов={returns_count}")
-
-        # Обрабатываем все записи
-        for sale in sales_data:
-            # Получаем цену, если она None или 0, используем 0
-            sale_price = Decimal(str(sale.price or 0))
-            sale_amount = sale_price * sale.quantity
-            
-            # Определяем тип операции на основе классификации
-            op_type = sale.operation_type
-            is_sale = op_type == 'sale'
-            is_return = op_type == 'return'
-            is_logistics_delivery = op_type == 'logistics_delivery'
-            
-            if is_sale:
-                # ПРОДАЖА
-                total_sales += sale_amount
-                total_quantity_sold += sale.quantity
-                commission = Decimal(str(sale.commission or 0))
-                logistics = Decimal(str(sale.logistics or 0))
-                
-                # Если комиссия = 0, пытаемся получить из справочника
-                if commission == 0 and sale.category and sale_price > 0:
-                    commission = CommissionService.get_or_calculate_commission(
-                        db, sale.category, sale_price, commission
-                    )
-                    # Комиссия рассчитывается на единицу товара, умножаем на количество
-                    commission = commission * sale.quantity
-                
-                cost_price_amount = Decimal(0)
-                if sale.cost_price:
-                    cost_price_amount = sale.cost_price * abs(sale.quantity)
-                    total_cost += cost_price_amount
-                
-                # Расходы включают все типы расходов
-                # Расходы = Себестоимость + Комиссия + Хранение + Реклама + Штрафы + Эквайринг + Логистика + Cashback
-                storage_fee = Decimal(str(sale.storage_fee or 0))
-                penalty = Decimal(str(sale.penalty or 0))
-                acquiring_fee = Decimal(str(sale.acquiring_fee or 0))
-                advertising = Decimal(str(sale.advertising or 0))
-                cashback_commission_change = Decimal(str(sale.cashback_commission_change or 0))
-
-                total_expenses += cost_price_amount + commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change
-
-                # Расчет "К перечислению" (forPay) = цена продажи - все расходы (кроме себестоимости)
-                # forPay = price - commission - logistics - storage_fee - penalty - acquiring_fee - advertising - cashback_commission_change
-                if sale_price > 0:
-                    sale_for_pay = sale_amount - commission - logistics - storage_fee - abs(penalty) - acquiring_fee - advertising - cashback_commission_change
-                    # "К перечислению" не может быть отрицательным для продажи
-                    if sale_for_pay < 0:
-                        logger.warning(f"WB KPI: Отрицательное 'К перечислению' для продажи: nm_id={sale.nm_id}, "
-                                     f"price={sale_price}, for_pay={sale_for_pay}, расходы={commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change}. "
-                                     f"Устанавливаем в 0.")
-                        sale_for_pay = Decimal(0)
-                else:
-                    if commission > 0 or logistics > 0 or storage_fee > 0 or penalty != 0 or acquiring_fee > 0 or advertising > 0 or cashback_commission_change > 0:
-                        logger.warning(f"WB KPI: Запись с нулевой ценой, но с расходами: nm_id={sale.nm_id}, "
-                                     f"расходы={commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change}. "
-                                     f"Расходы будут учтены, но 'К перечислению' = 0.")
-                    sale_for_pay = Decimal(0)
-
-                total_for_pay += sale_for_pay
-
-                # Статистика для диагностики
-                if float(commission) > 0 or float(logistics) > 0 or float(storage_fee) > 0 or float(penalty) != 0 or float(acquiring_fee) > 0 or float(advertising) > 0 or float(cashback_commission_change) > 0:
-                    sales_with_expenses += 1
-                else:
-                    sales_without_expenses += 1
-                    
-            elif is_return:
-                # ВОЗВРАТ
-                # Для возвратов сумма уже может быть отрицательной (если quantity < 0 и price > 0)
-                # или положительной (если в данных WB она записана как возврат с positive price)
-                # В любом случае добавляем абсолютное значение к возвратам
-                total_returns += abs(sale_amount)
-                total_quantity_returned += abs(sale.quantity)
-                
-                # Вычитаем себестоимость возвращенного товара из расходов
-                if sale.cost_price:
-                    return_cost = sale.cost_price * abs(sale.quantity)
-                    total_cost -= return_cost
-                    total_expenses -= return_cost
-                
-                # Вычитаем расходы по возврату
-                return_commission = Decimal(str(sale.commission or 0))
-                return_logistics = Decimal(str(sale.logistics or 0))
-                return_storage_fee = Decimal(str(sale.storage_fee or 0))
-                return_penalty = Decimal(str(sale.penalty or 0))
-                return_acquiring_fee = Decimal(str(sale.acquiring_fee or 0))
-                return_advertising = Decimal(str(sale.advertising or 0))
-                
-                # Расчет "К перечислению" для возврата
-                return_for_pay = abs(sale_amount) - return_commission - return_logistics - return_storage_fee - abs(return_penalty) - return_acquiring_fee - return_advertising
-                total_for_pay -= return_for_pay
-                
-                # Вычитаем расходы по возврату, если они отрицательные
-                if return_commission < 0:
-                    total_expenses += return_commission
-                if return_logistics < 0:
-                    total_expenses += return_logistics
-                if return_storage_fee < 0:
-                    total_expenses += return_storage_fee
-                if return_penalty < 0:
-                    total_expenses += return_penalty
-                if return_acquiring_fee < 0:
-                    total_expenses += return_acquiring_fee
-                if return_advertising < 0:
-                    total_expenses += return_advertising
-                    
-            elif is_logistics_delivery:
-                # ЛОГИСТИКА - добавляем только логистику к расходам
-                # НЕ добавляем cost_price (это стоимость доставки для WB, а не расход продавца)
-                logistics = Decimal(str(sale.logistics) or 0)
-                if logistics != 0:
-                    total_logistics += logistics
-                    total_expenses += logistics
-
-            # Выручка = сумма продано - сумма возвратов
-            total_revenue = total_sales - total_returns
-
-            # Убеждаемся, что себестоимость, расходы и сумма к перечислению не стали отрицательными после вычитания возвратов
-            if total_cost < 0:
-                logger.warning(f"WB KPI: Себестоимость стала отрицательной ({total_cost}) после вычитания возвратов. Устанавливаем в 0.")
-                total_cost = Decimal(0)
-            if total_expenses < 0:
-                logger.warning(f"WB KPI: Расходы стали отрицательными ({total_expenses}) после вычитания возвратов. Устанавливаем в 0.")
-                total_expenses = Decimal(0)
-                if total_for_pay < 0:
-                    logger.warning(f"WB KPI: Сумма 'К перечислению' стала отрицательной ({total_for_pay}) после вычитания возвратов. Устанавливаем в 0.")
-                    total_for_pay = Decimal(0)
-
-                if sales_without_expenses > 0:
-                    logger.warning(f"WB KPI: {sales_without_expenses} продаж без расходов из {len(sales_data)}. "
-                                  f"Возможно, у токена нет прав на финансовые данные.")
-
-                logger.info(f"WB KPI: Расчет для периода {date_from} - {date_to}: "
-                           f"всего записей={len(sales_data)}, "
-                           f"sales={total_sales}, revenue={total_revenue}, for_pay={total_for_pay}, "
-                           f"total_logistics={total_logistics}, cost={total_cost}, "
-                           f"expenses={total_expenses}, quantity_sold={total_quantity_sold}, "
-                           f"returns={total_returns}, quantity_returned={total_quantity_returned}, "
-                           f"продаж с расходами={sales_with_expenses}, без расходов={sales_without_expenses}")
-
-                # Дополнительная диагностика для возвратов
-                if total_returns == 0 and len(sales_data) > 0:
-                        # Проверяем, есть ли записи с operation_type = 'return' в исходных данных
-                        return_records = sum(1 for s in sales_data if s.operation_type == 'return')
-                        logger.info(f"WB KPI: Возвратов с operation_type='return': {return_records}")
-                        if return_records == 0:
-                            logger.warning(f"WB KPI: ВНИМАНИЕ! Возвраты = 0 и нет записей с operation_type='return'. "
-                                          f"Проверьте логику классификации операций.")
-        
-        # Дополнительная диагностика для валовой прибыли
-        if total_for_pay < 0:
-            logger.warning(f"WB KPI: ВНИМАНИЕ! Сумма 'К перечислению' отрицательная: {total_for_pay}. "
-                         f"Это может указывать на проблему в данных или расчетах.")
-        if total_cost > total_for_pay:
-            logger.warning(f"WB KPI: ВНИМАНИЕ! Себестоимость ({total_cost}) больше суммы 'К перечислению' ({total_for_pay}). "
-                         f"Валовая прибыль будет отрицательной.")
-
-        # Добавляем расходы на рекламу из WBAdvertStats к общим расходам
-        total_expenses += total_advertising_from_stats
-        logger.info(f"WB KPI: Период {date_from} - {date_to}. "
-                   f"Добавлены расходы на рекламу из WBAdvertStats: {total_advertising_from_stats}. "
-                   f"Расходы за период: {total_expenses}")
-        
-        # Валовая прибыль = Выручка - Все расходы
-        # Это самая простая и правильная формула
-        gross_profit = total_revenue - total_expenses
-        returns_percent = (total_returns / total_sales * 100) if total_sales > 0 else Decimal(0)
-
-        result = {
-            "sales": total_sales,
-            "revenue": total_revenue,
-            "cost": total_cost,
-            "expenses": total_expenses,
-            "gross_profit": gross_profit,
-            "returns": total_returns,
-            "returns_percent": returns_percent,
-            "returns_quantity": total_quantity_returned,
-            "advertising": total_advertising_from_stats,  # Расходы на рекламу из WBAdvertStats
-        }
-        
-        # Сохраняем в кэш (TTL 10 минут)
-        from app.utils.cache import cache_kpi
-        date_from_str = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
-        date_to_str = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
-        # Конвертируем Decimal в строки для кэширования
-        cache_data = {k: str(v) if isinstance(v, Decimal) else v for k, v in result.items()}
-        cache_kpi(user_id, date_from_str, date_to_str, wb_account_id, delivery_type, cache_data, ttl=600)
-        
-        return result
 
     @staticmethod
     def analyze_sales_data(

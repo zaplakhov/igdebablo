@@ -6,6 +6,7 @@ from app.models.subscription import Subscription
 from app.models.wb_account import WBAccount
 from app.models.cost_price import CostPrice
 from app.models.sales_data import SalesData
+from app.models.order_data import OrderData
 from app.models.notification import Notification, NotificationLog
 from app.models.telegram_binding import TelegramBindingCode
 from app.models.shop import Shop
@@ -22,6 +23,7 @@ __all__ = [
     "WBAccount",
     "CostPrice",
     "SalesData",
+    "OrderData",
     "Notification",
     "NotificationLog",
     "TelegramBindingCode",
@@ -33,4 +35,3 @@ __all__ = [
     "SyncLog",
     "WBAdvertStats",
 ]
-

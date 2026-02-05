@@ -57,7 +57,7 @@ class SyncLog(Base):
     completed_at = Column(DateTime, nullable=True)
     
     # Связи
-    wb_account = relationship("WBAccount", foreign_keys=[wb_account_id])
+    wb_account = relationship("WBAccount", foreign_keys=[wb_account_id], back_populates="sync_logs")
     
     # Индексы для быстрого поиска
     __table_args__ = (

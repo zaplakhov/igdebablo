@@ -62,7 +62,7 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
     
     # Пытаемся получить финансовые данные
     commission = Decimal(str(sale.get("commissionAmount", 0)))
-    logistics = Decimal(str(sale.get("deliveryRub", 0)))
+    logistics = Decimal(str(sale.get("logistics", 0) or sale.get("deliveryRub", 0) or 0))
     
     # Дополнительные расходы из reportDetailByPeriod
     # Хранение на складе WB
@@ -214,6 +214,31 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
         "for_pay_amount": for_pay_amount,
         "expense_types": expense_types,
     }
+
+
+def normalize_order_data(order: Dict) -> Dict:
+    """Нормализация данных о заказе из WB API"""
+    return {
+        "date": parse_sale_date(order.get("date", "")),
+        "last_change_date": parse_sale_date(order.get("lastChangeDate", "")) if order.get("lastChangeDate") else None,
+        "nm_id": str(order.get("nmId", "")),
+        "sku": order.get("supplierArticle", ""),
+        "warehouse_name": order.get("warehouseName", ""),
+        "warehouse_type": order.get("warehouseType", ""),
+        "total_price": Decimal(str(order.get("totalPrice", 0))),
+        "discount_percent": int(order.get("discountPercent", 0)),
+        "price_with_disc": Decimal(str(order.get("priceWithDisc", 0))),
+        "finished_price": Decimal(str(order.get("finishedPrice", 0))),
+        "is_cancel": order.get("isCancel", False),
+        "cancel_date": parse_sale_date(order.get("cancelDate", "")) if order.get("cancelDate") and order.get("cancelDate") != "0001-01-01T00:00:00" else None,
+        "order_id": str(order.get("gNumber", "")),
+        "srid": order.get("srid", ""),
+        "category": order.get("category", ""),
+        "subject": order.get("subject", ""),
+        "brand": order.get("brand", ""),
+        "region_name": order.get("regionName", ""),
+    }
+
 
 
 def calculate_unit_economics(sales_data: List[Dict]) -> Dict:

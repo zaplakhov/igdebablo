@@ -33,5 +33,5 @@ class SyncTask(Base):
     completed_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, onupdate=func.now())
 
-    user = relationship("User")
-    wb_account = relationship("WBAccount", foreign_keys=[wb_account_id])
+    user = relationship("User", back_populates="sync_tasks")
+    wb_account = relationship("WBAccount", foreign_keys=[wb_account_id], back_populates="sync_tasks")

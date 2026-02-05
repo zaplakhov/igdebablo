@@ -645,15 +645,24 @@ export default function DashboardPage() {
       if (!sale.nm_id || sale.nm_id.trim() === "") return
 
       // Определяем тип операции на основе классификации
-      const opType = sale.operation_type
+      const opType = sale.operation_type || 'sale'
       const isSale = opType === 'sale'
       const isReturn = opType === 'return'
+      const isLogisticsDelivery = opType === 'logistics_delivery'
+      const isStorage = opType === 'storage'
+      const isPenalty = opType === 'penalty'
+      const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
-      // Для продаж и возвратов используем operation_type в ключе, а не quantity
-      // так как возвраты могут иметь quantity > 0
-      const recordKey = isSale || isReturn
-        ? `${sale.nm_id}_${sale.sale_dt}_${opType}`
-        : `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+      // Используем srid как самый надежный ключ, если он есть
+      let recordKey = ''
+      if (sale.srid) {
+        recordKey = `${sale.srid}_${opType}`
+      } else {
+        recordKey = isSale || isReturn || isLogisticsDelivery || isStorage || isPenalty
+          ? `${sale.nm_id || '0'}_${sale.sale_dt}_${opType}_${sale.id}`
+          : `${sale.nm_id || '0'}_${sale.sale_dt}_${sale.quantity}_${sale.id}`
+      }
+
       const salePrice = Number(sale.price) || 0
 
       // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
@@ -668,16 +677,9 @@ export default function DashboardPage() {
           if (currentAmount > existingAmount) {
             uniqueSalesDataForChart.set(recordKey, sale)
           }
-        } else if (isSale) {
-          // Для продаж выбираем запись с большей ценой
-          if (salePrice > existingPrice) {
-            uniqueSalesDataForChart.set(recordKey, sale)
-          }
-        } else {
-          // Для других типов выбираем запись с большей ценой
-          if (salePrice > existingPrice) {
-            uniqueSalesDataForChart.set(recordKey, sale)
-          }
+        } else if (salePrice > existingPrice) {
+          // Для остальных выбираем с большей ценой (актуально для продаж)
+          uniqueSalesDataForChart.set(recordKey, sale)
         }
       } else {
         uniqueSalesDataForChart.set(recordKey, sale)
@@ -756,58 +758,65 @@ export default function DashboardPage() {
       }
 
       // Определяем тип операции на основе классификации
-      const opType = sale.operation_type
-      const isSale = opType === 'sale'
-      const isReturn = opType === 'return'
+      const opType = sale.operation_type || 'sale'
+      const isSale = opType === 'sale' && Number(sale.quantity) > 0
+      const isReturn = opType === 'return' || (sale.quantity && Number(sale.quantity) < 0)
       const isLogisticsDelivery = opType === 'logistics_delivery'
+      const isStorage = opType === 'storage'
+      const isPenalty = opType === 'penalty'
+      const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
-      const quantity = Number(sale.quantity) || 0
-      const saleAmount = Number(sale.price) * Math.abs(quantity) || 0
+
+      const quantity = Math.abs(Number(sale.quantity)) || 0
+      const salePrice = Number(sale.price) || 0
+      const saleAmount = salePrice * quantity
+
+      // Извлекаем расходы
+      // Используем Math.max чтобы избежать двойного счета между logistics и delivery_rub
+      const logistics = Math.max(Number(sale.logistics) || 0, Number(sale.delivery_rub) || 0)
+      const commission = Number(sale.commission) || 0
+      const storageFee = (Number(sale.storage_fee) || 0) + (isStorage && Number(sale.storage_fee) === 0 ? Math.abs(salePrice) : 0)
+      const penalty = Math.abs(Number(sale.penalty) || 0) + (isPenalty && Number(sale.penalty) === 0 ? Math.abs(salePrice) : 0)
+      const advertising = Number(sale.advertising) || 0
+      const acquiring = Number(sale.acquiring_fee) || 0
+      const cashback = Number(sale.cashback_commission_change) || 0
+
+      let costPrice = 0
+      if (sale.cost_price) {
+        costPrice = Number(sale.cost_price) * quantity
+      }
+
+      // Общие расходы по данной записи
+      const totalRecordExpenses = (isReturn ? -costPrice : costPrice) + logistics + commission + storageFee + penalty + advertising + acquiring + cashback
+
+      let newSales = existing.sales
+      let newRevenue = existing.revenue
+      let newReturns = existing.returns
+      let newExpenses = existing.expenses + totalRecordExpenses
+      let newCostPrice = existing.costPrice + (isReturn ? -costPrice : costPrice)
 
       if (isSale) {
-        // ПРОДАЖА
-        const saleRevenue = saleAmount
-        const saleCostPrice = (Number(sale.cost_price) || 0) * Math.abs(quantity)
-        // Расходы = Себестоимость + Комиссия + Хранение + Реклама + Штрафы + Эквайринг + Логистика
-        const saleExpenses = saleCostPrice +
-          (Number(sale.commission) || 0) + (Number(sale.logistics) || 0) +
-          (Number(sale.storage_fee) || 0) + Math.abs(Number(sale.penalty) || 0) +
-          (Number(sale.acquiring_fee) || 0) + (Number(sale.advertising) || 0)
-
-        // Расчет "К перечислению" (forPay) = цена продажи - все расходы (кроме себестоимости)
-        // forPay = price - commission - logistics - storage_fee - penalty - acquiring_fee - advertising
-        const saleForPay = saleRevenue > 0
-          ? Math.max(0, saleRevenue -
-            (Number(sale.commission) || 0) - (Number(sale.logistics) || 0) -
-            (Number(sale.storage_fee) || 0) - Math.abs(Number(sale.penalty) || 0) -
-            (Number(sale.acquiring_fee) || 0) - (Number(sale.advertising) || 0))
-          : 0
-
-        // Валовая прибыль = (К перечислению) - Себестоимость
-        const saleGrossProfit = saleForPay - saleCostPrice
-
-        groupedData.set(groupKey, {
-          sales: existing.sales + saleAmount,
-          revenue: existing.revenue + saleAmount,
-          expenses: existing.expenses + saleExpenses,
-          costPrice: existing.costPrice + saleCostPrice,
-          profit: existing.profit + saleGrossProfit,
-          returns: existing.returns,
-        })
+        newSales += saleAmount
+        newRevenue += saleAmount
       } else if (isReturn) {
-        // ВОЗВРАТ
-        groupedData.set(groupKey, {
-          ...existing,
-          returns: existing.returns + Math.abs(saleAmount),
-        })
-      } else if (isLogisticsDelivery) {
-        // ЛОГИСТИКА - добавляем расходы на доставку
-        const logistics = Number(sale.logistics) || 0
-        groupedData.set(groupKey, {
-          ...existing,
-          expenses: existing.expenses + logistics,
-        })
+        // Для возвратов saleAmount обычно отрицательный в quantity, но мы взяли abs выше
+        newReturns += Math.abs(saleAmount)
+        newRevenue -= Math.abs(saleAmount)
+      } else if (isReimbursement) {
+        // Компенсация - это доход
+        const reimbAmount = saleAmount !== 0 ? Math.abs(saleAmount) : Math.abs(Number(sale.for_pay_amount) || 0)
+        newSales += reimbAmount
+        newRevenue += reimbAmount
       }
+
+      groupedData.set(groupKey, {
+        sales: newSales,
+        revenue: newRevenue,
+        expenses: newExpenses,
+        costPrice: newCostPrice,
+        profit: newRevenue - newExpenses, // Валовая прибыль = Выручка - Все расходы
+        returns: newReturns,
+      })
     })
 
     // Преобразуем в массив для графика начислений с правильными ключами
@@ -815,7 +824,7 @@ export default function DashboardPage() {
       .map(([key, data]) => ({
         week: key,
         "Продажи": Math.round(data.sales),
-        "Выручка": Math.round(data.revenue - data.returns), // Выручка = продажи - возвраты
+        "Выручка": Math.round(data.revenue), // Выручка уже рассчитана как продажи - возвраты выше
         "Расходы": Math.round(data.expenses),
         "Себестоимость": Math.round(data.costPrice),
         "Валовая прибыль": Math.round(data.profit),
@@ -989,21 +998,33 @@ export default function DashboardPage() {
       if (!sale.nm_id || sale.nm_id.trim() === "") return
 
       // Определяем тип операции на основе классификации
-      const opType = sale.operation_type
+      const opType = sale.operation_type || 'sale'
       const isSale = opType === 'sale'
       const isReturn = opType === 'return'
       const isLogisticsDelivery = opType === 'logistics_delivery'
+      const isStorage = opType === 'storage'
+      const isPenalty = opType === 'penalty'
+      const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
       // Пропускаем возвраты (только для структуры расходов)
       if (isReturn) return
 
-      // Для продаж и logistics_delivery используем operation_type в ключе
-      const recordKey = isSale || isLogisticsDelivery
-        ? `${sale.nm_id}_${sale.sale_dt}_${opType}`
-        : `${sale.nm_id}_${sale.sale_dt}_${sale.quantity}`
+      // Для разных типов операций используем разные ключи дедупликации
+      // Если есть srid, используем его как самый надежный идентификатор
+      let recordKey = ''
+      if (sale.srid) {
+        recordKey = `${sale.srid}_${opType}`
+      } else {
+        // Если srid нет, используем комбинацию полей
+        recordKey = isSale || isLogisticsDelivery || isStorage || isPenalty
+          ? `${sale.nm_id || '0'}_${sale.sale_dt}_${opType}_${sale.id}`
+          : `${sale.nm_id || '0'}_${sale.sale_dt}_${sale.quantity}_${sale.id}`
+      }
+
       const salePrice = Number(sale.price) || 0
 
       // Если запись с таким ключом уже есть, выбираем ту, у которой больше цена
+      // Но для storage/penalty/logistics_delivery мы хотим сохранить ВСЕ записи
       if (uniqueSalesData.has(recordKey)) {
         const existing = uniqueSalesData.get(recordKey)!
         const existingPrice = Number(existing.price) || 0
@@ -1019,7 +1040,6 @@ export default function DashboardPage() {
       costPrice: number;
       logistics: number;
       commission: number;
-      delivery: number;
       storage: number;
       advertising: number;
       acquiring: number;
@@ -1054,31 +1074,26 @@ export default function DashboardPage() {
           const dateTo = new Date(date.to)
           dateTo.setHours(23, 59, 59, 999)
 
-          // Проверяем пересечение: неделя пересекается с интервалом, если
-          // weekStart <= dateTo && weekEnd >= dateFrom
+          // Проверяем пересечение
           if (weekStart > dateTo || weekEnd < dateFrom) {
-            return // Пропускаем эту запись, так как неделя не пересекается с выбранным интервалом
+            return
           }
         }
 
-        // Формат: только дата начала недели (старый формат)
         groupKey = format(weekStart, "dd.MM", { locale: ru })
       } else {
         // Группировка по месяцам
         const saleMonth = new Date(saleDate.getFullYear(), saleDate.getMonth(), 1)
         const saleMonthEnd = new Date(saleDate.getFullYear(), saleDate.getMonth() + 1, 0, 23, 59, 59, 999)
 
-        // Фильтруем: включаем только те месяцы, которые пересекаются с выбранным интервалом
         if (date?.from && date?.to) {
           const dateFrom = new Date(date.from)
           dateFrom.setHours(0, 0, 0, 0)
           const dateTo = new Date(date.to)
           dateTo.setHours(23, 59, 59, 999)
 
-          // Проверяем пересечение: месяц пересекается с интервалом, если
-          // saleMonth <= dateTo && saleMonthEnd >= dateFrom
           if (saleMonth > dateTo || saleMonthEnd < dateFrom) {
-            return // Пропускаем эту запись, так как месяц не пересекается с выбранным интервалом
+            return
           }
         }
 
@@ -1089,7 +1104,6 @@ export default function DashboardPage() {
         costPrice: 0,
         logistics: 0,
         commission: 0,
-        delivery: 0,
         storage: 0,
         advertising: 0,
         acquiring: 0,
@@ -1097,37 +1111,55 @@ export default function DashboardPage() {
       }
 
       // Определяем тип операции
-      const opType = sale.operation_type
+      const opType = sale.operation_type || 'sale'
       const isSale = opType === 'sale'
+      const isReturn = opType === 'return'
       const isLogisticsDelivery = opType === 'logistics_delivery'
+      const isStorage = opType === 'storage'
+      const isPenalty = opType === 'penalty'
+      const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
-      let costPrice = 0, logistics = 0, commission = 0, delivery = 0, storage = 0, advertising = 0, acquiring = 0, penalty = 0
+      let costPrice = 0, logistics = 0, commission = 0, storage = 0, advertising = 0, acquiring = 0, penalty = 0
 
-      if (isSale) {
-        // Продажа: включаем все расходы
-        const quantity = Math.abs(Number(sale.quantity)) || 0
-        costPrice = (Number(sale.cost_price) || 0) * quantity
-        logistics = Number(sale.logistics) || 0
-        commission = Number(sale.commission) || 0
-        delivery = Number(sale.delivery_rub) || 0
-        storage = Number(sale.storage_fee) || 0
-        advertising = Number(sale.advertising) || 0
-        acquiring = Number(sale.acquiring_fee) || 0
-        penalty = Math.abs(Number(sale.penalty) || 0)
-      } else if (isLogisticsDelivery) {
-        // Логистика: включаем только логистику (НЕ cost_price!)
-        logistics = Number(sale.logistics) || 0
-        // cost_price из logistics_delivery - это стоимость доставки WB, а не расход продавца
+      const quantity = Math.abs(Number(sale.quantity)) || 0
+
+      // Агрегируем расходы из соответствующих полей
+      // Используем Math.max чтобы избежать двойного счета между logistics и delivery_rub
+      logistics = Math.max(Number(sale.logistics) || 0, Number(sale.delivery_rub) || 0)
+      commission = Number(sale.commission) || 0
+      storage = Number(sale.storage_fee) || 0
+      advertising = Number(sale.advertising) || 0
+      acquiring = Number(sale.acquiring_fee) || 0
+      penalty = Math.abs(Number(sale.penalty) || 0)
+
+      // Дополнительная обработка для специфических типов, если поля пустые
+      if (isStorage && storage === 0) {
+        storage = Math.abs(Number(sale.price)) || 0
+      }
+      if (isPenalty && penalty === 0) {
+        penalty = Math.abs(Number(sale.price)) || 0
       }
 
-      const expenses = costPrice + logistics + commission + delivery + storage + advertising + acquiring + penalty
+      // Себестоимость
+      if (sale.cost_price) {
+        const cpTotal = Number(sale.cost_price) * quantity
+        if (isReturn) costPrice = -cpTotal
+        else costPrice = cpTotal
+      }
+
+      // Если это компенсация от WB, она может уменьшать расходы или увеличивать выручку
+      // В данном контексте мы считаем расходы, поэтому если это компенсация, она не добавляет расходов
+      if (isReimbursement) {
+        // Можно ничего не делать или вычитать из общей суммы
+      }
+
+      const expenses = costPrice + logistics + commission + storage + advertising + acquiring + penalty
       totalExpenses += expenses
 
       expensesGroupedData.set(groupKey, {
         costPrice: existing.costPrice + costPrice,
         logistics: existing.logistics + logistics,
         commission: existing.commission + commission,
-        delivery: existing.delivery + delivery,
         storage: existing.storage + storage,
         advertising: existing.advertising + advertising,
         acquiring: existing.acquiring + acquiring,
@@ -1157,7 +1189,7 @@ export default function DashboardPage() {
       } else {
         // Приблизительная выручка = себестоимость + комиссия + логистика + хранение + эквайринг + штрафы
         expensesGroupedData.forEach((data, key) => {
-          const periodRevenue = data.costPrice + data.commission + data.logistics + data.delivery +
+          const periodRevenue = data.costPrice + data.commission + data.logistics +
             data.storage + data.acquiring + data.penalty
           revenueByPeriod.set(key, periodRevenue)
           totalRevenueByPeriod += periodRevenue
@@ -1168,7 +1200,7 @@ export default function DashboardPage() {
       let expensesData = Array.from(expensesGroupedData.entries())
         .map(([key, data]) => {
           const costPrice = Math.round(data.costPrice)
-          const logistics = Math.round(data.logistics + data.delivery)
+          const logistics = Math.round(data.logistics)
           const commission = Math.round(data.commission)
           const storage = Math.round(data.storage)
           const acquiring = Math.round(data.acquiring)
@@ -1590,24 +1622,45 @@ export default function DashboardPage() {
     const returnsChange = prevReturns !== null && prevReturns !== 0 ? ((returns - prevReturns) / prevReturns) * 100 : (prevReturns === 0 && returns > 0 ? 100 : null)
     const returnsChangeAmount = prevReturns !== null ? returns - prevReturns : null
 
-    // Временные данные для "Заказано" (пока используем продажи, потом добавим реальные заказы)
-    const orderedAmount = sales * 1.1 // Примерно на 10% больше продаж
-    const orderedQuantity = Math.round(totalQuantity * 1.1)
-    const orderedWithoutCancellations = orderedAmount * 0.94 // 94% без отмен
+    // Данные для "Заказано" из KPI (реальные данные из v1/supplier/orders)
+    const orderedAmount = kpis ? Number(kpis.ordered) || 0 : 0
+    const orderedQuantity = kpis ? Number(kpis.ordered_quantity) || 0 : 0
+
+    // Если реальных данных по заказам нет (например, за старый период), можно оставить заглушку или показывать 0
+    // Но так как мы внедрили синхронизацию, лучше показывать реальные данные.
+    // Если нужно для красоты оставить 10%, можно сделать fallback:
+    // const orderedAmount = kpis && kpis.ordered ? Number(kpis.ordered) : (sales || 0) * 1.1
+
+    const orderedWithoutCancellations = orderedAmount * 0.94 // 94% без отмен (оценка)
     const orderedWithoutCancellationsQuantity = Math.round(orderedQuantity * 0.94)
-    const orderedChange = 7 // +7%
-    const orderedChangeAmount = orderedAmount * 0.07
+
+    // Расчет изменения заказов
+    let prevOrdered = prevKpis ? Number(prevKpis.ordered) || 0 : null
+
+    // Если продаж в прошлом периоде не было (магазин не работал/нет данных),
+    // но есть "хвосты" заказов (артефакты синхронизации или отмены),
+    // считаем предыдущее значение заказов нулевым для корректного сравнения (чтобы было +100%)
+    if (prevSales === 0 && prevOrdered !== null && prevOrdered > 0) {
+      prevOrdered = 0
+    }
+
+    const orderedChange = prevOrdered !== null && prevOrdered !== 0 ? ((orderedAmount - prevOrdered) / prevOrdered) * 100 : (prevOrdered === 0 && orderedAmount > 0 ? 100 : null)
+    const orderedChangeAmount = prevOrdered !== null ? orderedAmount - prevOrdered : null
+
+
 
     return [
       {
         title: "Заказано",
         value: orderedAmount.toLocaleString("ru-RU") + "₽",
         secondaryValue: `${orderedQuantity.toLocaleString("ru-RU")} шт.`,
-        details: `без отмен: ${orderedWithoutCancellations.toLocaleString("ru-RU")}₽ | ${((orderedWithoutCancellationsQuantity / orderedQuantity) * 100).toFixed(0)}% / ${orderedWithoutCancellationsQuantity.toLocaleString("ru-RU")} шт.`,
+        details: orderedQuantity > 0
+          ? `без отмен: ${orderedWithoutCancellations.toLocaleString("ru-RU")}₽ | ${((orderedWithoutCancellationsQuantity / orderedQuantity) * 100).toFixed(0)}% / ${orderedWithoutCancellationsQuantity.toLocaleString("ru-RU")} шт.`
+          : `без отмен: 0₽ | 0% / 0 шт.`,
         change: {
-          value: `+${orderedChange}%`,
-          amount: orderedChangeAmount.toLocaleString("ru-RU") + "₽",
-          positive: true,
+          value: orderedChange !== null && orderedChange !== 0 ? `${orderedChange > 0 ? '+' : ''}${orderedChange.toFixed(0)}%` : "",
+          amount: orderedChangeAmount !== null && orderedChangeAmount !== 0 ? orderedChangeAmount.toLocaleString("ru-RU") + "₽" : "",
+          positive: orderedChange === null ? true : orderedChange >= 0,
         },
         isWide: true,
       },

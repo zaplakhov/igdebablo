@@ -41,6 +41,7 @@ export interface User {
   is_active: boolean;
   telegram_id: string | null;
   tax_accounting: string | null;
+  onboarding_completed: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -78,6 +79,11 @@ export interface SalesData {
   brand: string | null;
   delivery_type: string | null;
   operation_type?: string;
+  payment_reason?: string;
+  document_type?: string;
+  srid?: string;
+  for_pay_amount?: number;
+  cashback_commission_change?: number;
 }
 
 export interface DashboardKPIs {
@@ -91,6 +97,8 @@ export interface DashboardKPIs {
   returns_percent: number;
   advertising?: number;
   returns_quantity?: number;
+  ordered?: number;
+  ordered_quantity?: number;
 }
 
 export interface UnitEconomics {
@@ -173,6 +181,12 @@ export const api = {
     async logout(): Promise<void> {
       await request('/api/auth/logout', { method: 'POST' });
     },
+
+    async completeOnboarding(): Promise<User> {
+      return request<User>('/api/auth/complete-onboarding', {
+        method: 'POST',
+      });
+    },
   },
 
   wb: {
@@ -180,10 +194,10 @@ export const api = {
       return request<WBAccount[]>('/api/wb/accounts');
     },
 
-    async createAccount(apiKey: string, sellerId?: string): Promise<WBAccountCreateResponse> {
+    async createAccount(apiKey: string, dateFrom?: string, sellerId?: string): Promise<WBAccountCreateResponse> {
       return request<WBAccountCreateResponse>('/api/wb/accounts', {
         method: 'POST',
-        body: JSON.stringify({ api_key: apiKey, seller_id: sellerId }),
+        body: JSON.stringify({ api_key: apiKey, date_from: dateFrom, seller_id: sellerId }),
       });
     },
 

@@ -22,6 +22,8 @@ class WBAccount(Base):
     first_sync_task_id = Column(Integer, ForeignKey("sync_tasks.id"), nullable=True)
 
     user = relationship("User", back_populates="wb_accounts")
-    sales_data = relationship("SalesData", back_populates="wb_account")
-    wb_advert_stats = relationship("WBAdvertStats", back_populates="wb_account")
+    sales_data = relationship("SalesData", back_populates="wb_account", cascade="all, delete-orphan")
+    wb_advert_stats = relationship("WBAdvertStats", back_populates="wb_account", cascade="all, delete-orphan")
+    sync_tasks = relationship("SyncTask", back_populates="wb_account", cascade="all, delete-orphan", foreign_keys="[SyncTask.wb_account_id]")
+    sync_logs = relationship("SyncLog", back_populates="wb_account", cascade="all, delete-orphan")
 
