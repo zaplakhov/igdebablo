@@ -217,11 +217,11 @@ class MetricsService:
                 # В некоторых версиях API это был процент, в других - сумма
                 expenses["commission"] += Decimal(str(sale.commission_percent))
             
-            # Логистика: суммируем logistics и delivery_rub
+            # Логистика: суммируем logistics
+            # delivery_rub уже включен в sale.logistics при нормализации (wb_parser.py),
+            # поэтому отдельно его добавлять не нужно, чтобы избежать двойного счета
             if hasattr(sale, 'logistics') and sale.logistics:
                 expenses["logistics"] += Decimal(str(sale.logistics))
-            if hasattr(sale, 'delivery_rub') and sale.delivery_rub:
-                expenses["logistics"] += Decimal(str(sale.delivery_rub))
             
             # Хранение: используем поле storage_fee ИЛИ operation_type == storage
             if hasattr(sale, 'storage_fee') and sale.storage_fee:
