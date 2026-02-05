@@ -10,12 +10,16 @@ import {
   Area,
   BarChart,
   Bar,
+  PieChart,
+  Pie,
+  Cell,
   ResponsiveContainer,
   XAxis,
   YAxis,
   Tooltip as RechartsTooltip,
   CartesianGrid,
   Legend,
+  Sector,
 } from "recharts"
 import {
   Card,
@@ -49,6 +53,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { api, DashboardKPIs, WBAccount, SalesData, User } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
@@ -98,6 +108,7 @@ export default function DashboardPage() {
   const [activeExpensesSeries, setActiveExpensesSeries] = React.useState<Set<string>>(
     new Set(["Себестоимость", "Логистика", "Комиссии", "Хранение", "Реклама", "Эквайринг", "Штрафы"])
   )
+  const [activePieSegment, setActivePieSegment] = React.useState<string | null>(null)
 
   // Данные для селекторов
   const [wbAccounts, setWbAccounts] = React.useState<WBAccount[]>([])
@@ -1421,6 +1432,37 @@ export default function DashboardPage() {
     }
   }, [salesData, aggregation, date, kpis])
 
+  // Данные для круговой диаграммы расходов
+  const pieChartData = React.useMemo(() => {
+    if (!expensesChartData || expensesChartData.length === 0) return []
+
+    const totals: Record<string, number> = {}
+
+    // Инициализируем нулями
+    Object.keys(expensesChartConfig).forEach(key => totals[key] = 0)
+
+    // Суммируем
+    expensesChartData.forEach(item => {
+      Object.keys(expensesChartConfig).forEach(key => {
+        // @ts-ignore - мы знаем, что ключ существует
+        if (typeof item[key] === 'number') {
+          // @ts-ignore
+          totals[key] += item[key]
+        }
+      })
+    })
+
+    // Преобразуем в массив и фильтруем нулевые значения
+    return Object.entries(totals)
+      .filter(([_, value]) => value > 0)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value) // Сортируем по убыванию
+  }, [expensesChartData])
+
+  const totalExpensesSum = React.useMemo(() => {
+    return pieChartData.reduce((acc, curr) => acc + curr.value, 0)
+  }, [pieChartData])
+
   // Функция для расчета налога в зависимости от типа налогового учета
   const calculateTax = React.useCallback((revenue: number, taxAccounting: string | null | undefined): number | null => {
     if (!taxAccounting || taxAccounting === 'none' || revenue <= 0) {
@@ -2205,118 +2247,270 @@ export default function DashboardPage() {
       </Card>
 
       <Card className="mt-4">
-        <CardHeader>
-          <CardTitle>Структура расходов</CardTitle>
-        </CardHeader>
-        <CardContent className="h-[400px] w-full">
-          {expensesChartData.length === 0 ? (
-            <div className="flex items-center justify-center h-full text-muted-foreground">
-              <p>Нет данных для отображения. Подключите аккаунт Wildberries и синхронизируйте данные.</p>
-            </div>
-          ) : (
-            <ChartContainer config={expensesChartConfig} className="w-full h-full">
-              <BarChart
-                key={`expenses-chart-${expensesChartData.length}`}
-                data={expensesChartData}
-                layout="vertical"
-                margin={{ top: 10, right: 30, left: 0, bottom: 20 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--muted-foreground) / 0.2)" />
-                <YAxis
-                  type="category"
-                  dataKey="week"
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
-                  width={80}
-                />
-                <XAxis
-                  type="number"
-                  tickFormatter={(value) => `${(value / 1000).toFixed(0)}K`}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fill: 'hsl(var(--muted-foreground))' }}
-                />
-                <RechartsTooltip
-                  content={
-                    <ChartTooltipContent
-                      formatter={(value, name) => {
-                        const config = expensesChartConfig[name as keyof typeof expensesChartConfig]
-                        return (
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="w-2.5 h-2.5 rounded-full"
-                              style={{ backgroundColor: config?.color || '#000' }}
+        <Tabs defaultValue="structure" className="w-full">
+          <CardHeader className="flex flex-col sm:flex-row items-center justify-between pb-2 gap-4">
+            <CardTitle>Структура расходов</CardTitle>
+            <TabsList>
+              <TabsTrigger value="structure">Распределение</TabsTrigger>
+              <TabsTrigger value="dynamics">Динамика</TabsTrigger>
+            </TabsList>
+          </CardHeader>
+          <CardContent className="w-full pt-2">
+            {expensesChartData.length === 0 ? (
+              <div className="flex items-center justify-center h-[400px] text-muted-foreground">
+                <p>Нет данных для отображения. Подключите аккаунт Wildberries и синхронизируйте данные.</p>
+              </div>
+            ) : (
+              <>
+                <TabsContent value="dynamics" className="mt-0">
+                  <div className="h-[400px] w-full">
+                    <ChartContainer config={expensesChartConfig} className="w-full h-full">
+                      <BarChart
+                        key={`expenses-chart-${expensesChartData.length}`}
+                        data={expensesChartData}
+                        layout="vertical"
+                        margin={{ top: 10, right: 30, left: 0, bottom: 20 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--muted-foreground) / 0.2)" />
+                        <YAxis
+                          type="category"
+                          dataKey="week"
+                          tickLine={false}
+                          axisLine={false}
+                          tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+                          width={80}
+                        />
+                        <XAxis
+                          type="number"
+                          tickFormatter={(value) => `${(value / 1000).toFixed(0)}K`}
+                          tickLine={false}
+                          axisLine={false}
+                          tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                        />
+                        <RechartsTooltip
+                          content={
+                            <ChartTooltipContent
+                              formatter={(value, name) => {
+                                const config = expensesChartConfig[name as keyof typeof expensesChartConfig]
+                                return (
+                                  <div className="flex items-center gap-2">
+                                    <div
+                                      className="w-2.5 h-2.5 rounded-full"
+                                      style={{ backgroundColor: config?.color || '#000' }}
+                                    />
+                                    <span className="text-muted-foreground">{config?.label || name}:</span>
+                                    <span className="font-bold">{Number(value).toLocaleString("ru-RU")}₽</span>
+                                  </div>
+                                )
+                              }}
                             />
-                            <span className="text-muted-foreground">{config?.label || name}:</span>
-                            <span className="font-bold">{Number(value).toLocaleString("ru-RU")}₽</span>
-                          </div>
-                        )
-                      }}
-                    />
-                  }
-                />
-                <Legend
-                  content={({ payload }) => (
-                    <div className="flex justify-center items-center gap-4 pt-4 flex-wrap">
-                      {payload?.map((entry, index) => {
-                        const dataKey = entry.dataKey || entry.value
-                        const isActive = activeExpensesSeries.has(dataKey as string)
-                        return (
-                          <div
-                            key={`item-${index}`}
-                            className="flex items-center gap-2 cursor-pointer"
-                            onClick={() => {
-                              setActiveExpensesSeries(prev => {
-                                const newSet = new Set(prev)
-                                if (newSet.has(dataKey as string)) {
-                                  newSet.delete(dataKey as string)
-                                } else {
-                                  newSet.add(dataKey as string)
-                                }
-                                return newSet
-                              })
+                          }
+                        />
+                        <Legend
+                          content={({ payload }) => (
+                            <div className="flex justify-center items-center gap-4 pt-4 flex-wrap">
+                              {payload?.map((entry, index) => {
+                                const dataKey = entry.dataKey || entry.value
+                                const isActive = activeExpensesSeries.has(dataKey as string)
+                                return (
+                                  <div
+                                    key={`item-${index}`}
+                                    className="flex items-center gap-2 cursor-pointer"
+                                    onClick={() => {
+                                      setActiveExpensesSeries(prev => {
+                                        const newSet = new Set(prev)
+                                        if (newSet.has(dataKey as string)) {
+                                          newSet.delete(dataKey as string)
+                                        } else {
+                                          newSet.add(dataKey as string)
+                                        }
+                                        return newSet
+                                      })
+                                    }}
+                                  >
+                                    <div
+                                      className="w-2.5 h-2.5 rounded-full"
+                                      style={{
+                                        backgroundColor: entry.color,
+                                        opacity: isActive ? 1 : 0.5
+                                      }}
+                                    />
+                                    <span
+                                      className="text-sm"
+                                      style={{
+                                        color: isActive ? 'inherit' : '#999',
+                                        opacity: isActive ? 1 : 0.5
+                                      }}
+                                    >
+                                      {entry.value}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        />
+                        {Object.keys(expensesChartConfig).map((key) => {
+                          const isActive = activeExpensesSeries.has(key)
+                          return (
+                            <Bar
+                              key={`expense-${key}`}
+                              dataKey={key}
+                              stackId="a"
+                              fill={expensesChartConfig[key as keyof typeof expensesChartConfig].color}
+                              fillOpacity={isActive ? 1 : 0}
+                              hide={!isActive}
+                            />
+                          )
+                        })}
+                      </BarChart>
+                    </ChartContainer>
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="structure" className="mt-0">
+                  <div className="flex flex-col md:flex-row items-center justify-center gap-8 h-full min-h-[400px]">
+                    <div className="flex-1 h-[450px] w-full min-w-[280px]">
+                      <ChartContainer config={expensesChartConfig} className="w-full h-full mx-auto">
+                        <PieChart>
+                          <Pie
+                            data={pieChartData}
+                            cx="50%"
+                            cy="50%"
+                            cx="50%"
+                            cy="50%"
+                            labelLine={false}
+                            outerRadius={190}
+                            fill="#8884d8"
+                            dataKey="value"
+                            isAnimationActive={false}
+                            activeIndex={pieChartData.findIndex(item => item.name === activePieSegment)}
+                            activeShape={({ cx, cy, midAngle, innerRadius, outerRadius, startAngle, endAngle, fill }: any) => {
+                              const RADIAN = Math.PI / 180
+                              const shift = 10
+                              const x = cx + shift * Math.cos(-midAngle * RADIAN)
+                              const y = cy + shift * Math.sin(-midAngle * RADIAN)
+
+                              return (
+                                <g>
+                                  <Sector
+                                    cx={x}
+                                    cy={y}
+                                    innerRadius={innerRadius}
+                                    outerRadius={outerRadius}
+                                    startAngle={startAngle}
+                                    endAngle={endAngle}
+                                    fill={fill}
+                                  />
+                                </g>
+                              )
+                            }}
+                            label={({ cx, cy, midAngle, innerRadius, outerRadius, percent, index }) => {
+                              const isSelected = pieChartData[index].name === activePieSegment
+
+                              const RADIAN = Math.PI / 180
+                              // Если выбран, сдвигаем текст вместе с сектором
+                              const shift = isSelected ? 10 : 0
+                              const xCenter = cx + shift * Math.cos(-midAngle * RADIAN)
+                              const yCenter = cy + shift * Math.sin(-midAngle * RADIAN)
+
+                              const radius = innerRadius + (outerRadius - innerRadius) * 0.5
+                              const x = xCenter + radius * Math.cos(-midAngle * RADIAN)
+                              const y = yCenter + radius * Math.sin(-midAngle * RADIAN)
+
+                              if (percent < 0.05 && !isSelected) return null
+
+                              return (
+                                <text
+                                  x={x}
+                                  y={y}
+                                  fill="white"
+                                  textAnchor="middle"
+                                  dominantBaseline="central"
+                                  fontSize={12}
+                                  fontWeight={isSelected ? "900" : "bold"}
+                                >
+                                  {`${(percent * 100).toFixed(0)}%`}
+                                </text>
+                              )
+                            }}
+                            onClick={(data) => {
+                              setActivePieSegment(prev => prev === data.name ? null : data.name)
                             }}
                           >
-                            <div
-                              className="w-2.5 h-2.5 rounded-full"
-                              style={{
-                                backgroundColor: entry.color,
-                                opacity: isActive ? 1 : 0.5
-                              }}
-                            />
-                            <span
-                              className="text-sm"
-                              style={{
-                                color: isActive ? 'inherit' : '#999',
-                                opacity: isActive ? 1 : 0.5
-                              }}
-                            >
-                              {entry.value}
-                            </span>
+                            {pieChartData.map((entry, index) => (
+                              <Cell
+                                key={`cell-${index}`}
+                                fill={expensesChartConfig[entry.name as keyof typeof expensesChartConfig]?.color || "#8884d8"}
+                                stroke="hsl(var(--background))"
+                                strokeWidth={2}
+                              />
+                            ))}
+                          </Pie>
+                          <RechartsTooltip
+                            content={
+                              <ChartTooltipContent
+                                hideLabel
+                                formatter={(value, name) => {
+                                  const percent = totalExpensesSum > 0 ? (Number(value) / totalExpensesSum * 100).toFixed(1) : "0"
+                                  const config = expensesChartConfig[name as keyof typeof expensesChartConfig]
+                                  return (
+                                    <div className="flex items-center gap-2">
+                                      <div
+                                        className="w-2.5 h-2.5 rounded-full"
+                                        style={{ backgroundColor: config?.color || '#000' }}
+                                      />
+                                      <span className="text-muted-foreground">{name}:</span>
+                                      <span className="font-bold">{Number(value).toLocaleString("ru-RU")}₽ ({percent}%)</span>
+                                    </div>
+                                  )
+                                }}
+                              />
+                            }
+                          />
+                        </PieChart>
+                      </ChartContainer>
+                    </div>
+                    {/* Кастомная легенда справа (или снизу на мобилке) */}
+                    <div className="flex flex-col gap-2 w-full md:w-auto p-4 bg-muted/20 rounded-lg">
+                      {pieChartData.map((entry, index) => {
+                        const config = expensesChartConfig[entry.name as keyof typeof expensesChartConfig]
+                        const percent = totalExpensesSum > 0 ? (entry.value / totalExpensesSum * 100).toFixed(1) : "0"
+                        const isActive = activePieSegment === entry.name
+                        return (
+                          <div
+                            key={`legend-${index}`}
+                            className={cn(
+                              "flex items-center justify-between gap-4 text-sm w-full md:min-w-[200px] cursor-pointer transition-all p-1 rounded-sm",
+                              activePieSegment && !isActive ? "opacity-50" : "hover:bg-muted/50"
+                            )}
+                            onClick={() => setActivePieSegment(isActive ? null : entry.name)}
+                          >
+                            <div className="flex items-center gap-2">
+                              <div
+                                className="w-3 h-3 rounded-full shrink-0"
+                                style={{ backgroundColor: config?.color || '#8884d8' }}
+                              />
+                              <span className={cn("font-medium", isActive ? "text-foreground font-bold" : "text-muted-foreground")}>{entry.name}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold">{entry.value.toLocaleString("ru-RU")}₽</span>
+                              <span className="text-xs text-muted-foreground w-12 text-right">({percent}%)</span>
+                            </div>
                           </div>
                         )
                       })}
+                      <div className="border-t pt-2 mt-2 flex items-center justify-between gap-4">
+                        <span className="font-bold">Итого</span>
+                        <span className="font-bold">{totalExpensesSum.toLocaleString("ru-RU")}₽</span>
+                      </div>
                     </div>
-                  )}
-                />
-                {Object.keys(expensesChartConfig).map((key) => {
-                  const isActive = activeExpensesSeries.has(key)
-                  return (
-                    <Bar
-                      key={`expense-${key}`}
-                      dataKey={key}
-                      stackId="a"
-                      fill={expensesChartConfig[key as keyof typeof expensesChartConfig].color}
-                      fillOpacity={isActive ? 1 : 0}
-                      hide={!isActive}
-                    />
-                  )
-                })}
-              </BarChart>
-            </ChartContainer>
-          )}
-        </CardContent>
+                  </div>
+                </TabsContent>
+              </>
+            )}
+          </CardContent>
+        </Tabs>
       </Card>
     </div>
   )
