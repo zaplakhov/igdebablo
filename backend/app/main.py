@@ -11,12 +11,27 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from app.config import settings
+from app.utils.security import SecurityConfigError, validate_security_settings
 import logging
 import sys
 import os
 from pathlib import Path
 import sqlalchemy as sa
 from app.utils.cache import get_cache_client
+
+
+def run_security_startup_checks() -> None:
+    """Проверяет security настройки на старте приложения. Завершает процесс при нарушении."""
+    settings_map = {
+        "DEBUG": settings.DEBUG,
+        "JWT_SECRET": settings.JWT_SECRET,
+        "ENCRYPTION_KEY": settings.ENCRYPTION_KEY,
+    }
+    validate_security_settings(settings_map)
+
+
+run_security_startup_checks()
+
 
 # Настройка структурированного логирования с structlog
 import structlog

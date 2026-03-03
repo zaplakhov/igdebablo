@@ -1,6 +1,7 @@
 # backend/tests/test_security_config.py
 
 import pytest
+import os
 
 from app.utils.security import SecurityConfigError, validate_security_settings
 
@@ -25,3 +26,20 @@ def test_requires_encryption_key_in_production():
 
     with pytest.raises(SecurityConfigError, match="ENCRYPTION_KEY"):
         validate_security_settings(settings_map)
+
+
+def test_startup_guard_raises_on_insecure_settings(monkeypatch):
+    # Устанавливаем валидные секреты для загрузки модулей
+    monkeypatch.setenv("JWT_SECRET", "test-secret-for-loading")
+    monkeypatch.setenv("ENCRYPTION_KEY", "test-key-for-loading")
+
+    # Импортируем после установки env переменных
+    from app.main import run_security_startup_checks
+
+    # Теперь меняем на небезопасные значения для проверки
+    monkeypatch.setattr("app.config.settings.DEBUG", False)
+    monkeypatch.setattr("app.config.settings.JWT_SECRET", "changeme")
+    monkeypatch.setattr("app.config.settings.ENCRYPTION_KEY", "")
+
+    with pytest.raises(SecurityConfigError):
+        run_security_startup_checks()

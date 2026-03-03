@@ -5,6 +5,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from app.config import settings
+from app.utils.security import validate_security_settings
+
+
+# Проверяем security настройки перед созданием engine
+validate_security_settings(
+    {
+        "DEBUG": settings.DEBUG,
+        "JWT_SECRET": settings.JWT_SECRET,
+        "ENCRYPTION_KEY": settings.ENCRYPTION_KEY,
+    }
+)
 
 # Создание движка базы данных
 engine = create_engine(
