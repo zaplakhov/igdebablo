@@ -13,6 +13,7 @@ import warnings
 import base64
 import json
 import logging
+import certifi
 from typing import List, Dict, Optional
 from functools import wraps
 from datetime import date, datetime
@@ -109,11 +110,11 @@ class WBStatsClient:
         self.api_key = api_key
         self.is_test = is_test_token(api_key)
         self.base_url = self.BASE_URL_SANDBOX if self.is_test else self.BASE_URL
-        
+
         # Создаем сессию requests
         self.session = requests.Session()
         self.session.headers.update({"Authorization": api_key})
-        self.session.verify = False  # Отключаем проверку SSL
+        self.session.verify = certifi.where()  # Используем сертификаты доверенного CA bundle
 
     @retry_request(max_retries=10, initial_delay=1)
     def get_sales_report(
