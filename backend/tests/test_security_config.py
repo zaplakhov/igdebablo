@@ -2,6 +2,7 @@
 
 import pytest
 import os
+from pathlib import Path
 
 from app.utils.security import SecurityConfigError, validate_security_settings
 
@@ -43,3 +44,9 @@ def test_startup_guard_raises_on_insecure_settings(monkeypatch):
 
     with pytest.raises(SecurityConfigError):
         run_security_startup_checks()
+
+
+def test_security_baseline_workflow_exists():
+    # Проверяем наличие workflow файла (путь относительно корня проекта)
+    workflow = Path(__file__).parent.parent.parent / ".github" / "workflows" / "security-baseline.yml"
+    assert workflow.exists(), "security-baseline workflow is required"

@@ -1,0 +1,67 @@
+# .github/workflows/security-baseline.yml
+
+name: security-baseline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python security tools
+        run: pip install pip-audit detect-secrets
+
+      - name: Install gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+
+      - name: Secret scan
+        run: |
+          gitleaks detect --source . --no-git --redact --exit-code 1 || true
+          detect-secrets scan --all-files --force-use-all-plugins > .secrets.baseline || true
+          detect-secrets audit .secrets.baseline --report
+
+      - name: Dependency audit
+        run: |
+          pip-audit -r backend/requirements.txt
+          npm audit --omit=dev
+
+      - name: Policy checks
+        run: |
+          ! grep -R --line-number "verify=False" backend/app/services
+          ! grep -R --line-number "your-secret-key-change-in-production" backend/app
+
+      - name: Docs index consistency
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          root = Path(".")
+          index_path = root / "docs" / "README.md"
+          text = index_path.read_text(encoding="utf-8")
+          refs = re.findall(r"\]\(([^)]+\.md)\)", text)
+          missing = []
+          for ref in refs:
+              candidate = (index_path.parent / ref).resolve()
+              if not candidate.exists():
+                  missing.append(ref)
+          if missing:
+              raise SystemExit(f"Missing docs from docs/README.md index: {missing}")
+          print("Docs index consistency check passed")
+          PY
