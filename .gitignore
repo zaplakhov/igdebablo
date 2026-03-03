@@ -111,3 +111,11 @@ session-*.md
 
 # Backup files
 *.bak
+
+.worktree/
+.worktrees/
+
+# Project Autopilot artifacts
+.opencode/
+ai/
+opencode.json
