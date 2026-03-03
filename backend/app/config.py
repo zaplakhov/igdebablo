@@ -1,6 +1,7 @@
 """
 Конфигурация приложения
 """
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from typing import List
 import os
@@ -17,7 +18,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     
     # JWT
-    JWT_SECRET: str = "your-secret-key-change-in-production"
+    JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 часа
     
@@ -48,7 +49,12 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     PROJECT_NAME: str = "И где бабло? API"
     VERSION: str = "1.0.0"
-    
+
+    @field_validator("JWT_SECRET", "ENCRYPTION_KEY")
+    @classmethod
+    def strip_secret_values(cls, value: str) -> str:
+        return value.strip()
+
     class Config:
         # Ищем .env файл в нескольких местах:
         # 1. В корне проекта (.env) - приоритет
