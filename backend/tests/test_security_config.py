@@ -50,3 +50,13 @@ def test_security_baseline_workflow_exists():
     # Проверяем наличие workflow файла (путь относительно корня проекта)
     workflow = Path(__file__).parent.parent.parent / ".github" / "workflows" / "security-baseline.yml"
     assert workflow.exists(), "security-baseline workflow is required"
+
+
+def test_backlog_contains_tech_003_link():
+    # Проверяем наличие записи TECH-003 в backlog
+    backlog = Path(__file__).parent.parent.parent / "ai" / "backlog.md"
+    assert backlog.exists(), "backlog.md is required"
+
+    backlog_content = backlog.read_text(encoding="utf-8")
+    assert "TECH-003" in backlog_content, "TECH-003 must be present in backlog"
+    assert "features/TECH-003-gen-stabilization-phase-3-security-by-default.md" in backlog_content
