@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from app.config import settings
 from app.utils.security import SecurityConfigError, validate_security_settings
+from app.utils.log_redaction import redact_value
 import logging
 import sys
 import os
@@ -42,6 +43,11 @@ from structlog.dev import ConsoleRenderer
 log_dir = Path(__file__).parent.parent / "logs"
 log_dir.mkdir(exist_ok=True)
 
+
+def _redaction_processor(logger, method_name, event_dict):
+    return redact_value(event_dict)
+
+
 # Настройка structlog
 structlog.configure(
     processors=[
@@ -49,6 +55,7 @@ structlog.configure(
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         structlog.stdlib.PositionalArgumentsFormatter(),
+        _redaction_processor,
         TimeStamper(fmt="iso"),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
