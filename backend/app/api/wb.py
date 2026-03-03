@@ -130,62 +130,8 @@ async def delete_wb_account(
     db: Session = Depends(get_db),
 ):
     """Отключение аккаунта WB"""
-    from app.models.sales_data import SalesData
-    from app.models.sync_task import SyncTask
-
-    try:
-        account = db.query(WBAccount).filter(
-            WBAccount.id == account_id,
-            WBAccount.user_id == current_user.id
-        ).first()
-
-        if not account:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Аккаунт не найден"
-            )
-
-        # Сначала очищаем ссылку на первую задачу синхронизации в аккаунте
-        # чтобы убрать циклическую зависимость внешних ключей
-        account.first_sync_task_id = None
-        db.commit()
-
-        # Удаляем все связанные задачи синхронизации
-        sync_tasks_count = db.query(SyncTask).filter(
-            SyncTask.wb_account_id == account_id
-        ).delete()
-        
-        # Удаляем все связанные данные о заказах
-        from app.models.order_data import OrderData
-        orders_count = db.query(OrderData).filter(
-            OrderData.wb_account_id == account_id
-        ).delete()
-
-        # Удаляем все связанные данные о продажах
-        sales_count = db.query(SalesData).filter(
-            SalesData.wb_account_id == account_id
-        ).delete()
-
-        # Удаляем аккаунт
-        db.delete(account)
-        db.commit()
-
-        return None
-    except HTTPException:
-        # Пробрасываем HTTP исключения как есть
-        db.rollback()
-        raise
-    except Exception as e:
-        # Откатываем транзакцию при ошибке
-        db.rollback()
-        # Логируем ошибку для отладки
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.error(f"Ошибка при удалении аккаунта WB {account_id}: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Ошибка при удалении аккаунта: {str(e)}"
-        )
+    WBService.delete_account(db, current_user.id, account_id)
+    return None
 
 
 @router.post("/sync", status_code=status.HTTP_200_OK, deprecated=True)
@@ -838,4 +784,3 @@ async def trigger_corrections_check(
         "message": f"Запущена проверка корректирующих операций для {len(accounts_to_check)} аккаунтов за последние {days_back} дней",
         "tasks": tasks
     }
-

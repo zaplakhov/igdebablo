@@ -16,6 +16,11 @@
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — Архитектура системы
 - **[WB_CLASSIFICATION.md](WB_CLASSIFICATION.md)** — Классификация операций Wildberries
 
+### Governance
+- **[API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md)** — Политика каноничного API-контракта (OpenAPI SSOT)
+- **[API_BREAKING_CHANGES_POLICY.md](API_BREAKING_CHANGES_POLICY.md)** — Политика breaking changes и deprecation
+- **[ARCHITECTURE_BOUNDARIES.md](ARCHITECTURE_BOUNDARIES.md)** — Границы слоев API/Service/Repository
+
 ### API
 - **[api.md](api.md)** — REST API документация
 - **[api-guide.md](api-guide.md)** — Руководство по API

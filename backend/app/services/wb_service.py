@@ -241,6 +241,40 @@ class WBService:
         return wb_account
 
     @staticmethod
+    def delete_account(db: Session, user_id: int, account_id: int) -> None:
+        """Удаляет аккаунт WB и связанные данные через service-слой."""
+        from app.models.order_data import OrderData
+        from app.models.sales_data import SalesData
+        from app.models.sync_task import SyncTask
+
+        try:
+            account = WBRepository.get_account_for_user(db, user_id, account_id)
+            if not account:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Аккаунт не найден",
+                )
+
+            account.first_sync_task_id = None
+            db.commit()
+
+            db.query(SyncTask).filter(SyncTask.wb_account_id == account_id).delete()
+            db.query(OrderData).filter(OrderData.wb_account_id == account_id).delete()
+            db.query(SalesData).filter(SalesData.wb_account_id == account_id).delete()
+            db.delete(account)
+            db.commit()
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Ошибка при удалении аккаунта WB {account_id}: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Ошибка при удалении аккаунта: {e}",
+            )
+
+    @staticmethod
     async def sync_sales_data(
         db: Session,
         wb_account_id: int,
@@ -1069,6 +1103,5 @@ class WBService:
             "date_distribution": date_dist,
             "examples_by_category": examples_by_cat,
         }
-
 
 

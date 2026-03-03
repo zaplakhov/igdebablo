@@ -2377,8 +2377,6 @@ export default function DashboardPage() {
                             data={pieChartData}
                             cx="50%"
                             cy="50%"
-                            cx="50%"
-                            cy="50%"
                             labelLine={false}
                             outerRadius={190}
                             fill="#8884d8"
