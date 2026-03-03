@@ -2,6 +2,8 @@
 Клиент для работы с Wildberries API
 """
 import httpx
+import ssl
+import certifi
 import warnings
 import base64
 import json
@@ -50,6 +52,14 @@ def is_test_token(api_key: str) -> bool:
         return False
 
 
+def build_tls_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    return ctx
+
+
 class WildberriesClient:
     """Клиент для взаимодействия с Wildberries API"""
 
@@ -71,6 +81,8 @@ class WildberriesClient:
         self.is_test = is_test_token(api_key)
         # Для тестовых токенов используем sandbox URL
         self.base_url = self.BASE_URL_SANDBOX if self.is_test else self.BASE_URL
+        # Создаем TLS context с обязательной проверкой сертификатов
+        tls_context = build_tls_context()
         # Увеличиваем таймауты для более надежного подключения
         timeout = httpx.Timeout(
             connect=10.0,  # Таймаут на подключение
@@ -78,15 +90,13 @@ class WildberriesClient:
             write=10.0,     # Таймаут на запись
             pool=5.0        # Таймаут на получение соединения из пула
         )
-        # Отключаем проверку SSL сертификата из-за несоответствия имени хоста
-        # Сертификат выдан на *.wildberries.global, а мы подключаемся к api.wildberries.ru
-        # Это известная проблема API Wildberries
+        # Используем TLS context с обязательной проверкой сертификатов
         self.session = httpx.AsyncClient(
             base_url=self.base_url,
             headers={"Authorization": api_key},
             timeout=timeout,
             follow_redirects=True,
-            verify=False,  # Отключаем проверку SSL из-за проблемы с сертификатом WB
+            verify=tls_context,
         )
         # Отдельный клиент для Adv API (использует тот же токен)
         self.adv_session = httpx.AsyncClient(
@@ -94,7 +104,7 @@ class WildberriesClient:
             headers={"Authorization": api_key},
             timeout=timeout,
             follow_redirects=True,
-            verify=False,
+            verify=tls_context,
         )
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
@@ -167,6 +177,7 @@ class WildberriesClient:
                 return {"status": "ok", "test": True}
         
         # Для обычных токенов используем common-api ping
+        tls_context = build_tls_context()
         timeout = httpx.Timeout(
             connect=10.0,
             read=30.0,
@@ -178,7 +189,7 @@ class WildberriesClient:
             headers={"Authorization": self.api_key},
             timeout=timeout,
             follow_redirects=True,
-            verify=False,
+            verify=tls_context,
         ) as client:
             response = await client.get("/ping")
             response.raise_for_status()
