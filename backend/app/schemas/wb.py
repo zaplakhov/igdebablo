@@ -30,7 +30,12 @@ class WBAccountResponse(BaseModel):
 
 
 class SyncRequest(BaseModel):
-    """Схема запроса на синхронизацию"""
+    """
+    Схема legacy-sync запроса (endpoint помечен deprecated).
+
+    Этот endpoint помечен как deprecated и будет удален 2026-09-03.
+    Используйте /api/wb/sync/incremental для инкрементной синхронизации.
+    """
     date_from: date
     date_to: date
     account_id: Optional[int] = None

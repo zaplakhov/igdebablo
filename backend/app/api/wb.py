@@ -188,13 +188,20 @@ async def delete_wb_account(
         )
 
 
-@router.post("/sync", status_code=status.HTTP_200_OK)
+@router.post("/sync", status_code=status.HTTP_200_OK, deprecated=True)
 async def sync_wb_data(
     sync_request: SyncRequest,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Синхронизация данных из Wildberries API"""
+    """
+    Legacy endpoint - sunset: 2026-09-03
+
+    Этот endpoint помечен как deprecated и будет удален 2026-09-03.
+    Используйте /api/wb/sync/incremental для инкрементной синхронизации.
+
+    Синхронизация данных из Wildberries API
+    """
     print(f"[SYNC ENDPOINT] Request received from user_id={current_user.id}, date_from={sync_request.date_from}, date_to={sync_request.date_to}, account_id={sync_request.account_id}")
     # Если account_id не указан, берем первый активный аккаунт
     if not sync_request.account_id:

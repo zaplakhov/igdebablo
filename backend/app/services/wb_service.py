@@ -19,6 +19,7 @@ from app.utils.encryption import encrypt_token, decrypt_token
 from app.config import settings
 from app.services.commission_service import CommissionService
 from app.services.metrics_service import MetricsService
+from app.repositories.wb_repository import WBRepository
 import logging
 
 logger = logging.getLogger(__name__)
@@ -258,10 +259,8 @@ class WBService:
         Returns:
             Количество синхронизированных записей
         """
-        # Получаем аккаунт
-        wb_account = db.query(WBAccount).filter(
-            WBAccount.id == wb_account_id
-        ).first()
+        # Получаем аккаунт через репозиторий
+        wb_account = WBRepository.get_account_by_id(db, wb_account_id)
         if not wb_account:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -515,8 +514,8 @@ class WBService:
         """
         from app.models.order_data import OrderData
         from app.utils.wb_parser import normalize_order_data
-        
-        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+
+        wb_account = WBRepository.get_account_by_id(db, wb_account_id)
         if not wb_account:
             return 0
             
@@ -786,13 +785,10 @@ class WBService:
                     except:
                         pass
             return cached_kpi
-        
-        # 2. Получение WB аккаунтов
-        wb_accounts_query = db.query(WBAccount).filter(WBAccount.user_id == user_id)
-        if wb_account_id:
-            wb_accounts_query = wb_accounts_query.filter(WBAccount.id == wb_account_id)
-        wb_accounts = wb_accounts_query.all()
-        
+
+        # 2. Получение WB аккаунтов через репозиторий
+        wb_accounts = WBRepository.get_accounts_for_user(db, user_id, wb_account_id)
+
         if not wb_accounts:
             logger.warning(f"WB KPI v2: У пользователя {user_id} нет WB аккаунтов")
             return {
