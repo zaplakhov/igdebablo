@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test:unit-smoke": "cd backend && python -m pytest backend/tests/unit -m unit_smoke -q",
     "security:policy": "! grep -R --line-number 'verify=False\\|your-secret-key-change-in-production' backend/app",
     "security:audit": "npm audit --omit=dev"
   },

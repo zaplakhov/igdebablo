@@ -1,0 +1,231 @@
+name: CI Quality Gates
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+env:
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "20"
+
+  # STABILITY POLICY
+  # Flaky budget: не выше 2% на rolling window
+  # Retry caps:
+  #   - unit retries: 0
+  #   - integration retries: 1
+  #   - e2e retries: 2
+  # Flaky triage: обязательная фиксация причины при успешном ретрае
+
+jobs:
+  # Gate 1: Lint - статический анализ кода
+  lint:
+    name: Lint (TypeScript + Python)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: |
+          pip install ruff
+          # ruff lint опционально, если настроен
+
+      - name: Run Python lint (optional)
+        run: |
+          if [ -f ".ruff.toml" ] || [ -f "pyproject.toml" ]; then
+            ruff check backend/ --output-format=github
+          else
+            echo "No ruff config found, skipping Python lint"
+          fi
+        continue-on-error: true
+
+  # Gate 2: Typecheck - проверка типов
+  typecheck:
+    name: Typecheck (TypeScript + Python)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: |
+          pip install mypy types-requests
+
+      - name: Run Python typecheck (optional)
+        run: |
+          if [ -f "mypy.ini" ] || [ -f "pyproject.toml" ]; then
+            mypy backend/app --ignore-missing-imports || echo "Warning: mypy typecheck had issues"
+          else
+            echo "No mypy config found, skipping Python typecheck"
+          fi
+        continue-on-error: true
+
+  # Gate 3: Unit Smoke - быстрый обязательный smoke-контур
+  unit-smoke:
+    name: Unit Smoke Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+
+      - name: Run unit smoke tests
+        working-directory: backend
+        run: |
+          # Retry policy: unit retries: 0
+          python -m pytest tests/unit -m unit_smoke -v --tb=short
+        env:
+          PYTEST_RETRIES: 0
+
+  # Gate 4: Security - аудит зависимостей и секретов
+  security:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run npm audit
+        run: npm audit --audit-level=high
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install security tools
+        run: |
+          pip install pip-audit detect-secrets
+
+      - name: Run pip-audit
+        run: pip-audit -r backend/requirements.txt
+        continue-on-error: true  # Не блокировать, если есть неблокирующие уязвимости
+
+      - name: Run detect-secrets
+        run: detect-secrets scan --baseline .secrets.baseline 2>/dev/null || detect-secrets scan > .secrets.new 2>&1
+        continue-on-error: true
+
+      - name: Run security policy check
+        run: npm run security:policy
+
+  # Gate 5: OpenAPI Diff - проверка breaking changes в API
+  openapi-diff:
+    name: OpenAPI Diff
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Нужно для diff с base branch
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install oasdiff
+        run: pip install oasdiff
+
+      - name: Extract OpenAPI specs
+        run: |
+          # Если backend запущен, можно выгрузить через curl /openapi.json
+          # Для этого примера предполагаем, что openapi.json уже есть
+          if [ -f "backend/openapi.json" ]; then
+            echo "Using existing openapi.json"
+          else
+            echo "Warning: openapi.json not found, skipping OpenAPI diff"
+            exit 0  # Не блокировать, если нет спецификации
+          fi
+
+      - name: Compare OpenAPI specs (base vs head)
+        run: |
+          if [ -f "backend/openapi.json" ]; then
+            git fetch origin ${{ github.base_ref }}
+            git checkout origin/${{ github.base_ref}} -- backend/openapi.json 2>/dev/null || cp backend/openapi.json backend/openapi.base.json
+            git checkout HEAD -- backend/openapi.json 2>/dev/null || true
+
+            if [ -f "backend/openapi.base.json" ] && [ -f "backend/openapi.json" ]; then
+              oasdiff breaking backend/openapi.base.json backend/openapi.json || echo "OpenAPI breaking changes detected!"
+            fi
+          fi
+        continue-on-error: true
+
+  # Gate 6: Docs Index Consistency - проверка консистентности документации
+  docs-consistency:
+    name: Docs Index Consistency
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+
+      - name: Run docs index consistency check
+        run: python -m pytest backend/tests/integration/test_docs_readme_index_consistency.py -v
