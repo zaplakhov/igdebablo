@@ -45,8 +45,6 @@ tar/
 # Environment files (keep examples)
 .env
 .env.*
-!.env.example
-!.env.docker.example
 
 # IDE
 .vscode/
