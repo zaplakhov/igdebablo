@@ -7,13 +7,14 @@ WORKDIR /app
 
 # Копирование файлов зависимостей
 COPY package.json package-lock.json* ./
-RUN npm ci || (npm install && echo "Install worked but CI failed")
+RUN npm ci --no-audit --no-fund
 
 # Сборка приложения
 FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+RUN mkdir -p public
 
 # Переменные окружения для сборки
 ENV NEXT_TELEMETRY_DISABLED=1
