@@ -376,6 +376,7 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
         chunk_index = 0
         records_imported = 0
+        orders_imported = 0
         current_date = start_date
 
         backoff_delay = BACKOFF_INITIAL
@@ -393,6 +394,28 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
                     db, client, wb_account, current_date, chunk_end, task_id
                 )
                 records_imported += chunk_imported
+
+                # Синхронизируем заказы за тот же чанк, что и продажи.
+                # Это нужно для корректного расчета KPI "Заказано" в дашборде.
+                try:
+                    import asyncio
+                    chunk_orders = asyncio.run(
+                        WBService.sync_orders_data(
+                            db,
+                            wb_account.id,
+                            current_date,
+                            chunk_end,
+                        )
+                    )
+                    orders_imported += chunk_orders
+                    logger.info(
+                        f"[sync_wb_full_history_impl] Заказы за чанк {current_date} - {chunk_end}: {chunk_orders}"
+                    )
+                except Exception as orders_error:
+                    logger.warning(
+                        f"[sync_wb_full_history_impl] Ошибка синхронизации заказов за чанк {current_date} - {chunk_end} (не критично): {orders_error}",
+                        exc_info=True,
+                    )
 
                 backoff_delay = BACKOFF_INITIAL
 
@@ -419,7 +442,9 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
                     raise e
                 return
 
-            current_date = chunk_end
+            # Переходим к следующему дню после текущего чанка,
+            # чтобы не пересекать интервалы и не дублировать записи.
+            current_date = chunk_end + timedelta(days=1)
             chunk_index += 1
 
         # Синхронизация рекламных расходов после синхронизации продаж
@@ -503,7 +528,7 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
         task.status = "completed"
         task.progress = 100
-        task.message = f"Загружено {records_imported} записей"
+        task.message = f"Загружено продаж: {records_imported}, заказов: {orders_imported}"
         task.records_imported = records_imported
         task.completed_at = datetime.now()
 
@@ -582,7 +607,10 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
             # Не прерываем процесс, если применение себестоимости не удалось
 
         db.commit()
-        logger.info(f"Синхронизация успешно завершена для аккаунта {wb_account_id}: {records_imported} записей")
+        logger.info(
+            f"Синхронизация успешно завершена для аккаунта {wb_account_id}: "
+            f"продаж={records_imported}, заказов={orders_imported}"
+        )
 
     except Exception as e:
         logger.error(f"Критическая ошибка при синхронизации аккаунта {wb_account_id}: {e}", exc_info=True)

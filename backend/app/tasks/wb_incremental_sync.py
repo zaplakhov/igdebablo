@@ -136,7 +136,14 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             db, wb_account_id, date_from, date_to
         ))
 
-        logger.info(f"[sync_wb_incremental] Загружено новых записей: {count_new}")
+        # Синхронизируем заказы за тот же период.
+        # Нужно для корректного KPI "Заказано" на дашборде.
+        orders_new = asyncio.run(WBService.sync_orders_data(
+            db, wb_account_id, date_from, date_to
+        ))
+
+        logger.info(f"[sync_wb_incremental] Загружено новых продаж: {count_new}")
+        logger.info(f"[sync_wb_incremental] Загружено новых заказов: {orders_new}")
 
         # Считаем количество записей после обновления
         count_after = db.query(SalesData).filter(
