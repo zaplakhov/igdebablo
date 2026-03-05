@@ -3,7 +3,8 @@
 """
 from datetime import datetime, timedelta
 from typing import Optional
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import InvalidTokenError
 import bcrypt
 from app.config import settings
 
@@ -51,6 +52,5 @@ def decode_access_token(token: str) -> Optional[dict]:
             token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM]
         )
         return payload
-    except JWTError:
+    except InvalidTokenError:
         return None
-

@@ -1,10 +1,9 @@
 """
 Тесты для AuthService
 """
-import pytest
 from app.services.auth_service import AuthService
 from app.schemas.auth import UserRegister
-from datetime import datetime, timedelta
+from app.utils.auth import decode_access_token
 
 
 def test_register_user(db_session):
@@ -59,6 +58,10 @@ def test_create_token_for_user(db_session):
     assert isinstance(token, str)
     assert len(token) > 0
 
+    payload = decode_access_token(token)
+    assert payload is not None
+    assert payload.get("sub") == str(user.id)
+
 
 def test_get_user_by_id(db_session):
     """Тест получения пользователя по ID"""
@@ -74,4 +77,3 @@ def test_get_user_by_id(db_session):
     assert found_user is not None
     assert found_user.id == user.id
     assert found_user.email == user.email
-
