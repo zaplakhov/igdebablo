@@ -87,12 +87,13 @@ export const api = {
     },
 
     async updateProfile(data: {
+      email?: string;
       nickname?: string;
       password?: string;
       telegram_id?: string | null;
       tax_accounting?: string | null;
     }): Promise<User> {
-      return request<User>('/api/auth/update-profile', {
+      return request<User>('/api/auth/me', {
         method: 'PATCH',
         body: JSON.stringify(data),
       });
