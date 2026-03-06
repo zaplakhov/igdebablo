@@ -39,7 +39,7 @@ jobs:
       - name: Dependency audit
         run: |
           pip-audit -r backend/requirements.txt
-          npm audit --omit=dev
+          npx audit-ci --config .audit-ci.jsonc
 
       - name: Policy checks
         run: |
