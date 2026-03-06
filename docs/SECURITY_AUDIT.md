@@ -106,6 +106,67 @@
 - ✅ Логирование: Настроено
 - ✅ Мониторинг: Настроено
 
+## npm Dependency Audit Triage Process
+
+### Severity Policy
+- **Critical**: Всегда блокирует CI, требуется немедленное исправление
+- **High**: Блокирует CI по умолчанию, allowlist возможен с documented owner/ETA
+- **Moderate**: Только предупреждение, не блокирует CI
+- **Low**: Не блокирует и не предупреждает
+
+### Allowlist Management
+
+CVE добавленные в allowlist ОБЯЗАТЕЛЬНО включают:
+1. **Owner/Team**: Ответственный за исправление (например, `@team-ai`, `@team-frontend`)
+2. **ETA**: Планируемая дата исправления (формат `YYYY-MM-DD`)
+3. **Mitigation Strategy**: Меры снижения риска до исправления
+4. **Rationale**: Обоснование, почему обновление невозможно применить немедленно (например, breaking change, зависимость от внешнего ecosystem)
+
+**Процесс добавления CVE в allowlist:**
+1. Выполнить `npm audit --json` для получения полного списка уязвимостей
+2. Определить, является ли CVE транзитивной зависимостью через major upgrade
+3. Создать issue для backlog с описанием mitigations и ETA
+4. Добавить CVE в `.audit-ci.jsonc` в формате `"GHSA-XXXX-XXXX-XXXX|package_name"` (только advisory ID для audit-ci)
+5. Обновить таблицу в `docs/SECURITY_AUDIT.md` со всеми обязательными полями (owner, ETA, mitigation, rationale)
+6. Получить approval от security lead или tech lead
+
+### Weekly Review
+
+Каждую неделю проводится review allowlist:
+- Review всех элементов allowlist
+- Удалить элементы, если ETA истекло или fix доступен
+- Обновить ETA для ongoing items
+- Создать issue для CVE с близким ETA
+- Документировать progress в backlog
+
+### Audit CI Workflow
+
+1. `npx audit-ci --config .audit-ci.jsonc` запускается в CI jobs:
+   - `.github/workflows/ci-quality-gates.yml` - Security Audit job
+   - `.github/workflows/security-baseline.yml` - Dependency audit step
+
+2. Логика выполнения:
+   - Fail на high/critical vulnerabilities не в allowlist
+   - Generate summary report с allowlisted items
+   - Show-not-found: true для отображения всех checked advisories
+
+3. Локальное воспроизведение:
+   ```bash
+   npm run security:audit-ci
+   ```
+
+### Текущий Allowlist Status
+
+| Advisory ID | Package | Owner | ETA | Rationale & Mitigation |
+|-------------|---------|-------|-----|------------------------|
+| GHSA-345p-7cg4-v4c7 | @modelcontextprotocol/sdk | @team-ai | 2026-08-01 | Transitive via genkit ecosystem. Requires major Genkit upgrade. Mitigation: Network isolation, rate limiting, input validation |
+| GHSA-43fc-jf86-j433 | axios | @team-ai | 2026-06-01 | Transitive in genkit/firebase-admin chain. Needs staged migration. Mitigation: Backend proxy, CORS restrictions, timeout limits |
+| GHSA-43p4-m455-4f4j | @trpc/server | @team-ai | 2026-07-01 | High severity in genkit ecosystem. Requires coordinated major upgrade. Mitigation: JWT auth, rate limiting, Zod validation |
+| GHSA-8r9q-7v3j-jr4g | @modelcontextprotocol/sdk | @team-ai | 2026-08-01 | Additional high in genkit MCP SDK. Part of transitive chain. Mitigation: Network isolation, rate limiting |
+| GHSA-w48q-cv73-mx4w | @modelcontextprotocol/sdk | @team-ai | 2026-08-01 | Additional high in genkit MCP SDK. Part of transitive chain. Mitigation: Network isolation, rate limiting |
+
+---
+
 ## Заключение
 
 Код имеет хорошую базовую защиту от основных уязвимостей. Найденные проблемы были исправлены. Основные рекомендации касаются улучшения архитектуры безопасности (httpOnly cookies) и дополнительных мер защиты (CSRF, security headers).
