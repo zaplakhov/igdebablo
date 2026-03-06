@@ -19,6 +19,7 @@
 ### Governance
 - **[API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md)** — Политика каноничного API-контракта (OpenAPI SSOT)
 - **[API_BREAKING_CHANGES_POLICY.md](API_BREAKING_CHANGES_POLICY.md)** — Политика breaking changes и deprecation
+- **[API_CONTRACTS.md](API_CONTRACTS.md)** — Управление API контрактами (OpenAPI Diff)
 - **[ARCHITECTURE_BOUNDARIES.md](ARCHITECTURE_BOUNDARIES.md)** — Границы слоев API/Service/Repository
 
 ### API
