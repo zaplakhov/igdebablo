@@ -60,13 +60,11 @@ async def trigger_incremental_sync(
 ):
     """Триггер инкрементного обновления данных"""
     from app.tasks.wb_incremental_sync import sync_wb_incremental
+    from app.repositories.wb_repository import WBRepository
 
     accounts_to_sync = []
     if wb_account_id:
-        account = db.query(WBAccount).filter(
-            WBAccount.id == wb_account_id,
-            WBAccount.user_id == current_user.id
-        ).first()
+        account = WBRepository.get_account_for_user(db, current_user.id, wb_account_id)
         if not account:
             from fastapi import HTTPException, status
             raise HTTPException(
@@ -75,21 +73,13 @@ async def trigger_incremental_sync(
             )
         accounts_to_sync.append(account)
     else:
-        accounts_to_sync = db.query(WBAccount).filter(
-            WBAccount.user_id == current_user.id
-        ).all()
+        accounts_to_sync = WBRepository.get_accounts_for_user(db, current_user.id)
 
     tasks = []
     for account in accounts_to_sync:
-        sync_task = SyncTask(
-            user_id=current_user.id,
-            wb_account_id=account.id,
-            task_type="incremental",
-            status="pending",
+        sync_task = WBRepository.create_sync_task(
+            db, current_user.id, account.id, "incremental"
         )
-        db.add(sync_task)
-        db.commit()
-        db.refresh(sync_task)
 
         try:
             sync_wb_incremental.delay(sync_task.id, account.id, date_from)

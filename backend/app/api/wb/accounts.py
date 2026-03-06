@@ -29,21 +29,15 @@ async def create_wb_account_with_sync(
 ):
     """Создание аккаунта Wildberries с автоматической полной синхронизацией"""
     from app.tasks.wb_history_sync import sync_wb_full_history
+    from app.repositories.wb_repository import WBRepository
 
     wb_account = await WBService.create_account(
         db, current_user.id, account_data.api_key, account_data.seller_id
     )
 
-    sync_task = SyncTask(
-        user_id=current_user.id,
-        wb_account_id=wb_account.id,
-        task_type="full_history",
-        status="pending",
-        date_from=account_data.date_from,
+    sync_task = WBRepository.create_sync_task(
+        db, current_user.id, wb_account.id, "full_history"
     )
-    db.add(sync_task)
-    db.commit()
-    db.refresh(sync_task)
 
     try:
         date_from_str = account_data.date_from.isoformat() if account_data.date_from else None
@@ -65,10 +59,8 @@ async def get_wb_accounts(
     db: Session = Depends(get_db),
 ):
     """Получение списка подключенных аккаунтов WB"""
-    accounts = db.query(WBAccount).filter(
-        WBAccount.user_id == current_user.id
-    ).all()
-    return accounts
+    from app.repositories.wb_repository import WBRepository
+    return WBRepository.get_accounts_for_user(db, current_user.id)
 
 
 @router.delete("/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)

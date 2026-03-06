@@ -95,56 +95,7 @@ async def update_profile(
     db: Session = Depends(get_db)
 ):
     """Обновление профиля текущего пользователя"""
-    if profile_update.email is not None:
-        # Проверяем, не занят ли email другим пользователем
-        existing_user = db.query(User).filter(
-            User.email == profile_update.email,
-            User.id != current_user.id
-        ).first()
-        if existing_user:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email уже используется другим пользователем"
-            )
-        current_user.email = profile_update.email
-    
-    if profile_update.nickname is not None:
-        current_user.nickname = profile_update.nickname
-    
-    if profile_update.tax_accounting is not None:
-        # Проверяем, что значение из допустимых вариантов
-        valid_values = ['none', 'simplified_6_no_vat', 'simplified_6_vat_22', 'general_vat_22']
-        if profile_update.tax_accounting not in valid_values:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Недопустимое значение налогового учета. Допустимые значения: {', '.join(valid_values)}"
-            )
-        current_user.tax_accounting = profile_update.tax_accounting
-    
-    if profile_update.telegram_id is not None:
-        # Проверяем, не занят ли telegram_id другим пользователем
-        existing_user = db.query(User).filter(
-            User.telegram_id == profile_update.telegram_id,
-            User.id != current_user.id
-        ).first()
-        if existing_user:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Telegram ID уже используется другим пользователем"
-            )
-        current_user.telegram_id = profile_update.telegram_id
-    
-    if profile_update.password is not None:
-        if len(profile_update.password) < 6:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Пароль должен содержать минимум 6 символов"
-            )
-        current_user.password_hash = get_password_hash(profile_update.password)
-    
-    db.commit()
-    db.refresh(current_user)
-    return current_user
+    return AuthService.update_profile(db, current_user, profile_update)
 
 
 @router.post("/complete-onboarding", response_model=UserResponse)
@@ -153,8 +104,5 @@ async def complete_onboarding(
     db: Session = Depends(get_db)
 ):
     """Завершение онбординга пользователя"""
-    current_user.onboarding_completed = True
-    db.commit()
-    db.refresh(current_user)
-    return current_user
+    return AuthService.complete_onboarding(db, current_user)
 

@@ -7,75 +7,16 @@ from typing import List
 import csv
 import io
 import re
+from decimal import Decimal
+
 from app.database import get_db
 from app.models.user import User
 from app.models.cost_price import CostPrice
-from app.models.sales_data import SalesData
 from app.schemas.cost_price import CostPriceCreate, CostPriceBulkCreate, CostPriceResponse
 from app.api.dependencies import get_current_active_user
-from app.utils.wb_parser import normalize_sales_data
-from decimal import Decimal
+from app.services.cost_price_service import CostPriceService
 
 router = APIRouter()
-
-
-def update_sales_data_with_cost_price(db: Session, user_id: int, sku: str, cost_price: Decimal) -> int:
-    """
-    Обновляет существующие записи о продажах с новой себестоимостью
-    
-    Args:
-        db: Сессия БД
-        user_id: ID пользователя
-        sku: SKU товара (может быть nm_id или supplierArticle)
-        cost_price: Новая себестоимость
-        
-    Returns:
-        Количество обновленных записей
-    """
-    # Ищем продажи по nm_id (если sku - это nm_id) или по sku (если это supplierArticle)
-    # Проверяем, является ли sku числом (nm_id)
-    is_nm_id = False
-    try:
-        int(sku)
-        is_nm_id = True
-    except ValueError:
-        pass
-    
-    if is_nm_id:
-        # Ищем по nm_id
-        sales_to_update = db.query(SalesData).filter(
-            SalesData.user_id == user_id,
-            SalesData.nm_id == sku
-        ).all()
-    else:
-        # Ищем по sku (supplierArticle)
-        sales_to_update = db.query(SalesData).filter(
-            SalesData.user_id == user_id,
-            SalesData.sku == sku
-        ).all()
-    
-    # Обновляем каждую запись о продаже
-    updated_count = 0
-    for sale in sales_to_update:
-        sale.cost_price = cost_price
-        # Пересчитываем прибыль, ROI и маржу
-        if cost_price:
-            quantity = abs(sale.quantity)
-            total_cost = cost_price * quantity
-            total_revenue = sale.price * quantity
-            profit = total_revenue - total_cost - sale.commission - sale.logistics
-            sale.profit = profit
-            if total_cost > 0:
-                sale.roi = (profit / total_cost) * 100
-            if total_revenue > 0:
-                sale.margin = (profit / total_revenue) * 100
-            updated_count += 1
-        else:
-            sale.profit = None
-            sale.roi = None
-            sale.margin = None
-    
-    return updated_count
 
 
 @router.post("/", response_model=CostPriceResponse, status_code=status.HTTP_201_CREATED)
@@ -85,30 +26,12 @@ async def create_cost_price(
     db: Session = Depends(get_db)
 ):
     """Создание или обновление себестоимости товара"""
-    existing = db.query(CostPrice).filter(
-        CostPrice.user_id == current_user.id,
-        CostPrice.sku == cost_price_data.sku
-    ).first()
-
-    if existing:
-        existing.cost_price = cost_price_data.cost_price
-        # Обновляем существующие продажи с новой себестоимостью
-        update_sales_data_with_cost_price(
-            db, current_user.id, cost_price_data.sku, Decimal(str(cost_price_data.cost_price))
-        )
-        db.commit()
-        db.refresh(existing)
-        return existing
-    else:
-        new_cost_price = CostPrice(
-            user_id=current_user.id,
-            sku=cost_price_data.sku,
-            cost_price=cost_price_data.cost_price
-        )
-        db.add(new_cost_price)
-        db.commit()
-        db.refresh(new_cost_price)
-        return new_cost_price
+    return CostPriceService.create_or_update_cost_price(
+        db,
+        current_user.id,
+        cost_price_data.sku,
+        Decimal(str(cost_price_data.cost_price))
+    )
 
 
 @router.post("/bulk", response_model=List[CostPriceResponse], status_code=status.HTTP_201_CREATED)
@@ -119,33 +42,16 @@ async def bulk_create_cost_prices(
 ):
     """Массовое создание/обновление себестоимости"""
     results = []
-    
+
     for item in cost_prices.items:
-        existing = db.query(CostPrice).filter(
-            CostPrice.user_id == current_user.id,
-            CostPrice.sku == item.sku
-        ).first()
+        cost_price_obj = CostPriceService.create_or_update_cost_price(
+            db,
+            current_user.id,
+            item.sku,
+            Decimal(str(item.cost_price))
+        )
+        results.append(cost_price_obj)
 
-        if existing:
-            existing.cost_price = item.cost_price
-            # Обновляем существующие продажи с новой себестоимостью
-            update_sales_data_with_cost_price(
-                db, current_user.id, item.sku, Decimal(str(item.cost_price))
-            )
-            results.append(existing)
-        else:
-            new_cost_price = CostPrice(
-                user_id=current_user.id,
-                sku=item.sku,
-                cost_price=item.cost_price
-            )
-            db.add(new_cost_price)
-            results.append(new_cost_price)
-
-    db.commit()
-    for item in results:
-        db.refresh(item)
-    
     return results
 
 
@@ -223,26 +129,11 @@ async def upload_cost_prices_csv(
                 
                 cost_price = float(cost_price_clean)
 
-                existing = db.query(CostPrice).filter(
-                    CostPrice.user_id == current_user.id,
-                    CostPrice.sku == sku
-                ).first()
-
-                if existing:
-                    existing.cost_price = cost_price
-                    # Обновляем существующие продажи с новой себестоимостью
-                    update_sales_data_with_cost_price(
-                        db, current_user.id, sku, Decimal(str(cost_price))
-                    )
-                    results.append(existing)
-                else:
-                    new_cost_price = CostPrice(
-                        user_id=current_user.id,
-                        sku=sku,
-                        cost_price=cost_price
-                    )
-                    db.add(new_cost_price)
-                    results.append(new_cost_price)
+                # Используем сервис для создания или обновления себестоимости
+                cost_price_obj = CostPriceService.create_or_update_cost_price(
+                    db, current_user.id, sku, Decimal(str(cost_price))
+                )
+                results.append(cost_price_obj)
 
             except ValueError:
                 errors.append(f"Строка {row_num}: неверный формат цены")
@@ -252,14 +143,14 @@ async def upload_cost_prices_csv(
         db.commit()
         for item in results:
             db.refresh(item)
-        
+
         # Обновляем существующие продажи с новой себестоимостью
         # Это нужно для случаев, когда себестоимость загружена после синхронизации продаж
         for item in results:
-            update_sales_data_with_cost_price(
+            CostPriceService._update_sales_data_with_cost_price(
                 db, current_user.id, item.sku, Decimal(str(item.cost_price))
             )
-        
+
         db.commit()
 
         if errors:
@@ -294,10 +185,7 @@ async def get_cost_prices(
     db: Session = Depends(get_db)
 ):
     """Получение списка себестоимости"""
-    cost_prices = db.query(CostPrice).filter(
-        CostPrice.user_id == current_user.id
-    ).all()
-    return cost_prices
+    return CostPriceService.get_all_cost_prices(db, current_user.id)
 
 
 @router.get("/last-upload-date", response_model=dict)
@@ -306,22 +194,7 @@ async def get_last_upload_date(
     db: Session = Depends(get_db)
 ):
     """Получение даты последней загрузки себестоимости"""
-    from sqlalchemy import func
-    
-    last_upload = db.query(func.max(CostPrice.updated_at)).filter(
-        CostPrice.user_id == current_user.id
-    ).scalar()
-    
-    if last_upload:
-        return {
-            "last_upload": last_upload.isoformat(),
-            "has_data": True
-        }
-    else:
-        return {
-            "last_upload": None,
-            "has_data": False
-        }
+    return CostPriceService.get_last_upload_date(db, current_user.id)
 
 
 @router.post("/recalculate-sales", status_code=status.HTTP_200_OK)
@@ -333,26 +206,7 @@ async def recalculate_sales_with_cost_prices(
     Пересчет себестоимости для всех существующих продаж
     Используется для обновления продаж, которые были синхронизированы до загрузки себестоимости
     """
-    # Получаем все себестоимости пользователя
-    cost_prices = db.query(CostPrice).filter(
-        CostPrice.user_id == current_user.id
-    ).all()
-    
-    updated_count = 0
-    
-    for cp in cost_prices:
-        count = update_sales_data_with_cost_price(
-            db, current_user.id, cp.sku, cp.cost_price
-        )
-        updated_count += count
-    
-    db.commit()
-    
-    return {
-        "message": "Пересчет завершен",
-        "updated_sales": updated_count,
-        "cost_prices_processed": len(cost_prices)
-    }
+    return CostPriceService.recalculate_all_sales(db, current_user.id)
 
 
 @router.get("/{sku}", response_model=CostPriceResponse)
@@ -362,10 +216,7 @@ async def get_cost_price(
     db: Session = Depends(get_db)
 ):
     """Получение себестоимости по SKU"""
-    cost_price = db.query(CostPrice).filter(
-        CostPrice.user_id == current_user.id,
-        CostPrice.sku == sku
-    ).first()
+    cost_price = CostPriceService.get_cost_price(db, current_user.id, sku)
 
     if not cost_price:
         raise HTTPException(
@@ -376,37 +227,6 @@ async def get_cost_price(
     return cost_price
 
 
-@router.post("/recalculate-sales", status_code=status.HTTP_200_OK)
-async def recalculate_sales_with_cost_prices(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """
-    Пересчет себестоимости для всех существующих продаж
-    Используется для обновления продаж, которые были синхронизированы до загрузки себестоимости
-    """
-    # Получаем все себестоимости пользователя
-    cost_prices = db.query(CostPrice).filter(
-        CostPrice.user_id == current_user.id
-    ).all()
-    
-    updated_count = 0
-    
-    for cp in cost_prices:
-        count = update_sales_data_with_cost_price(
-            db, current_user.id, cp.sku, cp.cost_price
-        )
-        updated_count += count
-    
-    db.commit()
-    
-    return {
-        "message": "Пересчет завершен",
-        "updated_sales": updated_count,
-        "cost_prices_processed": len(cost_prices)
-    }
-
-
 @router.delete("/{sku}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_cost_price(
     sku: str,
@@ -414,18 +234,13 @@ async def delete_cost_price(
     db: Session = Depends(get_db)
 ):
     """Удаление себестоимости"""
-    cost_price = db.query(CostPrice).filter(
-        CostPrice.user_id == current_user.id,
-        CostPrice.sku == sku
-    ).first()
+    deleted = CostPriceService.delete_cost_price(db, current_user.id, sku)
 
-    if not cost_price:
+    if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Себестоимость не найдена"
         )
 
-    db.delete(cost_price)
-    db.commit()
     return None
 
