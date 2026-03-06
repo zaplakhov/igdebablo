@@ -1,5 +1,5 @@
 """
-Celery задача для инкрементного обновления данных Wildberries
+Celery задача для инкрементного обновления данных Wildberries с идемпотентностью
 """
 from celery import shared_task
 from datetime import date, datetime, timedelta
@@ -14,9 +14,21 @@ from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.services.wb_service import WBService
 from app.services.advertising_sync_service import AdvertisingSyncService
+from app.services.idempotency_store import IdempotencyStore
+from app.services.distributed_lock import DistributedLock
+from app.utils.cache import get_cache_client
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
+
+
+def get_distributed_lock() -> DistributedLock:
+    """Получение distributed lock с Redis"""
+    redis_client = get_cache_client()
+    if redis_client:
+        return DistributedLock(redis_client)
+    logger.warning("Redis клиент не доступен, distributed lock будет отключен")
+    return None
 
 
 # def get_sync_db() -> Session:  <-- Удаляем, так как используем SessionLocal напрямую
@@ -87,7 +99,7 @@ def check_corrections_for_all_accounts(days_back: int = 7):
 @shared_task
 def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None):
     """
-    Инкрементное обновление данных за период
+    Инкрементное обновление данных за период с идемпотентностью
 
     Загружает только новые записи, которых нет в БД (по srid)
 
@@ -99,6 +111,10 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
     logger.info(f"[sync_wb_incremental] Начало инкрементного обновления для аккаунта {wb_account_id}")
 
     db = SessionLocal()
+    lock = get_distributed_lock()
+    lock_token = None
+    idempotency_record = None
+
     try:
         # Получаем аккаунт
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
@@ -124,6 +140,46 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
         date_to = date.today()
 
         logger.info(f"[sync_wb_incremental] Период обновления: {date_from} - {date_to}")
+
+        # Проверка идемпотентности
+        task_type = "incremental"
+        is_duplicate, existing_record = IdempotencyStore.check_duplicate_operation(
+            db, task_type, wb_account_id, date_from, date_to
+        )
+
+        if is_duplicate:
+            if existing_record.status == "completed":
+                logger.info(f"[sync_wb_incremental] Операция уже выполнена (идемпотентность)")
+                return
+            elif existing_record.status == "in_progress":
+                logger.info(f"[sync_wb_incremental] Операция уже выполняется другим процессом")
+                return
+
+        # Создаем запись идемпотентности
+        idempotency_record, is_new = IdempotencyStore.get_or_create_record(
+            db, task_type, wb_account_id, date_from, date_to
+        )
+
+        if not is_new and idempotency_record.status == "completed":
+            logger.info(f"[sync_wb_incremental] Операция пропущена (идемпотентность)")
+            return
+
+        # Получаем distributed lock
+        lock_key = f"incremental:{wb_account_id}:{date_from}:{date_to}"
+        if lock:
+            try:
+                lock_token = lock.acquire(
+                    lock_key=lock_key,
+                    ttl=1800,  # 30 минут
+                    timeout=30,  # Ждем до 30 секунд
+                    retry_delay=1
+                )
+                if not lock_token:
+                    logger.warning(f"[sync_wb_incremental] Не удалось получить блокировку")
+                    return
+                logger.info(f"[sync_wb_incremental] Блокировка получена")
+            except Exception as e:
+                logger.warning(f"[sync_wb_incremental] Ошибка при получении блокировки: {e}")
 
         # Считаем количество записей до обновления
         count_before = db.query(SalesData).filter(
@@ -300,13 +356,41 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
         except Exception as e:
             logger.warning(f"[sync_wb_incremental] Ошибка инвалидации кэша (не критично): {e}")
 
+        # Обновляем запись идемпотентности
+        IdempotencyStore.update_record_status(
+            db, idempotency_record.idempotency_key,
+            "completed",
+            {
+                "records_imported": count_new,
+                "orders_imported": orders_new
+            },
+            count_new + orders_new,
+            count_new
+        )
+
         logger.info(f"[sync_wb_incremental] Инкрементное обновление завершено успешно")
 
     except Exception as e:
         logger.error(f"[sync_wb_incremental] Ошибка при инкрементном обновлении: {e}", exc_info=True)
         db.rollback()
+
+        # Обновляем запись идемпотентности при ошибке
+        if idempotency_record:
+            IdempotencyStore.update_record_status(
+                db, idempotency_record.idempotency_key,
+                "failed",
+                error_message=str(e)
+            )
         raise
     finally:
+        # Освобождаем блокировку
+        if lock and lock_token:
+            try:
+                lock.release(lock_key, lock_token)
+                logger.info(f"[sync_wb_incremental] Блокировка освобождена")
+            except Exception as e:
+                logger.warning(f"[sync_wb_incremental] Ошибка при освобождении блокировки: {e}")
+
         db.close()
 
 

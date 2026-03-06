@@ -1,5 +1,5 @@
 """
-Celery задача для периодической синхронизации Wildberries
+Celery задача для периодической синхронизации Wildberries с идемпотентностью
 """
 from celery import shared_task
 from datetime import date, datetime
@@ -12,10 +12,22 @@ from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.services.wb_service import WBService
+from app.services.idempotency_store import IdempotencyStore
+from app.services.distributed_lock import DistributedLock
+from app.utils.cache import get_cache_client
 from app.utils.timezone import app_now
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
+
+
+def get_distributed_lock() -> DistributedLock:
+    """Получение distributed lock с Redis"""
+    redis_client = get_cache_client()
+    if redis_client:
+        return DistributedLock(redis_client)
+    logger.warning("Redis клиент не доступен, distributed lock будет отключен")
+    return None
 
 
 def get_sync_db() -> Session:
@@ -26,7 +38,7 @@ def get_sync_db() -> Session:
 @shared_task
 def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: date):
     """
-    Синхронизация данных за конкретный период
+    Синхронизация данных за конкретный период с идемпотентностью
 
     Args:
         task_id: ID задачи синхронизации
@@ -37,7 +49,50 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
     logger.info(f"[sync_wb_period] Начало синхронизации периода {date_from} - {date_to}")
 
     db = get_sync_db()
+    lock = get_distributed_lock()
+    lock_token = None
+    idempotency_record = None
+
     try:
+        # Проверка идемпотентности
+        task_type = "period"
+        is_duplicate, existing_record = IdempotencyStore.check_duplicate_operation(
+            db, task_type, wb_account_id, date_from, date_to
+        )
+
+        if is_duplicate:
+            if existing_record.status == "completed":
+                logger.info(f"[sync_wb_period] Операция уже выполнена (идемпотентность)")
+                return
+            elif existing_record.status == "in_progress":
+                logger.info(f"[sync_wb_period] Операция уже выполняется другим процессом")
+                return
+
+        # Создаем запись идемпотентности
+        idempotency_record, is_new = IdempotencyStore.get_or_create_record(
+            db, task_type, wb_account_id, date_from, date_to
+        )
+
+        if not is_new and idempotency_record.status == "completed":
+            logger.info(f"[sync_wb_period] Операция пропущена (идемпотентность)")
+            return
+
+        # Получаем distributed lock
+        lock_key = f"period:{wb_account_id}:{date_from}:{date_to}"
+        if lock:
+            try:
+                lock_token = lock.acquire(
+                    lock_key=lock_key,
+                    ttl=1800,  # 30 минут
+                    timeout=30,
+                    retry_delay=1
+                )
+                if not lock_token:
+                    logger.warning(f"[sync_wb_period] Не удалось получить блокировку")
+                    return
+                logger.info(f"[sync_wb_period] Блокировка получена")
+            except Exception as e:
+                logger.warning(f"[sync_wb_period] Ошибка при получении блокировки: {e}")
         # Синхронизируем данные
         count = asyncio.run(WBService.sync_sales_data(
             db, wb_account_id, date_from, date_to
@@ -120,9 +175,36 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             logger.warning(f"[sync_wb_period] Ошибка при применении себестоимости (не критично): {e}", exc_info=True)
             # Не прерываем процесс, если применение себестоимости не удалось
 
+        # Обновляем запись идемпотентности
+        IdempotencyStore.update_record_status(
+            db, idempotency_record.idempotency_key,
+            "completed",
+            {
+                "records_imported": count
+            },
+            count,
+            count
+        )
+
     except Exception as e:
         logger.error(f"[sync_wb_period] Ошибка при синхронизации: {e}", exc_info=True)
         db.rollback()
+
+        # Обновляем запись идемпотентности при ошибке
+        if idempotency_record:
+            IdempotencyStore.update_record_status(
+                db, idempotency_record.idempotency_key,
+                "failed",
+                error_message=str(e)
+            )
         raise
     finally:
+        # Освобождаем блокировку
+        if lock and lock_token:
+            try:
+                lock.release(lock_key, lock_token)
+                logger.info(f"[sync_wb_period] Блокировка освобождена")
+            except Exception as e:
+                logger.warning(f"[sync_wb_period] Ошибка при освобождении блокировки: {e}")
+
         db.close()
