@@ -386,8 +386,48 @@ chmod +x check-services.sh
  3. **Войдите в систему:** `POST /api/auth/login`
  4. **Подключите аккаунт Wildberries:** `POST /api/wb/accounts`
  5. **Откройте фронтенд:** http://localhost:9002
- 
- ## Классификация операций Wildberries
+
+## Тестирование
+
+### Запуск тестов
+
+```bash
+# Переход в директорию backend
+cd backend
+
+# Запуск всех unit тестов
+python -m pytest tests/unit -v
+
+# Запуск smoke тестов
+python -m pytest tests/unit -m unit_smoke -v
+
+# Запуск конкретного теста
+python -m pytest tests/unit/test_config.py::test_test_env_bootstrap_order -v
+```
+
+### Тестовые переменные окружения
+
+Для запуска тестов требуются следующие обязательные переменные окружения:
+
+**Минимальный набор для тестов:**
+```bash
+# JWT секрет для тестов (только для CI и локального тестирования, НЕ для production!)
+JWT_SECRET=test-secret-for-ci-only-do-not-use-in-production
+
+# Ключ шифрования для тестов
+ENCRYPTION_KEY=test-encryption-key-32-bytes-long==
+```
+
+**Обратите внимание:**
+- Эти значения **НЕ предназначены** для production окружения
+- В CI переменные устанавливаются автоматически в `.github/workflows/ci-quality-gates.yml`
+- Для локального тестирования переменные устанавливать не нужно - они задаются автоматически в `backend/tests/conftest.py`
+- Bootstrap механизм в `conftest.py` гарантирует, что тестовые env vars установлены ДО импорта модулей приложения
+
+**Запуск тестов в CI без явных env vars:**
+Тесты запускаются автоматически в GitHub Actions. Если вам нужно запустить тесты в локальном окружении без настроенных env vars, просто запустите pytest - bootstrap в `conftest.py` установит необходимые тестовые значения автоматически.
+
+## Классификация операций Wildberries
 
  Система автоматически классифицирует все операции от Wildberries в 19 типов:
  - `sale` (Продажа) - ~17.9%

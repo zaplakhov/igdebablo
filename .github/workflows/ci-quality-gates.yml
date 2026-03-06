@@ -124,6 +124,10 @@ jobs:
           python -m pytest tests/unit -m unit_smoke -v --tb=short
         env:
           PYTEST_RETRIES: 0
+          # Test environment bootstrap - обязательные secret-ы для тестов
+          # Эти значения используются только в CI для тестов, не в production
+          JWT_SECRET: test-secret-for-ci-only-do-not-use-in-production
+          ENCRYPTION_KEY: test-encryption-key-32-bytes-long==
 
   # Gate 4: Security - аудит зависимостей и секретов
   security:
@@ -228,4 +232,9 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run docs index consistency check
-        run: python -m pytest backend/tests/integration/test_docs_readme_index_consistency.py -v
+        working-directory: backend
+        run: python -m pytest tests/integration/test_docs_readme_index_consistency.py -v
+        env:
+          # Test environment bootstrap - обязательные secret-ы для тестов
+          JWT_SECRET: test-secret-for-ci-only-do-not-use-in-production
+          ENCRYPTION_KEY: test-encryption-key-32-bytes-long==
