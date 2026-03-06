@@ -1,3 +1,12 @@
+# === TEST BOOTSTRAP START ===
+# Устанавливаем тестовые env vars ДО любого импорта из app.*
+import os
+
+# Обязательные тестовые значения для обязательных production secret-ов
+os.environ.setdefault("JWT_SECRET", "test-secret-for-ci-only-do-not-use-in-production")
+os.environ.setdefault("ENCRYPTION_KEY", "test-encryption-key-32-bytes-long==")
+# === TEST BOOTSTRAP END ===
+
 """
 Конфигурация pytest для тестов
 """
@@ -8,7 +17,6 @@ from fastapi.testclient import TestClient
 from app.database import Base, get_db
 from app.main import app
 from app.config import settings
-import os
 
 # Используем тестовую БД
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql://deniszaplakhov@localhost:5432/igdebablo_test")
