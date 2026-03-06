@@ -146,11 +146,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install audit-ci
-        run: npm install -g audit-ci
-
       - name: Run npm audit with policy
-        run: audit-ci --config .audit-ci.jsonc
+        run: npm run security:audit-ci
         continue-on-error: false
 
       - name: Setup Python
