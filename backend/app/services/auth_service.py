@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from app.models.user import User
 from app.schemas.auth import UserRegister, UserResponse
+from app.schemas.user import ProfileUpdate
 from app.utils.auth import verify_password, get_password_hash, create_access_token
 from datetime import timedelta
 from app.config import settings
@@ -74,4 +75,85 @@ class AuthService:
     def get_user_by_email(db: Session, email: str) -> Optional[User]:
         """Получение пользователя по email"""
         return db.query(User).filter(User.email == email).first()
+
+    @staticmethod
+    def update_profile(db: Session, user: User, profile_update: ProfileUpdate) -> User:
+        """
+        Обновление профиля пользователя
+
+        Args:
+            db: Сессия БД
+            user: Объект пользователя
+            profile_update: Данные для обновления
+
+        Returns:
+            Обновленный объект пользователя
+        """
+        if profile_update.email is not None:
+            # Проверяем, не занят ли email другим пользователем
+            existing_user = db.query(User).filter(
+                User.email == profile_update.email,
+                User.id != user.id
+            ).first()
+            if existing_user:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Email уже используется другим пользователем"
+                )
+            user.email = profile_update.email
+
+        if profile_update.nickname is not None:
+            user.nickname = profile_update.nickname
+
+        if profile_update.tax_accounting is not None:
+            # Проверяем, что значение из допустимых вариантов
+            valid_values = ['none', 'simplified_6_no_vat', 'simplified_6_vat_22', 'general_vat_22']
+            if profile_update.tax_accounting not in valid_values:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Недопустимое значение налогового учета. Допустимые значения: {', '.join(valid_values)}"
+                )
+            user.tax_accounting = profile_update.tax_accounting
+
+        if profile_update.telegram_id is not None:
+            # Проверяем, не занят ли telegram_id другим пользователем
+            existing_user = db.query(User).filter(
+                User.telegram_id == profile_update.telegram_id,
+                User.id != user.id
+            ).first()
+            if existing_user:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Telegram ID уже используется другим пользователем"
+                )
+            user.telegram_id = profile_update.telegram_id
+
+        if profile_update.password is not None:
+            if len(profile_update.password) < 6:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Пароль должен содержать минимум 6 символов"
+                )
+            user.password_hash = get_password_hash(profile_update.password)
+
+        db.commit()
+        db.refresh(user)
+        return user
+
+    @staticmethod
+    def complete_onboarding(db: Session, user: User) -> User:
+        """
+        Завершение онбординга пользователя
+
+        Args:
+            db: Сессия БД
+            user: Объект пользователя
+
+        Returns:
+            Обновленный объект пользователя
+        """
+        user.onboarding_completed = True
+        db.commit()
+        db.refresh(user)
+        return user
 

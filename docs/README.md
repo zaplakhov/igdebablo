@@ -15,6 +15,7 @@
 ### Архитектура
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — Архитектура системы
 - **[WB_CLASSIFICATION.md](WB_CLASSIFICATION.md)** — Классификация операций Wildberries
+- **[FEATURE_FLAGS_ROLLOUT.md](FEATURE_FLAGS_ROLLOUT.md)** — Rollout playbook для feature flags (TECH-005)
 
 ### Governance
 - **[API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md)** — Политика каноничного API-контракта (OpenAPI SSOT)

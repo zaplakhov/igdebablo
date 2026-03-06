@@ -145,6 +145,7 @@ API для управления данными Wildberries маркетплей�
         {"name": "telegram", "description": "Telegram интеграция"},
         {"name": "subscriptions", "description": "Подписки"},
         {"name": "cron", "description": "Фоновые задачи"},
+        {"name": "Feature Flags (Admin)", "description": "Управление feature flags (только admin)"},
     ],
     docs_url="/docs",
     redoc_url="/redoc",
@@ -285,7 +286,7 @@ async def system_status():
 
 
 # Импорт роутов
-from app.api import auth, wb, users, cost_prices, notifications, subscriptions, cron, telegram, analytics
+from app.api import auth, wb, users, cost_prices, notifications, subscriptions, cron, telegram, analytics, features
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(wb.router, prefix="/api/wb", tags=["wildberries"])
@@ -296,3 +297,4 @@ app.include_router(subscriptions.router, prefix="/api/subscriptions", tags=["sub
 app.include_router(cron.router, prefix="/api/cron", tags=["cron"])
 app.include_router(telegram.router, prefix="/api/telegram", tags=["telegram"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
+app.include_router(features.router, prefix="/api/admin/features", tags=["Feature Flags (Admin)"])

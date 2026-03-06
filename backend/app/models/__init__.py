@@ -16,6 +16,7 @@ from app.models.wb_commission import WBCommission
 from app.models.sync_task import SyncTask
 from app.models.sync_log import SyncLog
 from app.models.wb_advert_stats import WBAdvertStats
+from app.models.idempotency_record import IdempotencyRecord
 
 __all__ = [
     "User",
@@ -34,4 +35,5 @@ __all__ = [
     "SyncTask",
     "SyncLog",
     "WBAdvertStats",
+    "IdempotencyRecord",
 ]

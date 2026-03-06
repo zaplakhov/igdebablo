@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from typing import List
 from app.database import get_db
 from app.models.user import User
-from app.models.notification import Notification, NotificationLog
 from app.schemas.notification import (
     NotificationSettingsUpdate,
     NotificationSettingsResponse,
@@ -14,6 +13,7 @@ from app.schemas.notification import (
 )
 from app.api.dependencies import get_current_active_user
 from app.services.alert_service import AlertService
+from app.services.notification_service import NotificationService
 
 router = APIRouter()
 
@@ -24,26 +24,7 @@ async def get_notification_settings(
     db: Session = Depends(get_db)
 ):
     """Получение настроек уведомлений"""
-    settings = db.query(Notification).filter(
-        Notification.user_id == current_user.id
-    ).first()
-
-    if not settings:
-        # Создаем настройки по умолчанию
-        settings = Notification(
-            user_id=current_user.id,
-            thresholds_json={
-                "min_roi": 50,
-                "min_margin": 20,
-                "alert_on_loss": True
-            },
-            is_active=True
-        )
-        db.add(settings)
-        db.commit()
-        db.refresh(settings)
-
-    return settings
+    return NotificationService.get_settings(db, current_user.id)
 
 
 @router.patch("/settings", response_model=NotificationSettingsResponse)
@@ -53,24 +34,7 @@ async def update_notification_settings(
     db: Session = Depends(get_db)
 ):
     """Обновление настроек уведомлений"""
-    settings = db.query(Notification).filter(
-        Notification.user_id == current_user.id
-    ).first()
-
-    if not settings:
-        settings = Notification(user_id=current_user.id)
-        db.add(settings)
-
-    if settings_update.telegram_chat_id is not None:
-        settings.telegram_chat_id = settings_update.telegram_chat_id
-    if settings_update.thresholds is not None:
-        settings.thresholds_json = settings_update.thresholds
-    if settings_update.is_active is not None:
-        settings.is_active = settings_update.is_active
-
-    db.commit()
-    db.refresh(settings)
-    return settings
+    return NotificationService.update_settings(db, current_user.id, settings_update)
 
 
 @router.post("/test")
@@ -79,11 +43,7 @@ async def test_notification(
     db: Session = Depends(get_db)
 ):
     """Отправка тестового уведомления"""
-    settings = db.query(Notification).filter(
-        Notification.user_id == current_user.id
-    ).first()
-
-    if not settings or not settings.telegram_chat_id:
+    if not NotificationService.verify_telegram_configured(db, current_user.id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Telegram chat ID не настроен"
@@ -91,9 +51,11 @@ async def test_notification(
 
     from app.services.telegram_service import TelegramService
     telegram_service = TelegramService()
-    
+
+    telegram_chat_id = NotificationService.get_telegram_chat_id(db, current_user.id)
+
     sent = await telegram_service.send_message(
-        settings.telegram_chat_id,
+        telegram_chat_id,
         "✅ <b>Тестовое уведомление</b>\n\nЭто тестовое сообщение от И где бабло?."
     )
 
@@ -127,9 +89,5 @@ async def get_notification_history(
     db: Session = Depends(get_db)
 ):
     """Получение истории уведомлений"""
-    logs = db.query(NotificationLog).filter(
-        NotificationLog.user_id == current_user.id
-    ).order_by(NotificationLog.sent_at.desc()).limit(limit).all()
-    
-    return logs
+    return NotificationService.get_history(db, current_user.id, limit)
 

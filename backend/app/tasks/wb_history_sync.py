@@ -10,9 +10,12 @@ from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.services.wb_stats_client import WBStatsClient
 from app.services.advertising_sync_service import AdvertisingSyncService
+from app.services.idempotency_store import IdempotencyStore
+from app.services.distributed_lock import DistributedLock
 from app.utils.encryption import decrypt_token
 from app.utils.wb_parser import normalize_sales_data, classify_operation
 from app.utils.timezone import app_now
+from app.utils.cache import get_cache_client
 from decimal import Decimal
 import logging
 import time
@@ -31,6 +34,15 @@ def get_sync_db() -> Session:
     """Получение сессии БД для Celery задачи"""
     from app.database import SessionLocal
     return SessionLocal()
+
+
+def get_distributed_lock() -> DistributedLock:
+    """Получение distributed lock с Redis"""
+    redis_client = get_cache_client()
+    if redis_client:
+        return DistributedLock(redis_client)
+    logger.warning("Redis клиент не доступен, distributed lock будет отключен")
+    return None
 
 
 def update_task_progress(db: Session, task_id: int, progress: int, message: str,
@@ -294,7 +306,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
 @shared_task(bind=True, name='app.tasks.wb_history_sync.sync_wb_full_history')
 def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_str: str = None):
     """
-    Celery задача для полной синхронизации истории Wildberries
+    Celery задача для полной синхронизации истории Wildberries с идемпотентностью
 
     Args:
         self: Celery Task instance (bind=True)
@@ -305,6 +317,8 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
     logger.info(f"[sync_wb_full_history_impl] НАЧАЛО: task_id={task_id}, wb_account_id={wb_account_id}, date_from={date_from_str}")
     db = get_sync_db()
     client = None
+    lock = get_distributed_lock()
+    lock_token = None
 
     try:
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
@@ -345,12 +359,80 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
         logger.info(f"[sync_wb_full_history_impl] start_date={start_date}, end_date={end_date}, start_date >= end_date: {start_date >= end_date}")
 
+        # Проверка идемпотентности перед выполнением
+        is_duplicate, existing_record = IdempotencyStore.check_duplicate_operation(
+            db, task_type, wb_account_id, start_date, end_date
+        )
+
+        if is_duplicate:
+            # Операция уже выполнена или выполняется
+            if existing_record.status == "completed":
+                task.status = "completed"
+                task.progress = 100
+                task.message = f"Операция уже выполнена ранее (idempotency key: {existing_record.idempotency_key[:20]}...)"
+                task.completed_at = datetime.now()
+                task.records_imported = existing_record.records_imported
+                db.commit()
+                logger.info(f"[sync_wb_full_history_impl] Операция пропущена (идемпотентность)")
+                return
+            elif existing_record.status == "in_progress":
+                task.status = "pending"
+                task.message = f"Операция уже выполняется другим процессом (idempotency key: {existing_record.idempotency_key[:20]}...)"
+                db.commit()
+                logger.info(f"[sync_wb_full_history_impl] Операция пропущена (выполняется другим процессом)")
+                return
+
+        # Создаем запись идемпотентности
+        idempotency_record, is_new = IdempotencyStore.get_or_create_record(
+            db, task_type, wb_account_id, start_date, end_date
+        )
+
+        if not is_new and idempotency_record.status == "completed":
+            # Запись уже существует и завершена
+            task.status = "completed"
+            task.progress = 100
+            task.message = f"Операция уже выполнена ранее (idempotency key: {idempotency_record.idempotency_key[:20]}...)"
+            task.completed_at = datetime.now()
+            task.records_imported = idempotency_record.records_imported
+            db.commit()
+            logger.info(f"[sync_wb_full_history_impl] Операция пропущена (идемпотентность)")
+            return
+
+        # Получаем distributed lock
+        lock_key = f"full_history:{wb_account_id}:{start_date}:{end_date}"
+        if lock:
+            try:
+                lock_token = lock.acquire(
+                    lock_key=lock_key,
+                    ttl=3600,  # 1 час
+                    timeout=60,  # Ждем до 1 минуты
+                    retry_delay=1
+                )
+                if not lock_token:
+                    # Не удалось получить блокировку
+                    task.status = "pending"
+                    task.message = f"Не удалось получить блокировку (возможно, операция выполняется другим процессом)"
+                    db.commit()
+                    logger.warning(f"[sync_wb_full_history_impl] Не удалось получить блокировку")
+                    return
+                logger.info(f"[sync_wb_full_history_impl] Блокировка получена")
+            except Exception as e:
+                logger.warning(f"[sync_wb_full_history_impl] Ошибка при получении блокировки: {e}")
+                # Продолжаем без блокировки если она не критична
+
         if start_date > end_date:
             task.status = "completed"
             task.progress = 100
             task.message = "Данные актуальны, загрузка не требуется"
             task.completed_at = datetime.now()
             db.commit()
+            # Обновляем запись идемпотентности
+            IdempotencyStore.update_record_status(
+                db, idempotency_record.idempotency_key,
+                "completed",
+                {"message": "Данные актуальны"},
+                0, 0
+            )
             return
 
         total_days = (end_date - start_date).days
@@ -612,6 +694,19 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
             f"продаж={records_imported}, заказов={orders_imported}"
         )
 
+        # Обновляем запись идемпотентности
+        IdempotencyStore.update_record_status(
+            db, idempotency_record.idempotency_key,
+            "completed",
+            {
+                "records_imported": records_imported,
+                "orders_imported": orders_imported,
+                "task_id": task_id
+            },
+            records_imported + orders_imported,
+            records_imported
+        )
+
     except Exception as e:
         logger.error(f"Критическая ошибка при синхронизации аккаунта {wb_account_id}: {e}", exc_info=True)
         if task:
@@ -619,7 +714,23 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
             task.error_message = str(e)
             task.completed_at = datetime.now()
             db.commit()
+
+        # Обновляем запись идемпотентности при ошибке
+        if idempotency_record:
+            IdempotencyStore.update_record_status(
+                db, idempotency_record.idempotency_key,
+                "failed",
+                error_message=str(e)
+            )
     finally:
+        # Освобождаем блокировку
+        if lock and lock_token:
+            try:
+                lock.release(lock_key, lock_token)
+                logger.info(f"[sync_wb_full_history_impl] Блокировка освобождена")
+            except Exception as e:
+                logger.warning(f"[sync_wb_full_history_impl] Ошибка при освобождении блокировки: {e}")
+
         if client:
             client.close()
         db.close()
