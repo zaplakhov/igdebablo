@@ -180,38 +180,82 @@ jobs:
         with:
           fetch-depth: 0  # Нужно для diff с base branch
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
-
-      - name: Install oasdiff
-        run: pip install oasdiff
-
-      - name: Extract OpenAPI specs
+      - name: Check if OpenAPI spec exists
+        id: check-spec
         run: |
-          # Если backend запущен, можно выгрузить через curl /openapi.json
-          # Для этого примера предполагаем, что openapi.json уже есть
           if [ -f "backend/openapi.json" ]; then
-            echo "Using existing openapi.json"
+            echo "spec_exists=true" >> $GITHUB_OUTPUT
+            echo "OpenAPI spec found at backend/openapi.json"
           else
-            echo "Warning: openapi.json not found, skipping OpenAPI diff"
-            exit 0  # Не блокировать, если нет спецификации
+            echo "spec_exists=false" >> $GITHUB_OUTPUT
+            echo "Warning: OpenAPI spec not found at backend/openapi.json"
           fi
 
-      - name: Compare OpenAPI specs (base vs head)
+      - name: Fetch base branch for comparison
+        if: steps.check-spec.outputs.spec_exists == 'true'
         run: |
-          if [ -f "backend/openapi.json" ]; then
-            git fetch origin ${{ github.base_ref }}
-            git checkout origin/${{ github.base_ref}} -- backend/openapi.json 2>/dev/null || cp backend/openapi.json backend/openapi.base.json
-            git checkout HEAD -- backend/openapi.json 2>/dev/null || true
+          git fetch origin ${{ github.base_ref }}
 
-            if [ -f "backend/openapi.base.json" ] && [ -f "backend/openapi.json" ]; then
-              oasdiff breaking backend/openapi.base.json backend/openapi.json || echo "OpenAPI breaking changes detected!"
-            fi
+      - name: Extract base OpenAPI spec
+        if: steps.check-spec.outputs.spec_exists == 'true'
+        run: |
+          # Пытаемся получить openapi.json из base branch
+          git show origin/${{ github.base_ref }}:backend/openapi.json > backend/openapi.base.json 2>/dev/null || echo "No base spec found, using current as base"
+          if [ ! -s "backend/openapi.base.json" ]; then
+            # Если в base branch нет спецификации, используем текущую как base
+            cp backend/openapi.json backend/openapi.base.json
+            echo "Warning: No OpenAPI spec in base branch, comparing with itself"
           fi
+
+      - name: Check for breaking changes
+        id: breaking
+        if: steps.check-spec.outputs.spec_exists == 'true'
+        uses: oasdiff/oasdiff-action/breaking@main
+        with:
+          base: 'backend/openapi.base.json'
+          revision: 'backend/openapi.json'
         continue-on-error: true
+
+      - name: Generate changelog for review
+        id: changelog
+        if: steps.check-spec.outputs.spec_exists == 'true' && steps.breaking.outcome == 'success'
+        uses: oasdiff/oasdiff-action/changelog@main
+        with:
+          base: 'backend/openapi.base.json'
+          revision: 'backend/openapi.json'
+
+      - name: Add results to GitHub summary
+        if: steps.check-spec.outputs.spec_exists == 'true'
+        run: |
+          echo "## OpenAPI Diff Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Breaking Changes" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.breaking.outcome }}" == "success" ]; then
+            echo "✅ No breaking changes detected" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ Breaking changes detected" >> $GITHUB_STEP_SUMMARY
+            echo "Check the error annotations above for details" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### API Changelog" >> $GITHUB_STEP_SUMMARY
+          echo '<pre>' >> $GITHUB_STEP_SUMMARY
+          cat << 'EOF' >> $GITHUB_STEP_SUMMARY
+          ${{ steps.changelog.outputs.result }}
+          EOF
+          echo '</pre>' >> $GITHUB_STEP_SUMMARY
+
+      - name: Fail on breaking changes
+        if: steps.check-spec.outputs.spec_exists == 'true' && steps.breaking.outcome == 'failure'
+        run: |
+          echo "::error::OpenAPI breaking changes detected. See the 'Check for breaking changes' step for details."
+          exit 1
+
+      - name: Skip job (no OpenAPI spec)
+        if: steps.check-spec.outputs.spec_exists == 'false'
+        run: |
+          echo "::warning::No OpenAPI spec found at backend/openapi.json. Skipping OpenAPI diff check."
+          exit 0
 
   # Gate 6: Docs Index Consistency - проверка консистентности документации
   docs-consistency:
