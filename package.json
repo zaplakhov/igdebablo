@@ -8,7 +8,7 @@
     "genkit:watch": "genkit start -- tsx --watch src/ai/dev.ts",
     "build": "NODE_ENV=production next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test:unit-smoke": "cd backend && python -m pytest backend/tests/unit -m unit_smoke -q",
     "security:policy": "! grep -R --line-number 'verify=False\\|your-secret-key-change-in-production' backend/app",
