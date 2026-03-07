@@ -15,7 +15,7 @@ FORBIDDEN_SECRET_VALUES = {
     "changeme",
     "change-me",
     "secret",
-    "your-secret-key-change-in-production",
+    "replace-this-secret-in-production",
 }
 
 
