@@ -70,16 +70,23 @@ cp .env.example .env
 ## 🛠️ Технологии
 
 ### Frontend
-- **Next.js 15** с App Router
-- **React 19** + TypeScript 5
+- **Next.js 16** с App Router
+- **React 19** + TypeScript 5.9
 - **Tailwind CSS** + shadcn/ui
 - **Chart.js** для графиков
 
 ### Backend
-- **FastAPI** + Pydantic v2
+- **FastAPI 0.135** + Pydantic v2
 - **SQLAlchemy 2.0** + Alembic
 - **Celery** + Redis (очереди)
 - **PostgreSQL 15**
+- **Python 3.12**
+
+### Minimum Runtime Requirements
+- **Node.js**: 20.9+ (LTS)
+- **Python**: 3.12
+- **PostgreSQL**: 15.x
+- **Redis**: 7.x
 
 ### Сервисы
 - **MetricsService** — расчёт KPI по формулам
