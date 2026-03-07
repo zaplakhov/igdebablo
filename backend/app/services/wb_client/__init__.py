@@ -1,15 +1,20 @@
-"""
-Модуль клиента Wildberries API (backward compatibility wrapper)
+"""Обертка обратной совместимости для клиента Wildberries API."""
 
-Этот модуль обеспечивает обратную совместимость с существующим кодом.
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
-В новых проектах рекомендуется использовать специализированные модули напрямую:
-- app.services.wb_client.base_client - базовый клиент и утилиты
-- app.services.wb_client.sales_api - API продаж
-- app.services.wb_client.financial_reports - финансовые отчеты
-- app.services.wb_client.advertising_api - API рекламы
-"""
-from app.services.wb_client.base_client import WildberriesClient
-from app.services.wb_client.base_client import is_test_token, build_tls_context
+
+_legacy_module_path = Path(__file__).resolve().parent.parent / "wb_client.py"
+_legacy_spec = spec_from_file_location("app.services._wb_client_legacy", _legacy_module_path)
+
+if _legacy_spec is None or _legacy_spec.loader is None:
+    raise ImportError(f"Не удалось загрузить legacy wb_client module: {_legacy_module_path}")
+
+_legacy_module = module_from_spec(_legacy_spec)
+_legacy_spec.loader.exec_module(_legacy_module)
+
+WildberriesClient = _legacy_module.WildberriesClient
+is_test_token = _legacy_module.is_test_token
+build_tls_context = _legacy_module.build_tls_context
 
 __all__ = ["WildberriesClient", "is_test_token", "build_tls_context"]
