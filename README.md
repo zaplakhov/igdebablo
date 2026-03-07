@@ -155,12 +155,20 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 
 ## 📝 Команды разработки
 
+### Frontend
 ```bash
-# Backend
-cd backend && source venv/bin/activate && python run.py
+npm run dev           # Запуск Next.js dev сервера (порт 9002)
+npm run build         # Production сборка
+npm run start         # Запуск production сервера
+npm run lint          # Проверка кода ESLint (non-interactive)
+npm run typecheck     # Проверка типов TypeScript
+```
 
-# Frontend
-npm run dev
+**Примечание:** Линтер работает в non-interactive режиме и не требует пользовательского ввода.
+
+### Backend
+```bash
+cd backend && source venv/bin/activate && python run.py
 
 # Celery worker
 celery -A app.celery_app worker --loglevel=info
