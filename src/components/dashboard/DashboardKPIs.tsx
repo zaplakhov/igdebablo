@@ -3,7 +3,6 @@
 import * as React from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { DashboardKPIs as DashboardKPIsType } from "@/lib/api"
-import { useLanguage } from "@/contexts/LanguageContext"
 
 interface DashboardKPIsProps {
   kpis: DashboardKPIsType | null
@@ -16,8 +15,6 @@ interface DashboardKPIsProps {
  * Оптимизирован с использованием useMemo для вычислений
  */
 export function DashboardKPIs({ kpis, prevKpis, isLoading }: DashboardKPIsProps) {
-  const { t } = useLanguage()
-
   // Мемоизация вычислений для KPI карточек
   const kpiCards = React.useMemo(() => {
     if (!kpis) return []
@@ -122,4 +119,3 @@ export function DashboardKPIs({ kpis, prevKpis, isLoading }: DashboardKPIsProps)
     </div>
   )
 }
-

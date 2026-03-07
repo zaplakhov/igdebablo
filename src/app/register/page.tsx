@@ -17,6 +17,14 @@ import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 
+const getErrorMessage = (error: unknown, fallback: string) => {
+  if (error instanceof Error && error.message) {
+    return error.message
+  }
+
+  return fallback
+}
+
 export default function RegisterPage() {
   const router = useRouter()
   const { toast } = useToast()
@@ -46,10 +54,10 @@ export default function RegisterPage() {
         description: "Теперь вы можете войти в систему",
       })
       router.push("/")
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Ошибка регистрации",
-        description: error.message || "Не удалось зарегистрироваться",
+        description: getErrorMessage(error, "Не удалось зарегистрироваться"),
         variant: "destructive",
       })
     } finally {

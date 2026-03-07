@@ -17,6 +17,14 @@ import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 
+const getErrorMessage = (error: unknown, fallback: string) => {
+  if (error instanceof Error && error.message) {
+    return error.message
+  }
+
+  return fallback
+}
+
 export default function LoginPage() {
   const router = useRouter()
   const { toast } = useToast()
@@ -35,10 +43,10 @@ export default function LoginPage() {
         description: "Вы успешно вошли в систему",
       })
       router.push("/dashboard")
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Ошибка входа",
-        description: error.message || "Неверный email или пароль",
+        description: getErrorMessage(error, "Неверный email или пароль"),
         variant: "destructive",
       })
     } finally {

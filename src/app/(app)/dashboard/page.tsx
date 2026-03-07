@@ -13,7 +13,6 @@ import {
   PieChart,
   Pie,
   Cell,
-  ResponsiveContainer,
   XAxis,
   YAxis,
   Tooltip as RechartsTooltip,
@@ -30,7 +29,6 @@ import {
 } from "@/components/ui/card"
 import {
   ChartContainer,
-  ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart"
 import { Button } from "@/components/ui/button"
@@ -60,7 +58,7 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
-import { api, DashboardKPIs, WBAccount, SalesData, User } from "@/lib/api"
+import { api, DashboardKPIs, SalesData, User } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
@@ -86,6 +84,27 @@ const expensesChartConfig = {
   Штрафы: { label: "Штрафы", color: "#ef4444" },
 };
 
+type AccrualChartPoint = {
+  week: string
+  "Продажи": number
+  "Выручка": number
+  "Расходы": number
+  "Себестоимость": number
+  "Валовая прибыль": number
+  "Возвраты": number
+}
+
+type ExpensesChartPoint = {
+  week: string
+  "Себестоимость": number
+  "Логистика": number
+  "Комиссии": number
+  "Хранение": number
+  "Реклама": number
+  "Эквайринг": number
+  "Штрафы": number
+}
+
 
 export default function DashboardPage() {
   const router = useRouter()
@@ -100,8 +119,8 @@ export default function DashboardPage() {
   const [selectedAccount, setSelectedAccount] = React.useState<string>("all")
   const [selectedModel, setSelectedModel] = React.useState<string>("all")
   const [aggregation, setAggregation] = React.useState<string>("week")
-  const [accrualsChartData, setAccrualsChartData] = React.useState<any[]>([])
-  const [expensesChartData, setExpensesChartData] = React.useState<any[]>([])
+  const [accrualsChartData, setAccrualsChartData] = React.useState<AccrualChartPoint[]>([])
+  const [expensesChartData, setExpensesChartData] = React.useState<ExpensesChartPoint[]>([])
   const [activeSeries, setActiveSeries] = React.useState<Set<string>>(
     new Set(["Продажи", "Выручка", "Расходы", "Себестоимость", "Валовая прибыль", "Возвраты"])
   )
@@ -111,7 +130,6 @@ export default function DashboardPage() {
   const [activePieSegment, setActivePieSegment] = React.useState<string | null>(null)
 
   // Данные для селекторов
-  const [wbAccounts, setWbAccounts] = React.useState<WBAccount[]>([])
   const [salesData, setSalesData] = React.useState<SalesData[]>([])
   const [models, setModels] = React.useState<{ sku: string, name: string }[]>([])
   const [user, setUser] = React.useState<User | null>(null)
@@ -377,29 +395,6 @@ export default function DashboardPage() {
     loadUserData()
   }, [router])
 
-  React.useEffect(() => {
-    const loadData = async () => {
-      const isAuth = await checkAuth()
-      if (!isAuth) {
-        router.push("/")
-        return
-      }
-
-      // Загружаем аккаунты только после успешной проверки авторизации
-      try {
-        const accounts = await api.wb.getAccounts()
-        setWbAccounts(accounts)
-      } catch (error: any) {
-        console.error("Ошибка загрузки аккаунтов:", error)
-        // Если ошибка авторизации, перенаправляем на страницу входа
-        if (error.message?.includes('401') || error.message?.includes('Not authenticated') || error.message?.includes('Не удалось подтвердить')) {
-          router.push("/")
-        }
-      }
-    }
-    loadData()
-  }, [router])
-
   // Загрузка данных о продажах для получения моделей
   React.useEffect(() => {
     if (!date?.from || !date?.to) return
@@ -662,7 +657,6 @@ export default function DashboardPage() {
       const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
-      const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
       // Используем srid как самый надежный ключ, если он есть
       let recordKey = ''
@@ -772,7 +766,6 @@ export default function DashboardPage() {
       const opType = sale.operation_type || 'sale'
       const isSale = opType === 'sale' && Number(sale.quantity) > 0
       const isReturn = opType === 'return' || (sale.quantity && Number(sale.quantity) < 0)
-      const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
       const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
@@ -803,8 +796,8 @@ export default function DashboardPage() {
       let newSales = existing.sales
       let newRevenue = existing.revenue
       let newReturns = existing.returns
-      let newExpenses = existing.expenses + totalRecordExpenses
-      let newCostPrice = existing.costPrice + (isReturn ? -costPrice : costPrice)
+      const newExpenses = existing.expenses + totalRecordExpenses
+      const newCostPrice = existing.costPrice + (isReturn ? -costPrice : costPrice)
 
       if (isSale) {
         newSales += saleAmount
@@ -904,7 +897,7 @@ export default function DashboardPage() {
       dateTo.setHours(23, 59, 59, 999)
 
       // Находим начало первой недели, которая пересекается с интервалом
-      let currentWeekStart = new Date(dateFrom)
+      const currentWeekStart = new Date(dateFrom)
       const day = currentWeekStart.getDay()
       const diff = currentWeekStart.getDate() - day + (day === 0 ? -6 : 1)
       currentWeekStart.setDate(diff)
@@ -995,9 +988,6 @@ export default function DashboardPage() {
       })
     }
 
-    const totalReturnsInChart = accrualsData.reduce((sum, item) => sum + item.Возвраты, 0)
-    const returnsInData = Array.from(uniqueSalesDataForChart.values()).filter(s => Number(s.quantity) < 0).length
-
     setAccrualsChartData(accrualsData)
 
     // Формируем данные для графика структуры расходов
@@ -1015,7 +1005,6 @@ export default function DashboardPage() {
       const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
-      const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
       // Пропускаем возвраты (только для структуры расходов)
       if (isReturn) return
@@ -1057,7 +1046,6 @@ export default function DashboardPage() {
       penalty: number;
     }>()
 
-    let totalExpenses = 0
     uniqueSalesData.forEach(sale => {
 
       const saleDate = new Date(sale.sale_dt)
@@ -1123,9 +1111,7 @@ export default function DashboardPage() {
 
       // Определяем тип операции
       const opType = sale.operation_type || 'sale'
-      const isSale = opType === 'sale'
       const isReturn = opType === 'return'
-      const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
       const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
@@ -1163,9 +1149,6 @@ export default function DashboardPage() {
       if (isReimbursement) {
         // Можно ничего не делать или вычитать из общей суммы
       }
-
-      const expenses = costPrice + logistics + commission + storage + advertising + acquiring + penalty
-      totalExpenses += expenses
 
       expensesGroupedData.set(groupKey, {
         costPrice: existing.costPrice + costPrice,
@@ -1310,7 +1293,7 @@ export default function DashboardPage() {
         dateTo.setHours(23, 59, 59, 999)
 
         // Находим начало первой недели, которая пересекается с интервалом
-        let currentWeekStart = new Date(dateFrom)
+        const currentWeekStart = new Date(dateFrom)
         const day = currentWeekStart.getDay()
         const diff = currentWeekStart.getDate() - day + (day === 0 ? -6 : 1)
         currentWeekStart.setDate(diff)
@@ -1409,10 +1392,16 @@ export default function DashboardPage() {
         new Map(expensesData.map(item => [item.week, item])).values()
       )
 
-      const finalExpensesData = uniqueExpensesData.map(item => {
-        const { Продажи, ...rest } = item as any
-        return rest
-      })
+      const finalExpensesData = uniqueExpensesData.map((item): ExpensesChartPoint => ({
+        week: item.week,
+        "Себестоимость": item["Себестоимость"],
+        "Логистика": item["Логистика"],
+        "Комиссии": item["Комиссии"],
+        "Хранение": item["Хранение"],
+        "Реклама": item["Реклама"],
+        "Эквайринг": item["Эквайринг"],
+        "Штрафы": item["Штрафы"],
+      }))
 
       // Дополнительная проверка на уникальность week
       const seenWeeks = new Set<string>()
@@ -1444,17 +1433,16 @@ export default function DashboardPage() {
     // Суммируем
     expensesChartData.forEach(item => {
       Object.keys(expensesChartConfig).forEach(key => {
-        // @ts-ignore - мы знаем, что ключ существует
-        if (typeof item[key] === 'number') {
-          // @ts-ignore
-          totals[key] += item[key]
+        const value = item[key as keyof ExpensesChartPoint]
+        if (typeof value === 'number') {
+          totals[key] += value
         }
       })
     })
 
     // Преобразуем в массив и фильтруем нулевые значения
     return Object.entries(totals)
-      .filter(([_, value]) => value > 0)
+      .filter(([, value]) => value > 0)
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value) // Сортируем по убыванию
   }, [expensesChartData])
@@ -1562,8 +1550,6 @@ export default function DashboardPage() {
     // Расчет метрик из salesData (уже отфильтрованного по датам)
     // Дополнительно фильтруем по выбранному периоду для безопасности
     let totalQuantity = 0
-    let totalSalesAmount = 0
-
     if (date?.from && date?.to) {
       const dateFrom = date.from.getTime()
       const dateTo = date.to.getTime() + 24 * 60 * 60 * 1000 - 1 // Конец дня
@@ -1599,7 +1585,6 @@ export default function DashboardPage() {
         const quantity = Number(sale.quantity) || 0
         if (quantity > 0) {
           totalQuantity += quantity
-          totalSalesAmount += Number(sale.price) * quantity
         }
       })
 
@@ -1633,7 +1618,6 @@ export default function DashboardPage() {
         const quantity = Number(sale.quantity) || 0
         if (quantity > 0) {
           totalQuantity += quantity
-          totalSalesAmount += Number(sale.price) * quantity
         }
       })
     }

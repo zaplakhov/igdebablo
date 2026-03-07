@@ -87,15 +87,14 @@ const SidebarProvider = React.forwardRef<
     const [_open, _setOpen] = React.useState(defaultOpen)
     
     // Load sidebar state from cookie on client side only (after hydration)
-    React.useEffect(() => {
-      if (openProp !== undefined) return // Don't override if controlled from outside
-      const savedState = getCookie(SIDEBAR_COOKIE_NAME)
-      if (savedState !== null) {
-        const isOpen = savedState === 'true'
-        _setOpen(isOpen)
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []) // Only run once on mount, after hydration
+      React.useEffect(() => {
+        if (openProp !== undefined) return // Don't override if controlled from outside
+        const savedState = getCookie(SIDEBAR_COOKIE_NAME)
+        if (savedState !== null) {
+          const isOpen = savedState === 'true'
+          _setOpen(isOpen)
+        }
+      }, [getCookie, openProp])
 
     const open = openProp ?? _open
     const setOpen = React.useCallback(

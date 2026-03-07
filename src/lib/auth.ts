@@ -2,7 +2,6 @@
  * Утилиты для работы с аутентификацией
  */
 import { api } from './api';
-import { useRouter } from 'next/navigation';
 
 // С HttpOnly cookies мы не можем проверить токен на клиенте синхронно.
 // Мы предполагаем, что пользователь авторизован, если не доказано обратное (401 от API).
@@ -43,4 +42,3 @@ export async function checkAuth(): Promise<boolean> {
     return false;
   }
 }
-

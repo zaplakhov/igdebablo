@@ -22,7 +22,6 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 import { WBAccount } from "@/lib/api"
-import { useLanguage } from "@/contexts/LanguageContext"
 
 interface DashboardFiltersProps {
   date: DateRange | undefined
@@ -57,8 +56,6 @@ export function DashboardFilters({
   isCollapsed = false,
   onCollapsedChange,
 }: DashboardFiltersProps) {
-  const { t } = useLanguage()
-
   return (
     <Collapsible open={!isCollapsed} onOpenChange={(open) => onCollapsedChange?.(!open)}>
       <div className="flex items-center justify-between mb-4">
@@ -169,4 +166,3 @@ export function DashboardFilters({
     </Collapsible>
   )
 }
-

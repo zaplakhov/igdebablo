@@ -37,19 +37,11 @@ import {
 } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
 import { ArrowDown, DollarSign, ShoppingCart, TrendingUp, Wallet } from "lucide-react"
-import { api, SalesData, UnitEconomics, WBAccount } from "@/lib/api"
+import { api, WBAccount } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
 import { useLanguage } from "@/contexts/LanguageContext"
-
-type Summary = {
-  sales: number,
-  cost: number,
-  grossProfit: number,
-  expenses: number,
-  netProfit: number
-}
 
 type UnitEconomicsData = {
   id: number;
@@ -122,7 +114,7 @@ export default function UnitEconomicsPage() {
       try {
         const accounts = await api.wb.getAccounts()
         setWbAccounts(accounts)
-      } catch (error) {
+      } catch {
         // Игнорируем ошибки при загрузке аккаунтов
       }
     }
@@ -248,17 +240,7 @@ export default function UnitEconomicsPage() {
     loadData()
   }, [date, selectedAccount, selectedCategory, selectedSku, refreshTrigger, toast]);
 
-  const { filteredData, activeSelectionLabel } = React.useMemo(() => {
-    // В новой логике данные от API уже отфильтрованы и агрегированы
-    let label = "Все категории";
-    if (selectedSku !== 'all') {
-      label = `Товар: ${selectedSku}`;
-    } else if (selectedCategory !== 'all') {
-      label = `Категория: ${selectedCategory}`;
-    }
-
-    return { filteredData: allData, activeSelectionLabel: label };
-  }, [allData, selectedCategory, selectedSku]);
+  const filteredData = React.useMemo(() => allData, [allData]);
 
   // Сброс страницы при изменении фильтров
   React.useEffect(() => {
@@ -296,7 +278,7 @@ export default function UnitEconomicsPage() {
             .map((c: any) => c.category)
             .filter((cat: string) => cat && cat !== 'unknown')
         );
-      } catch (e) { }
+      } catch { }
     }
     loadCategories();
   }, [date, selectedAccount, refreshTrigger]);

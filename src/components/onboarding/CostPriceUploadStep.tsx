@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Upload, FileSpreadsheet, CheckCircle2, Loader2, Download } from "lucide-react"
+import { Upload, FileSpreadsheet, CheckCircle2, Loader2 } from "lucide-react"
 import { api } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"

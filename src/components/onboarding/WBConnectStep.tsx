@@ -280,7 +280,7 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
                             </ul>
                             <div className="pt-2 border-t">
                                 <p className="text-xs text-muted-foreground">
-                                    💡 Рекомендуем создать токен <span className="font-medium">только для чтения</span> —
+                                    Рекомендуем создать токен <span className="font-medium">только для чтения</span> -
                                     для аналитики не нужны права на редактирование.
                                 </p>
                             </div>

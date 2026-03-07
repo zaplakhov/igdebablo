@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label"
 import { Upload, MessageSquare, Lock, Copy, Check, ExternalLink, Loader2, CheckCircle2, XCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import * as React from "react"
-import { api, WBAccount, User, WBAccountCreateResponse, SyncTask } from "@/lib/api"
+import { api, WBAccount, User, SyncTask } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
@@ -509,7 +509,7 @@ export default function SettingsPage() {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
         });
-      } catch (healthError) {
+      } catch {
         throw new Error(
           'Бэкенд недоступен. Убедитесь, что сервер запущен на http://localhost:8000. ' +
           'Запустите бэкенд командой: cd backend && python run.py'
@@ -755,7 +755,7 @@ export default function SettingsPage() {
                       Чтобы подключить новый токен с доступом к финансовым отчетам, сначала отключите текущий аккаунт
                     </p>
                     <div className="space-y-2">
-                      {wbAccounts.map((account, index) => {
+                      {wbAccounts.map((account) => {
                         const syncTask = syncTasks[account.id]
                         const isSyncing = syncTask && (syncTask.status === 'pending' || syncTask.status === 'running')
                         const isSynced = account.last_sync_at && !isSyncing

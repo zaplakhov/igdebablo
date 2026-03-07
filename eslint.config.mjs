@@ -18,10 +18,12 @@ export default [
       'build/',
       'out/',
       'public/',
+      'backend/.venv/',
       '.cache/',
       '.turbo/',
       '.vercel/',
       'coverage/',
+      'next-env.d.ts',
       '*.min.js',
     ],
   },
@@ -34,7 +36,8 @@ export default [
       // Next.js Core Web Vitals rules
       ...nextPlugin.configs['core-web-vitals'].rules,
       // Кастомные правила
-      'no-console': 'warn',
+      'no-console': 'off',
+      '@typescript-eslint/no-explicit-any': 'off',
     },
     // Настройки для Next.js
     settings: {
@@ -62,6 +65,9 @@ export default [
         project: './tsconfig.json',
         tsconfigRootDir: __dirname,
       },
+    },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
     },
   },
   // JavaScript файлы

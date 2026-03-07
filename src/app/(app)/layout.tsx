@@ -11,15 +11,14 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { BotMessageSquare, Settings, LifeBuoy, LogOut, User as UserIcon } from "lucide-react"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { BotMessageSquare, LogOut, User as UserIcon } from "lucide-react"
 import { ThemeToggle } from '@/components/common/theme-toggle';
 import * as React from "react"
 import { api, User } from "@/lib/api"
 import { useRouter, usePathname } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
 import { useLanguage } from "@/contexts/LanguageContext"
-import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
