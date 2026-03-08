@@ -18,3 +18,7 @@
 | TECH-013 | BUG: Security audit блокируется на high npm vulnerabilities | TECH | DONE | [TECH-013](features/TECH-013-2026-03-05-bug-npm-audit-high-vulnerabilities-blocking-ci.md) | 2026-03-06 |
 | TECH-014 | GEN: Полное обновление зависимостей до стабильных версий (март 2026) | TECH | DONE | [TECH-014](features/TECH-014-2026-03-05-gen-full-stack-dependency-upgrade-wave.md) | 2026-03-05 |
 | TECH-015 | RF: Reflect: Diary Synthesis 2026-03 | TECH | DONE | [TECH-015](features/TECH-015-2026-03-05-rf-reflect-diary-synthesis.md) | 2026-03-05 |
+| TECH-017 | RF: Reflect: Diary Synthesis 2026-03 | TECH | DONE | [TECH-017](features/TECH-017-2026-03-08-rf-reflect-diary-synthesis.md) | 2026-03-08 |
+| TECH-018 | RF: Редизайн /pa-spark как adaptive specification orchestrator | TECH | DONE | [TECH-018](features/TECH-018-2026-03-08-rf-redesign-pa-spark-adaptive-specification-orchestrator.md) | 2026-03-08 |
+| TECH-019 | RF: Редизайн skill-экосистемы вокруг /pa-spark и выравнивание контрактов | TECH | DONE | [TECH-019](features/TECH-019-2026-03-08-rf-redesign-spark-skill-ecosystem-contracts.md) | 2026-03-08 |
+| TECH-020 | RF: Редизайн /pa-autopilot как adaptive execution orchestrator | TECH | DONE | [TECH-020](features/TECH-020-2026-03-08-rf-redesign-pa-autopilot-adaptive-execution-orchestrator.md) | 2026-03-08 |

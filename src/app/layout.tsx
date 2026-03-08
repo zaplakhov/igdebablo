@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/common/theme-provider";
+import { AgentationProvider } from "@/components/dev/agentation-provider";
 import { LanguageProvider } from "@/contexts/LanguageContext";
 import { Toaster } from "@/components/ui/toaster";
 
@@ -28,6 +29,7 @@ export default function RootLayout({
         >
           <LanguageProvider>
             {children}
+            <AgentationProvider />
             <Toaster />
           </LanguageProvider>
         </ThemeProvider>
