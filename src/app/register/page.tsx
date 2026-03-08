@@ -15,6 +15,7 @@ import Link from "next/link"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
+import { useLanguage } from "@/contexts/LanguageContext"
 import { useToast } from "@/hooks/use-toast"
 
 const getErrorMessage = (error: unknown, fallback: string) => {
@@ -28,6 +29,7 @@ const getErrorMessage = (error: unknown, fallback: string) => {
 export default function RegisterPage() {
   const router = useRouter()
   const { toast } = useToast()
+  const { t } = useLanguage()
   const [isLoading, setIsLoading] = React.useState(false)
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
@@ -38,8 +40,8 @@ export default function RegisterPage() {
 
     if (password !== confirmPassword) {
       toast({
-        title: "Ошибка",
-        description: "Пароли не совпадают",
+        title: t("common.error"),
+        description: t("register.passwordMismatch"),
         variant: "destructive",
       })
       return
@@ -50,14 +52,14 @@ export default function RegisterPage() {
     try {
       await api.auth.register(email, password)
       toast({
-        title: "Регистрация успешна",
-        description: "Теперь вы можете войти в систему",
+        title: t("register.successTitle"),
+        description: t("register.successDescription"),
       })
       router.push("/")
     } catch (error) {
       toast({
-        title: "Ошибка регистрации",
-        description: getErrorMessage(error, "Не удалось зарегистрироваться"),
+        title: t("register.errorTitle"),
+        description: getErrorMessage(error, t("register.errorFallback")),
         variant: "destructive",
       })
     } finally {
@@ -71,20 +73,20 @@ export default function RegisterPage() {
         <CardHeader>
           <div className="flex flex-col items-center text-center space-y-2">
             <BotMessageSquare className="w-10 h-10 text-primary" />
-            <CardTitle className="text-3xl font-bold">Create Account</CardTitle>
+            <CardTitle className="text-3xl font-bold">{t("register.title")}</CardTitle>
           </div>
           <CardDescription className="text-center pt-2">
-            Enter your details to create a new account
+            {t("register.description")}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleRegister} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email">{t("register.email")}</Label>
               <Input
                 id="email"
                 type="email"
-                placeholder="seller@example.com"
+                placeholder={t("register.emailPlaceholder")}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -92,7 +94,7 @@ export default function RegisterPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{t("register.password")}</Label>
               <Input
                 id="password"
                 type="password"
@@ -103,7 +105,7 @@ export default function RegisterPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="confirm-password">Confirm Password</Label>
+              <Label htmlFor="confirm-password">{t("register.confirmPassword")}</Label>
               <Input
                 id="confirm-password"
                 type="password"
@@ -114,12 +116,12 @@ export default function RegisterPage() {
               />
             </div>
             <Button type="submit" className="w-full" disabled={isLoading}>
-              {isLoading ? "Регистрация..." : "Register"}
+              {isLoading ? t("register.submitting") : t("register.submit")}
             </Button>
             <div className="mt-4 text-center text-sm">
-              Already have an account?{" "}
+              {t("register.haveAccount")} {" "}
               <Link href="/" className="underline">
-                Sign In
+                {t("register.signIn")}
               </Link>
             </div>
           </form>

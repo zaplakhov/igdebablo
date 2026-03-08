@@ -74,6 +74,23 @@ const translations: Record<Language, Record<string, string>> = {
     "settings.uploading": "Загрузка...",
     "settings.uploadFile": "Загрузить файл",
 
+    // Register
+    "register.title": "Создать аккаунт",
+    "register.description": "Введите данные для создания нового аккаунта",
+    "register.email": "Email",
+    "register.emailPlaceholder": "seller@example.com",
+    "register.password": "Пароль",
+    "register.confirmPassword": "Подтвердите пароль",
+    "register.submit": "Зарегистрироваться",
+    "register.submitting": "Регистрация...",
+    "register.haveAccount": "Уже есть аккаунт?",
+    "register.signIn": "Войти",
+    "register.passwordMismatch": "Пароли не совпадают",
+    "register.successTitle": "Регистрация успешна",
+    "register.successDescription": "Теперь вы можете войти в систему",
+    "register.errorTitle": "Ошибка регистрации",
+    "register.errorFallback": "Не удалось зарегистрироваться",
+
     // Common
     "common.success": "Успешно",
     "common.error": "Ошибка",
@@ -192,6 +209,23 @@ const translations: Record<Language, Record<string, string>> = {
     "settings.fileSelected": "File selected",
     "settings.uploading": "Uploading...",
     "settings.uploadFile": "Upload File",
+
+    // Register
+    "register.title": "Create Account",
+    "register.description": "Enter your details to create a new account",
+    "register.email": "Email",
+    "register.emailPlaceholder": "seller@example.com",
+    "register.password": "Password",
+    "register.confirmPassword": "Confirm Password",
+    "register.submit": "Register",
+    "register.submitting": "Registering...",
+    "register.haveAccount": "Already have an account?",
+    "register.signIn": "Sign In",
+    "register.passwordMismatch": "Passwords do not match",
+    "register.successTitle": "Registration successful",
+    "register.successDescription": "You can now sign in to your account",
+    "register.errorTitle": "Registration error",
+    "register.errorFallback": "Failed to register",
 
     // Common
     "common.success": "Success",
