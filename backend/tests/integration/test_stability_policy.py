@@ -1,9 +1,13 @@
 from pathlib import Path
 
 
+def _get_ci_workflow_path() -> Path:
+    return Path(__file__).resolve().parents[3] / ".github/workflows/ci-quality-gates.yml"
+
+
 def test_retry_caps_documented_in_ci_workflow() -> None:
     """Retry policy должна быть явно зафиксирована в CI workflow."""
-    workflow = Path(".github/workflows/ci-quality-gates.yml")
+    workflow = _get_ci_workflow_path()
     content = workflow.read_text(encoding="utf-8")
 
     # Проверка retry caps для разных слоёв тестов
@@ -16,7 +20,7 @@ def test_flaky_budget_documented() -> None:
     """Flaky budget должен быть документирован."""
     # Этот тест можно расширить для проверки документации в docs/
     # Для простоты проверяем что CI workflow содержит flaky triage
-    workflow = Path(".github/workflows/ci-quality-gates.yml")
+    workflow = _get_ci_workflow_path()
     content = workflow.read_text(encoding="utf-8")
 
     # Формальная проверка наличия flaky triage artifact upload

@@ -15,6 +15,57 @@ YELLOW='\033[93m'
 RED='\033[91m'
 NC='\033[0m'
 
+PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+BACKEND_DIR="$PROJECT_ROOT/backend"
+
+check_http() {
+    local url="$1"
+    curl -s --max-time 5 "$url" > /dev/null 2>&1
+}
+
+wait_for_http() {
+    local url="$1"
+    local attempts="$2"
+    local label="$3"
+
+    echo "Ожидание готовности $label..."
+    for i in $(seq 1 "$attempts"); do
+        sleep 2
+        if check_http "$url"; then
+            echo -e "${GREEN}✅ $label готов${NC}"
+            return 0
+        fi
+        echo "  Ожидание... ($i/$attempts)"
+    done
+
+    return 1
+}
+
+stop_stale_process() {
+    local pattern="$1"
+    local label="$2"
+
+    if pgrep -f "$pattern" > /dev/null; then
+        echo -e "${YELLOW}⚠️  Найден зависший $label, перезапуск...${NC}"
+        pkill -f "$pattern" || true
+        sleep 2
+    fi
+}
+
+activate_backend_venv() {
+    cd "$BACKEND_DIR"
+
+    if [ -d ".venv" ]; then
+        source .venv/bin/activate
+    elif [ -d "venv" ]; then
+        source venv/bin/activate
+    else
+        echo "Создание виртуального окружения..."
+        python3 -m venv .venv
+        source .venv/bin/activate
+    fi
+}
+
 # Шаг 1: Проверка здоровья
 echo "📋 Шаг 1: Проверка здоровья сервисов..."
 if ! python backend/tests/integration/health_check.py --critical-only --no-color > /dev/null 2>&1; then
@@ -63,47 +114,27 @@ fi
 # Шаг 4: Запуск Backend
 echo ""
 echo "📋 Шаг 4: Запуск Backend..."
-if ! curl -s http://localhost:8000/health > /dev/null 2>&1; then
+if ! check_http "http://localhost:8000/health"; then
     echo "Запуск Backend API..."
-    
-    # Проверяем, запущен ли уже
-    if pgrep -f "python.*run.py" > /dev/null; then
-        echo -e "${YELLOW}⚠️  Backend уже запущен${NC}"
-    else
-        cd backend
-        
-        # Проверка виртуального окружения
-        if [ ! -d "venv" ]; then
-            echo "Создание виртуального окружения..."
-            python3 -m venv venv
-        fi
-        
-        # Активация и запуск
-        source venv/bin/activate
-        pip install -q -r requirements.txt
-        
-        # Запуск в фоне
-        nohup python run.py > /tmp/backend.log 2>&1 &
-        BACKEND_PID=$!
-        echo "Backend запущен (PID: $BACKEND_PID)"
-        echo "Логи: /tmp/backend.log"
-        
-        cd ..
-        
-        # Ожидание готовности
-        echo "Ожидание готовности Backend..."
-        for i in {1..10}; do
-            sleep 2
-            if curl -s http://localhost:8000/health > /dev/null 2>&1; then
-                echo -e "${GREEN}✅ Backend готов${NC}"
-                break
-            fi
-            echo "  Ожидание... ($i/10)"
-        done
+
+    stop_stale_process "python.*run.py" "Backend"
+    activate_backend_venv
+
+    pip install -q -r requirements.txt
+
+    nohup python run.py > /tmp/backend.log 2>&1 &
+    BACKEND_PID=$!
+    echo "Backend запущен (PID: $BACKEND_PID)"
+    echo "Логи: /tmp/backend.log"
+
+    cd "$PROJECT_ROOT"
+
+    if ! wait_for_http "http://localhost:8000/health" 10 "Backend"; then
+        echo -e "${RED}❌ Не удалось дождаться готовности Backend${NC}"
     fi
 fi
 
-if curl -s http://localhost:8000/health > /dev/null 2>&1; then
+if check_http "http://localhost:8000/health"; then
     echo -e "${GREEN}✅ Backend работает${NC}"
 else
     echo -e "${RED}❌ Не удалось запустить Backend${NC}"
@@ -116,15 +147,14 @@ echo ""
 echo "📋 Шаг 5: Запуск Celery Worker..."
 if ! pgrep -f "celery.*worker" > /dev/null; then
     echo "Запуск Celery Worker..."
-    cd backend
-    source venv/bin/activate
+    activate_backend_venv
     
     nohup celery -A app.celery_app worker --loglevel=info > /tmp/celery_worker.log 2>&1 &
     CELERY_WORKER_PID=$!
     echo "Celery Worker запущен (PID: $CELERY_WORKER_PID)"
     echo "Логи: /tmp/celery_worker.log"
     
-    cd ..
+    cd "$PROJECT_ROOT"
     sleep 3
 else
     echo -e "${YELLOW}⚠️  Celery Worker уже запущен${NC}"
@@ -142,15 +172,14 @@ echo ""
 echo "📋 Шаг 6: Запуск Celery Beat..."
 if ! pgrep -f "celery.*beat" > /dev/null; then
     echo "Запуск Celery Beat..."
-    cd backend
-    source venv/bin/activate
+    activate_backend_venv
     
     nohup celery -A app.celery_app beat --loglevel=info > /tmp/celery_beat.log 2>&1 &
     CELERY_BEAT_PID=$!
     echo "Celery Beat запущен (PID: $CELERY_BEAT_PID)"
     echo "Логи: /tmp/celery_beat.log"
     
-    cd ..
+    cd "$PROJECT_ROOT"
     sleep 2
 else
     echo -e "${YELLOW}⚠️  Celery Beat уже запущен${NC}"
@@ -166,39 +195,27 @@ fi
 # Шаг 7: Запуск Frontend
 echo ""
 echo "📋 Шаг 7: Запуск Frontend..."
-if ! curl -s http://localhost:9002 > /dev/null 2>&1; then
+if ! check_http "http://localhost:9002"; then
     echo "Запуск Frontend..."
-    
-    # Проверяем, запущен ли уже
-    if pgrep -f "next dev" > /dev/null; then
-        echo -e "${YELLOW}⚠️  Frontend уже запущен${NC}"
-    else
-        # Проверяем наличие node_modules
-        if [ ! -d "node_modules" ]; then
-            echo "Установка зависимостей Frontend..."
-            npm install
-        fi
-        
-        # Запуск в фоне
-        nohup npm run dev > /tmp/frontend.log 2>&1 &
-        FRONTEND_PID=$!
-        echo "Frontend запущен (PID: $FRONTEND_PID)"
-        echo "Логи: /tmp/frontend.log"
-        
-        # Ожидание готовности
-        echo "Ожидание готовности Frontend..."
-        for i in {1..15}; do
-            sleep 2
-            if curl -s http://localhost:9002 > /dev/null 2>&1; then
-                echo -e "${GREEN}✅ Frontend готов${NC}"
-                break
-            fi
-            echo "  Ожидание... ($i/15)"
-        done
+
+    stop_stale_process "next dev" "Frontend"
+
+    if [ ! -d "$PROJECT_ROOT/node_modules" ]; then
+        echo "Установка зависимостей Frontend..."
+        npm install
+    fi
+
+    nohup npm run dev > /tmp/frontend.log 2>&1 &
+    FRONTEND_PID=$!
+    echo "Frontend запущен (PID: $FRONTEND_PID)"
+    echo "Логи: /tmp/frontend.log"
+
+    if ! wait_for_http "http://localhost:9002" 15 "Frontend"; then
+        echo -e "${YELLOW}⚠️  Frontend не успел подняться за отведенное время${NC}"
     fi
 fi
 
-if curl -s http://localhost:9002 > /dev/null 2>&1; then
+if check_http "http://localhost:9002"; then
     echo -e "${GREEN}✅ Frontend работает${NC}"
 else
     echo -e "${YELLOW}⚠️  Frontend запускается (может потребоваться больше времени)${NC}"

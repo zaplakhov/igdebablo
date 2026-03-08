@@ -105,7 +105,7 @@ DATABASE_URL=postgresql://user:password@localhost:5432/igdebablo
 
 ```bash
 cd backend
-source venv/bin/activate  # или активируйте виртуальное окружение
+source .venv/bin/activate 2>/dev/null || source venv/bin/activate
 alembic upgrade head
 ```
 
@@ -149,7 +149,7 @@ psql -U postgres -d igdebablo < backup_wb_ease.sql
 
 ```bash
 cd backend
-source venv/bin/activate
+source .venv/bin/activate 2>/dev/null || source venv/bin/activate
 alembic upgrade head
 ```
 
@@ -204,7 +204,6 @@ cat backend/.env | grep DATABASE_URL
 1. Создайте первого администратора (см. [ADMIN_SETUP.md](ADMIN_SETUP.md))
 2. Проверьте работу API через Swagger UI: http://localhost:8000/docs
 3. Протестируйте основные функции приложения
-
 
 
 

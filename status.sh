@@ -13,6 +13,11 @@ CYAN='\033[96m'
 NC='\033[0m'
 BOLD='\033[1m'
 
+get_listen_pid() {
+    local port=$1
+    lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -1
+}
+
 # Функция для форматирования времени
 format_uptime() {
     local seconds=$1
@@ -62,16 +67,10 @@ get_uptime() {
     fi
 }
 
-# Функция для проверки порта
-check_port() {
-    local port=$1
-    lsof -i :$port > /dev/null 2>&1
-}
-
 # Функция для проверки HTTP endpoint
 check_http() {
     local url=$1
-    curl -s --max-time 2 "$url" > /dev/null 2>&1
+    curl -s --max-time 5 "$url" > /dev/null 2>&1
 }
 
 echo ""
@@ -131,6 +130,11 @@ echo ""
 echo -e "${BOLD}📦 Backend API${NC}"
 echo "────────────────────────────────────────────────────────────"
 BACKEND_PID=$(get_pid "python.*run.py")
+BACKEND_PORT_PID=$(get_listen_pid 8000)
+if [ -z "$BACKEND_PID" ] && [ -n "$BACKEND_PORT_PID" ]; then
+    BACKEND_PID="$BACKEND_PORT_PID"
+fi
+
 if [ -n "$BACKEND_PID" ] && check_http "http://localhost:8000/health"; then
     BACKEND_UPTIME=$(get_uptime "$BACKEND_PID")
     echo -e "  Статус:     ${GREEN}✅ Работает${NC}"
@@ -148,6 +152,8 @@ else
     echo -e "  Статус:     ${RED}❌ Не работает${NC}"
     if [ -n "$BACKEND_PID" ]; then
         echo -e "  PID найден: ${YELLOW}$BACKEND_PID${NC} (но не отвечает на запросы)${NC}"
+    elif [ -n "$BACKEND_PORT_PID" ]; then
+        echo -e "  Порт 8000 занят PID: ${YELLOW}$BACKEND_PORT_PID${NC}"
     fi
 fi
 echo ""
@@ -156,6 +162,11 @@ echo ""
 echo -e "${BOLD}📦 Frontend (Next.js)${NC}"
 echo "────────────────────────────────────────────────────────────"
 FRONTEND_PID=$(get_pid "next dev")
+FRONTEND_PORT_PID=$(get_listen_pid 9002)
+if [ -z "$FRONTEND_PID" ] && [ -n "$FRONTEND_PORT_PID" ]; then
+    FRONTEND_PID="$FRONTEND_PORT_PID"
+fi
+
 if [ -n "$FRONTEND_PID" ] && check_http "http://localhost:9002"; then
     FRONTEND_UPTIME=$(get_uptime "$FRONTEND_PID")
     echo -e "  Статус:     ${GREEN}✅ Работает${NC}"
@@ -163,10 +174,16 @@ if [ -n "$FRONTEND_PID" ] && check_http "http://localhost:9002"; then
     echo -e "  Порт:       ${CYAN}9002${NC}"
     echo -e "  PID:        ${CYAN}$FRONTEND_PID${NC}"
     echo -e "  Время работы: ${CYAN}$(format_uptime $FRONTEND_UPTIME)${NC}"
+    if [ -f "/tmp/frontend.log" ]; then
+        LOG_SIZE=$(ls -lh /tmp/frontend.log | awk '{print $5}')
+        echo -e "  Размер лога: ${CYAN}$LOG_SIZE${NC}"
+    fi
 else
     echo -e "  Статус:     ${RED}❌ Не работает${NC}"
     if [ -n "$FRONTEND_PID" ]; then
         echo -e "  PID найден: ${YELLOW}$FRONTEND_PID${NC} (но не отвечает на запросы)${NC}"
+    elif [ -n "$FRONTEND_PORT_PID" ]; then
+        echo -e "  Порт 9002 занят PID: ${YELLOW}$FRONTEND_PORT_PID${NC}"
     fi
 fi
 echo ""
@@ -255,6 +272,7 @@ echo -e "${BOLD}📝 Логи:${NC}"
 echo -e "  • Backend:       ${CYAN}/tmp/backend.log${NC}"
 echo -e "  • Celery Worker: ${CYAN}/tmp/celery_worker.log${NC}"
 echo -e "  • Celery Beat:   ${CYAN}/tmp/celery_beat.log${NC}"
+echo -e "  • Frontend:      ${CYAN}/tmp/frontend.log${NC}"
 echo ""
 
 echo -e "${BOLD}⚙️  Управление:${NC}"
@@ -262,4 +280,3 @@ echo -e "  • Запуск:        ${CYAN}./start_all.sh${NC}"
 echo -e "  • Остановка:     ${CYAN}./stop_all.sh${NC}"
 echo -e "  • Статус:        ${CYAN}./status.sh${NC}"
 echo ""
-

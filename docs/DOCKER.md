@@ -1,270 +1,76 @@
-# Развертывание с Docker
+# Docker
 
-## Предварительные требования
+## Важное замечание
 
-- Docker 20.10+
-- Docker Compose 2.0+
+Текущий `docker-compose.yml` ориентирован в первую очередь на containerized/deployment-сценарий и внутреннюю сеть сервисов. Для повседневной локальной разработки основной поддерживаемый путь — `make start` и локальные скрипты.
 
-## Быстрый старт
+## Что описано в compose
 
-### 1. Подготовка
+- `postgres`
+- `redis`
+- `backend`
+- `celery_worker`
+- `celery_beat`
+- `frontend`
 
-1. Скопируйте файл с переменными окружения:
-```bash
-cp .env.docker.example .env
-```
-
-2. Отредактируйте `.env` файл и укажите:
-   - `POSTGRES_PASSWORD` - пароль для PostgreSQL
-   - `JWT_SECRET` - секретный ключ для JWT
-   - `TELEGRAM_BOT_TOKEN` - токен Telegram бота (если используется)
-   - `WB_API_BASE_URL` - URL Wildberries API
-
-### 2. Запуск всех сервисов
+## Запуск compose-стека
 
 ```bash
 docker-compose up -d
-```
-
-Эта команда запустит:
-- PostgreSQL базу данных
-- Backend API (FastAPI)
-- Frontend (Next.js)
-
-### 3. Проверка статуса
-
-```bash
 docker-compose ps
-```
-
-Все сервисы должны быть в статусе "Up".
-
-### 4. Просмотр логов
-
-```bash
-# Все сервисы
 docker-compose logs -f
-
-# Только backend
-docker-compose logs -f backend
-
-# Только frontend
-docker-compose logs -f frontend
-
-# Только postgres
-docker-compose logs -f postgres
 ```
-
-### 5. Остановка
-
-```bash
-docker-compose down
-```
-
-Для удаления всех данных (включая базу данных):
-```bash
-docker-compose down -v
-```
-
-## Применение миграций
-
-Миграции применяются автоматически при запуске backend контейнера. Если нужно применить вручную:
-
-```bash
-docker-compose exec backend alembic upgrade head
-```
-
-## Создание новой миграции
-
-```bash
-docker-compose exec backend alembic revision --autogenerate -m "описание изменений"
-```
-
-## Доступ к сервисам
-
-После запуска сервисы будут доступны:
-
-- **Backend API:** http://localhost:8000
-- **API Документация:** http://localhost:8000/docs
-- **Frontend:** http://localhost:3000
-- **PostgreSQL:** localhost:5432
 
 ## Переменные окружения
 
-Все переменные окружения настраиваются в файле `.env`. Основные:
+Используется корневой `.env`.
 
-### PostgreSQL
-- `POSTGRES_USER` - пользователь БД
-- `POSTGRES_PASSWORD` - пароль БД
-- `POSTGRES_DB` - имя базы данных
+Примеры ключевых переменных:
 
-### Backend
-- `DATABASE_URL` - автоматически формируется из настроек PostgreSQL
-- `JWT_SECRET` - секретный ключ для JWT токенов
-- `CORS_ORIGINS` - разрешенные origins для CORS
-- `TELEGRAM_BOT_TOKEN` - токен Telegram бота
+- `POSTGRES_USER`
+- `POSTGRES_PASSWORD`
+- `POSTGRES_DB`
+- `JWT_SECRET`
+- `CORS_ORIGINS`
+- `NEXT_PUBLIC_API_URL`
+- `ENCRYPTION_KEY`
 
-### Frontend
-- `NEXT_PUBLIC_API_URL` - URL backend API
+## Что важно знать про текущую версию
 
-## Пересборка образов
-
-Если изменили код и нужно пересобрать образы:
-
-```bash
-# Пересборка всех образов
-docker-compose build
-
-# Пересборка конкретного сервиса
-docker-compose build backend
-docker-compose build frontend
-
-# Пересборка и перезапуск
-docker-compose up -d --build
-```
-
-## Работа с базой данных
-
-### Подключение к PostgreSQL
-
-```bash
-docker-compose exec postgres psql -U postgres -d igdebablo
-```
-
-### Резервное копирование
-
-```bash
-docker-compose exec postgres pg_dump -U postgres igdebablo > backup.sql
-```
-
-### Восстановление из backup
-
-```bash
-docker-compose exec -T postgres psql -U postgres igdebablo < backup.sql
-```
-
-## Отладка
-
-### Вход в контейнер
-
-```bash
-# Backend контейнер
-docker-compose exec backend bash
-
-# Frontend контейнер
-docker-compose exec frontend sh
-
-# PostgreSQL контейнер
-docker-compose exec postgres sh
-```
-
-### Проверка логов
-
-```bash
-# Последние 100 строк логов backend
-docker-compose logs --tail=100 backend
-
-# Логи с фильтрацией
-docker-compose logs backend | grep ERROR
-```
-
-## Production развертывание
-
-Для production рекомендуется:
-
-1. Использовать отдельный файл `docker-compose.prod.yml`
-2. Настроить SSL/TLS (через Nginx или Traefik)
-3. Использовать секреты Docker вместо `.env` файла
-4. Настроить мониторинг и логирование
-5. Использовать managed PostgreSQL вместо контейнера
-
-### Пример production конфигурации
-
-```yaml
-# docker-compose.prod.yml
-version: '3.8'
-
-services:
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    environment:
-      DATABASE_URL: ${DATABASE_URL}
-      JWT_SECRET: ${JWT_SECRET}
-      # ... другие переменные
-    restart: always
-    deploy:
-      replicas: 2
-      resources:
-        limits:
-          cpus: '1'
-          memory: 1G
-```
-
-## Troubleshooting
-
-### Проблема: Контейнер не запускается
-
-```bash
-# Проверьте логи
-docker-compose logs backend
-
-# Проверьте статус
-docker-compose ps
-```
-
-### Проблема: База данных не подключается
-
-```bash
-# Проверьте, что PostgreSQL запущен
-docker-compose ps postgres
-
-# Проверьте логи PostgreSQL
-docker-compose logs postgres
-
-# Проверьте переменные окружения
-docker-compose exec backend env | grep DATABASE
-```
-
-### Проблема: Порт уже занят
-
-Измените порты в `docker-compose.yml`:
-
-```yaml
-ports:
-  - "8001:8000"  # Вместо 8000:8000
-```
-
-### Очистка
-
-```bash
-# Остановка и удаление контейнеров
-docker-compose down
-
-# Удаление контейнеров, сетей и volumes
-docker-compose down -v
-
-# Удаление образов
-docker-compose down --rmi all
-```
+- в `docker-compose.yml` сервисы не публикуют локальные порты наружу как dev-окружение по умолчанию
+- compose подходит для изолированного стека и deployment-пайплайна
+- если вам нужен обычный локальный доступ к `http://localhost:8000` и `http://localhost:9002`, используйте `make start`
 
 ## Полезные команды
 
 ```bash
-# Перезапуск сервиса
-docker-compose restart backend
-
-# Остановка конкретного сервиса
-docker-compose stop backend
-
-# Запуск конкретного сервиса
-docker-compose start backend
-
-# Просмотр использования ресурсов
-docker stats
-
-# Очистка неиспользуемых ресурсов
-docker system prune -a
+docker-compose up -d
+docker-compose down
+docker-compose logs -f backend
+docker-compose logs -f celery_worker
+docker-compose exec backend alembic upgrade head
+docker-compose exec backend bash
 ```
 
+## Когда использовать Docker
+
+Используйте Docker, если нужно:
+
+- проверить контейнерный сценарий
+- прогнать compose-стек перед deployment
+- отладить поведение сервисов внутри контейнерной сети
+
+## Когда не использовать Docker
+
+Не используйте как основной путь локальной разработки, если вам нужно быстро менять frontend/backend и видеть сервисы на стандартных локальных URL. Для этого уже настроены:
+
+```bash
+make start
+make status
+```
+
+## Связанные документы
+
+- `DOCKER_QUICK_START.md`
+- `deployment.md`
+- `SETUP.md`

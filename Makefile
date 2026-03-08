@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: help start stop stop-interactive status restart logs up down ps
+.PHONY: help start stop stop-interactive status restart logs up down ps backend frontend health
 
 help:
 	@echo "Доступные команды:"
@@ -10,6 +10,9 @@ help:
 	@echo "  make status           - показать статус всех сервисов"
 	@echo "  make restart          - перезапустить сервисы"
 	@echo "  make logs             - показать пути к логам"
+	@echo "  make backend          - запустить только backend"
+	@echo "  make frontend         - запустить только frontend"
+	@echo "  make health           - выполнить health-check всех сервисов"
 	@echo "  make up               - алиас для make start"
 	@echo "  make down             - алиас для make stop"
 	@echo "  make ps               - алиас для make status"
@@ -25,6 +28,15 @@ stop-interactive:
 
 status:
 	@./status.sh
+
+backend:
+	@./start_backend.sh
+
+frontend:
+	@npm run dev
+
+health:
+	@python backend/tests/integration/health_check.py
 
 restart: stop start
 

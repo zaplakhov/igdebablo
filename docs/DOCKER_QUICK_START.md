@@ -1,58 +1,44 @@
 # Быстрый старт с Docker
 
-## Запуск за 3 шага
+## Когда использовать этот сценарий
 
-### 1. Подготовка
+Этот сценарий нужен, если вы хотите поднять compose-стек контейнеров. Для обычной локальной разработки все еще рекомендуется `make start`.
+
+## Шаги
+
+### 1. Подготовьте `.env`
 
 ```bash
-# Скопируйте файл с переменными окружения
-cp .env.docker.example .env
-
-# Отредактируйте .env и укажите ваш WB API токен (если есть)
-# nano .env
+cp .env.example .env
 ```
 
-### 2. Запуск
+Проверьте значения минимум для:
+
+- `POSTGRES_PASSWORD`
+- `JWT_SECRET`
+- `NEXT_PUBLIC_API_URL`
+- `CORS_ORIGINS`
+
+### 2. Поднимите стек
 
 ```bash
-# Запуск всех сервисов
 docker-compose up -d
-
-# Просмотр логов
-docker-compose logs -f
+docker-compose ps
 ```
 
-### 3. Проверка
-
-- **Backend API:** http://localhost:8000
-- **API Docs:** http://localhost:8000/docs
-- **Frontend:** http://localhost:9002 (запускайте локально: `npm run dev`)
-
-## Тестирование с реальным WB токеном
-
-### Шаг 1: Получите токен WB
-
-1. Войдите в https://seller.wildberries.ru/
-2. Настройки → Интеграции по API → Создать токен
-3. Скопируйте токен
-
-### Шаг 2: Подключите аккаунт
-
-1. Откройте http://localhost:8000/docs
-2. Зарегистрируйтесь: `POST /api/auth/register`
-3. Войдите: `POST /api/auth/login` (скопируйте токен)
-4. Нажмите "Authorize" и вставьте токен
-5. Подключите WB: `POST /api/wb/accounts` с вашим WB токеном
-
-### Шаг 3: Синхронизируйте данные
+### 3. Проверьте логи
 
 ```bash
-# Через Swagger UI или cURL
-POST /api/wb/sync
-{
-  "date_from": "2024-12-01",
-  "date_to": "2024-12-23"
-}
+docker-compose logs -f backend
+docker-compose logs -f celery_worker
+```
+
+## Ограничение текущего compose
+
+В текущей версии `docker-compose.yml` не используется как основной dev-стек с опубликованными наружу локальными портами по умолчанию. Поэтому для работы через браузер на `localhost` проще и правильнее использовать локальный запуск:
+
+```bash
+make start
 ```
 
 ## Остановка
@@ -61,21 +47,7 @@ POST /api/wb/sync
 docker-compose down
 ```
 
-## Полезные команды
+## Дополнительно
 
-```bash
-# Перезапуск
-docker-compose restart
-
-# Просмотр логов backend
-docker-compose logs -f backend
-
-# Вход в контейнер
-docker-compose exec backend bash
-
-# Применение миграций вручную
-docker-compose exec backend alembic upgrade head
-```
-
-Подробнее: [DOCKER.md](DOCKER.md)
-
+- подробности: `DOCKER.md`
+- локальная разработка: `SETUP.md`

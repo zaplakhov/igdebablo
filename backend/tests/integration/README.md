@@ -1,185 +1,57 @@
-# Тесты проекта "И где бабло?"
+# Integration scripts
 
-## Описание
+Каталог `backend/tests/integration/` содержит простые smoke/integration-скрипты для ручной проверки локального окружения.
 
-Папка `testpy` содержит тесты для проверки работоспособности системы авторизации и базы данных.
+## Основные файлы
 
-## Структура тестов
+- `health_check.py` — проверка PostgreSQL, Redis, Backend, Frontend, Celery Worker и Beat
+- `run_all_tests.py` — запуск базового набора integration-проверок
+- `test_database.py` — проверка подключения к БД и базовых таблиц
+- `test_login.py` — проверка login-потока
+- `monitor_sync.py` — вспомогательный мониторинг синхронизации
 
-### `test_login.py`
-Тест для проверки функционала авторизации:
-- Проверка доступности backend
-- Проверка эндпоинта логина
-- Проверка получения данных пользователя
+## Запуск
 
-### `test_database.py`
-Тест для проверки базы данных:
-- Проверка подключения к PostgreSQL
-- Проверка наличия необходимых таблиц
-- Проверка существования пользователя в базе
+### Health-check
 
-### `run_all_tests.py`
-Главный скрипт для запуска всех тестов
-
-## Запуск тестов
-
-### Запуск всех тестов
 ```bash
-python testpy/run_all_tests.py
+python backend/tests/integration/health_check.py
+python backend/tests/integration/health_check.py --verbose
+python backend/tests/integration/health_check.py --critical-only
+python backend/tests/integration/health_check.py --json > health_status.json
+python backend/tests/integration/health_check.py --no-color
 ```
 
-### Проверка здоровья всех сервисов
+### Все smoke scripts
+
 ```bash
-# Базовая проверка
-python testpy/health_check.py
-
-# Детальный режим с логами
-python testpy/health_check.py --verbose
-
-# Только критически важные сервисы
-python testpy/health_check.py --critical-only
-
-# Вывод в JSON формате
-python testpy/health_check.py --json > health_status.json
-
-# Отключить цветной вывод
-python testpy/health_check.py --no-color
+python backend/tests/integration/run_all_tests.py
 ```
 
-### Запуск отдельного теста
-```bash
-# Тест авторизации
-python testpy/test_login.py
+### По отдельности
 
-# Тест базы данных
-python testpy/test_database.py
+```bash
+python backend/tests/integration/test_database.py
+python backend/tests/integration/test_login.py
 ```
 
-## Устранение неполадок
+## Если проверки падают
 
-### Проблема: Backend недоступен
-**Ошибка:** `Backend недоступен на http://localhost:8000`
+Сначала выполните:
 
-**Решение:**
 ```bash
-# Запустите backend
-cd backend
-python run.py
-
-# Или через Docker
-docker-compose up backend
+make status
+make health
 ```
 
-### Проблема: Нет подключения к базе данных
-**Ошибка:** `Не удалось подключиться к базе`
+Потом проверьте логи:
 
-**Решение:**
 ```bash
-# Проверьте, что PostgreSQL запущен
-# На macOS с Homebrew:
-brew services list
-brew services start postgresql
-
-# В Docker:
-docker ps | grep postgres
-docker-compose up -d postgres
+tail -f /tmp/backend.log
+tail -f /tmp/frontend.log
+tail -f /tmp/celery_worker.log
 ```
 
-### Проблема: Отсутствуют таблицы
-**Ошибка:** `Отсутствуют таблицы: users, wb_accounts, sales_data`
+## Примечание
 
-**Решение:**
-```bash
-cd backend
-alembic upgrade head
-```
-
-### Проблема: Пользователь не найден
-**Ошибка:** `Пользователь не найден`
-
-**Решение:**
-```bash
-# Создайте пользователя
-cd backend
-
-# Для тестового пользователя andrey-nch@yandex.ru
-python scripts/create_admin_simple.py --email andrey-nch@yandex.ru --password test12345
-
-# Или создайте администратора с интерактивным вводом
-python scripts/create_admin.py
-```
-
-## Проверка работоспособности
-
-### Полный цикл проверки
-
-1. **Запустите все тесты:**
-   ```bash
-   python testpy/run_all_tests.py
-   ```
-
-2. **Если все тесты прошли успешно, запустите frontend:**
-   ```bash
-   npm run dev
-   ```
-
-3. **Откройте в браузере:**
-   ```
-   http://localhost:9002
-   ```
-
-4. **Войдите в систему:**
-   - Email: `andrey-nch@yandex.ru`
-   - Password: `test12345`
-
-### Диагностика
-
-Если тесты не проходят, выполните следующие шаги:
-
-1. Проверьте переменные окружения в файле `.env`:
-   ```bash
-   cat .env | grep -E "DATABASE_URL|POSTGRES_"
-   ```
-
-2. Проверьте состояние сервисов:
-   ```bash
-   # Backend
-   curl http://localhost:8000/health
-   
-   # Frontend
-   curl http://localhost:9002
-   ```
-
-3. Проверьте логи:
-   ```bash
-   # Логи backend
-   tail -f backend/logs/app.log
-   
-   # Или если запущено напрямую
-   # В отдельном терминале
-   cd backend && python run.py
-   ```
-
-## Добавление новых тестов
-
-Для добавления нового теста:
-
-1. Создайте файл `testpy/test_<название>.py`
-2. Реализуйте проверки с понятными сообщениями об успехе/ошибке
-3. Добавьте тест в `run_all_tests.py`:
-   ```python
-   tests = [
-       ("test_database.py", "Проверка базы данных"),
-       ("test_login.py", "Проверка авторизации"),
-       ("test_new.py", "Новое описание"),
-   ]
-   ```
-
-## Конфигурация
-
-По умолчанию тесты используют следующие параметры:
-- Backend URL: `http://localhost:8000`
-- Тестовый пользователь: `andrey-nch@yandex.ru`
-- Тестовый пароль: `test12345`
-
-Для изменения параметров отредактируйте соответствующие переменные в файлах тестов.
+Это не полноценный pytest-suite, а набор быстрых сценариев для ручной валидации локальной среды.

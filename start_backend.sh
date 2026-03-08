@@ -9,14 +9,19 @@ echo ""
 cd backend
 
 # Проверка виртуального окружения
-if [ ! -d "venv" ]; then
+if [ -d ".venv" ]; then
+    VENV_DIR=".venv"
+elif [ -d "venv" ]; then
+    VENV_DIR="venv"
+else
     echo "⚠️  Виртуальное окружение не найдено. Создание..."
-    python3 -m venv venv
+    python3 -m venv .venv
+    VENV_DIR=".venv"
     echo "✅ Виртуальное окружение создано"
 fi
 
 # Активация виртуального окружения
-source venv/bin/activate
+source "$VENV_DIR/bin/activate"
 
 # Установка зависимостей (если нужно)
 echo "📦 Проверка зависимостей..."

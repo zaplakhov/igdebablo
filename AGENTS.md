@@ -33,14 +33,14 @@ This file contains guidelines for agentic coding tools working on this codebase.
   **Important:** Celery worker is required for Wildberries data synchronization. See [SETUP.md](SETUP.md) for Redis installation and Celery setup.
 
   ### Testing
-  - `python testpy/health_check.py` - Check health of all services
-  - `python testpy/run_all_tests.py` - Run all tests
-  - `python testpy/test_login.py` - Test login functionality
-  - `python testpy/test_database.py` - Test database connection and user existence
+  - `python backend/tests/integration/health_check.py` - Check health of all services
+  - `python backend/tests/integration/run_all_tests.py` - Run smoke integration checks
+  - `python backend/tests/integration/test_login.py` - Test login functionality
+  - `python backend/tests/integration/test_database.py` - Test database connection and user existence
 
-  See [testpy/README.md](testpy/README.md) for more details about testing.
+  See [backend/tests/integration/README.md](backend/tests/integration/README.md) for more details about testing.
 
-  **Important:** Run `python testpy/health_check.py` before starting development to ensure all services are running!
+  **Important:** Run `python backend/tests/integration/health_check.py` before starting development to ensure all services are running!
 
  ## Tech Stack
 

@@ -1,297 +1,150 @@
-# Скрипты управления проектом
+# Скрипты и команды управления
 
-Проект включает несколько удобных скриптов для управления всеми сервисами.
+## Рекомендуемый интерфейс
 
-## Доступные скрипты
+Для повседневной работы используйте `Makefile`:
 
-### `./start_all.sh` - Запуск всех сервисов
-
-Автоматически запускает все компоненты проекта в правильном порядке:
-
-1. **PostgreSQL** - проверяет и запускает через Homebrew при необходимости
-2. **Redis** - проверяет и запускает через Homebrew при необходимости
-3. **Backend API** - запускает FastAPI сервер на порту 8000
-4. **Celery Worker** - запускает воркер для асинхронных задач
-5. **Celery Beat** - запускает планировщик задач
-6. **Frontend** - запускает Next.js dev сервер на порту 9002
-
-**Использование:**
 ```bash
-./start_all.sh
+make help
 ```
 
-**Особенности:**
-- Проверяет наличие виртуального окружения и зависимостей
-- Автоматически устанавливает зависимости при необходимости
-- Ожидает готовности каждого сервиса перед запуском следующего
-- Показывает PID процессов и пути к логам
+Доступные актуальные команды:
 
-**Логи:**
-- Backend: `/tmp/backend.log`
-- Celery Worker: `/tmp/celery_worker.log`
-- Celery Beat: `/tmp/celery_beat.log`
-- Frontend: `/tmp/frontend.log`
-
----
-
-### `./stop_all.sh` - Остановка всех сервисов
-
-Останавливает все запущенные сервисы проекта.
-
-**Использование:**
 ```bash
-./stop_all.sh
+make start
+make stop
+make stop-interactive
+make status
+make restart
+make logs
+make backend
+make frontend
+make health
 ```
 
-**Что останавливается:**
+## Shell-скрипты
+
+### `./start_all.sh`
+
+Запускает локальное окружение целиком:
+
+- PostgreSQL
+- Redis
 - Backend API
 - Celery Worker
 - Celery Beat
 - Frontend
 
-**Опционально (с подтверждением):**
-- PostgreSQL
-- Redis
+Особенности текущей версии:
 
----
+- проверяет HTTP-доступность сервисов с таймаутом
+- умеет перезапускать зависшие backend/frontend процессы
+- использует `backend/.venv`, затем `backend/venv`
+- пишет логи в `/tmp`
 
-### `./status.sh` - Статус всех сервисов
+Запуск:
 
-Показывает детальную информацию о состоянии всех сервисов.
-
-**Использование:**
 ```bash
-./status.sh
-```
-
-**Отображаемая информация:**
-
-Для каждого сервиса:
-- ✅ Статус работы (работает/не работает)
-- 🔢 PID процесса
-- ⏱️ Время работы (uptime)
-- 📊 Дополнительная информация (порты, размеры логов, использование памяти)
-
-**Пример вывода:**
-```
-╔════════════════════════════════════════════════════════════╗
-║  📊 СТАТУС ПРИЛОЖЕНИЯ 'И ГДЕ БАБЛО?'                      ║
-╚════════════════════════════════════════════════════════════╝
-
-📦 PostgreSQL
-────────────────────────────────────────────────────────────
-  Статус:     ✅ Работает
-  Порт:       5432
-  PID:        12345
-  Время работы: 3д 19ч 53м
-
-📦 Redis
-────────────────────────────────────────────────────────────
-  Статус:     ✅ Работает
-  Порт:       6379
-  PID:        62411
-  Время работы: 3д 19ч 53м
-  Использовано памяти: 1.58M
-
-📦 Backend API
-────────────────────────────────────────────────────────────
-  Статус:     ✅ Работает
-  URL:        http://localhost:8000
-  Порт:       8000
-  PID:        90516
-  Время работы: 3м
-  Размер лога: 16K
-
-📦 Frontend (Next.js)
-────────────────────────────────────────────────────────────
-  Статус:     ✅ Работает
-  URL:        http://localhost:9002
-  Порт:       9002
-  PID:        47013
-  Время работы: 5ч 0м
-
-📦 Celery Worker
-────────────────────────────────────────────────────────────
-  Статус:     ✅ Работает
-  Процессов:  9
-  PID (первый): 49065
-  Время работы: 52м
-  Все PID:    49065 49108 49109 49117 49118 49119 49120 49121 49122
-  Размер лога: 489K
-
-📦 Celery Beat
-────────────────────────────────────────────────────────────
-  Статус:     ✅ Работает
-  PID:        86783
-  Время работы: 2ч 8м
-  Размер лога: 10K
-
-╔════════════════════════════════════════════════════════════╗
-║  📈 ИТОГОВАЯ СТАТИСТИКА                                   ║
-╚════════════════════════════════════════════════════════════╝
-
-  Статус: ✅ ВСЕ СЕРВИСЫ РАБОТАЮТ (6/6)
-
-🔗 Быстрые ссылки:
-  • Backend API:    http://localhost:8000
-  • API Docs:       http://localhost:8000/docs
-  • Frontend:       http://localhost:9002
-
-📝 Логи:
-  • Backend:       /tmp/backend.log
-  • Celery Worker: /tmp/celery_worker.log
-  • Celery Beat:   /tmp/celery_beat.log
-
-⚙️  Управление:
-  • Запуск:        ./start_all.sh
-  • Остановка:     ./stop_all.sh
-  • Статус:        ./status.sh
-```
-
----
-
-## Быстрый старт
-
-### Первый запуск
-```bash
-# 1. Запустить все сервисы
 ./start_all.sh
-
-# 2. Проверить статус
-./status.sh
-
-# 3. Открыть в браузере
-open http://localhost:9002
 ```
 
-### Остановка
+### `./stop_all.sh`
+
+Останавливает локальные процессы приложения:
+
+- backend
+- celery worker
+- celery beat
+- frontend
+
+Опционально предлагает остановить PostgreSQL и Redis.
+
 ```bash
 ./stop_all.sh
 ```
 
-### Проверка статуса
+### `./status.sh`
+
+Показывает:
+
+- статус HTTP-сервисов
+- PID процессов
+- uptime
+- размеры логов
+- итоговую сводку по всем сервисам
+
 ```bash
 ./status.sh
 ```
 
----
+### `./start_backend.sh`
 
-## Устранение проблем
+Запускает только backend вручную, используя `backend/.venv` или `backend/venv`.
 
-### Сервис не запускается
-
-1. **Проверьте логи:**
-   ```bash
-   tail -50 /tmp/backend.log
-   tail -50 /tmp/frontend.log
-   ```
-
-2. **Проверьте, не заняты ли порты:**
-   ```bash
-   lsof -i :8000  # Backend
-   lsof -i :9002  # Frontend
-   ```
-
-3. **Убейте старые процессы:**
-   ```bash
-   pkill -f "python.*run.py"
-   pkill -f "next dev"
-   pkill -f "celery"
-   ```
-
-4. **Запустите заново:**
-   ```bash
-   ./start_all.sh
-   ```
-
-### Frontend не запускается
-
-Если Frontend не запускается автоматически:
 ```bash
-cd /path/to/project
-npm install  # Установить зависимости
-npm run dev  # Запустить вручную
+./start_backend.sh
 ```
 
-### Backend не отвечает
+### `./check_health.sh`
 
-1. **Проверьте виртуальное окружение:**
-   ```bash
-   cd backend
-   source venv/bin/activate
-   pip install -r requirements.txt
-   ```
+Быстрая обертка для проверки среды перед разработкой.
 
-2. **Проверьте подключение к БД:**
-   ```bash
-   pg_isready -h localhost -U deniszaplakhov
-   ```
+### `./check_backend.sh`
 
----
+Отладочный скрипт для ручной проверки backend и CORS.
 
-## Дополнительные команды
+## Логи
 
-### Просмотр логов в реальном времени
+- Backend: `/tmp/backend.log`
+- Celery Worker: `/tmp/celery_worker.log`
+- Celery Beat: `/tmp/celery_beat.log`
+- Frontend: `/tmp/frontend.log`
+
+Просмотр:
+
 ```bash
-# Backend
 tail -f /tmp/backend.log
-
-# Celery Worker
 tail -f /tmp/celery_worker.log
-
-# Celery Beat
 tail -f /tmp/celery_beat.log
-
-# Frontend
 tail -f /tmp/frontend.log
 ```
 
-### Ручной запуск отдельных сервисов
+## Полезные сценарии
 
-**Backend:**
+### Полный локальный запуск
+
 ```bash
-cd backend
-source venv/bin/activate
-python run.py
+npm install
+make start
+make status
 ```
 
-**Celery Worker:**
+### Только backend
+
 ```bash
-cd backend
-source venv/bin/activate
-celery -A app.celery_app worker --loglevel=info
+make backend
 ```
 
-**Celery Beat:**
+### Только frontend
+
 ```bash
-cd backend
-source venv/bin/activate
-celery -A app.celery_app beat --loglevel=info
+make frontend
 ```
 
-**Frontend:**
+### Быстрая диагностика
+
 ```bash
-npm run dev
+make health
+./status.sh
 ```
 
----
+## Если сервис завис
 
-## Порты и URL
+Обычно достаточно:
 
-| Сервис | Порт | URL |
-|--------|------|-----|
-| Backend API | 8000 | http://localhost:8000 |
-| API Docs | 8000 | http://localhost:8000/docs |
-| Frontend | 9002 | http://localhost:9002 |
-| PostgreSQL | 5432 | localhost:5432 |
-| Redis | 6379 | localhost:6379 |
+```bash
+make stop
+make start
+```
 
----
-
-## Примечания
-
-- Все скрипты требуют прав на выполнение (`chmod +x`)
-- Скрипты используют цветной вывод для лучшей читаемости
-- Логи сохраняются в `/tmp/` для удобства доступа
-- Скрипты автоматически определяют наличие процессов перед запуском
-
+`start_all.sh` в текущей версии сам перезапускает найденные stale-процессы backend/frontend.

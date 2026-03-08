@@ -1,193 +1,106 @@
 # И где бабло?
 
-Аналитическая платформа для продавцов Wildberries. Показывает реальную прибыль, unit-экономику и уведомляет в Telegram о важных событиях.
+Платформа аналитики для продавцов Wildberries: дашборд прибыли, unit-экономика, синхронизация данных WB, загрузка себестоимости и админ-панель.
 
-## 🏗️ Архитектура
+## Что входит в проект
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                              КЛИЕНТ                                      │
-│  ┌─────────────────────────────────────────────────────────────────┐    │
-│  │                     Next.js 15 Frontend                          │    │
-│  │   React 19 + TypeScript + Tailwind CSS + shadcn/ui               │    │
-│  └─────────────────────────────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                               BACKEND                                    │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────────┐  │
-│  │   FastAPI       │  │  MetricsService │  │    WB API Client        │  │
-│  │   REST API      │──│  KPI расчёты    │──│    + RateLimitManager   │  │
-│  │   /api/v1/*     │  │  Unit-экономика │  │    Exponential backoff  │  │
-│  └────────┬────────┘  └─────────────────┘  └────────────┬────────────┘  │
-│           │                                              │               │
-│  ┌────────┴────────┐  ┌─────────────────┐  ┌────────────┴────────────┐  │
-│  │   Auth Service  │  │  TokenValidator │  │    Celery Workers       │  │
-│  │   JWT + bcrypt  │  │  Проверка прав  │  │    Фоновая синхронизация│  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────────────┘
-                    │                                   │
-         ┌──────────┴──────────┐             ┌──────────┴──────────┐
-         ▼                     ▼             ▼                     ▼
-┌─────────────────┐   ┌─────────────────┐   ┌─────────────────────────────┐
-│   PostgreSQL    │   │     Redis       │   │      Wildberries API        │
-│   База данных   │   │   Cache + Queue │   │   Данные о продажах         │
-│   + SyncLog     │   │   L1/L2 кэш     │   │   Отчёты, статистика        │
-└─────────────────┘   └─────────────────┘   └─────────────────────────────┘
-```
+- `Frontend` — Next.js 15, React 19, TypeScript, Tailwind, shadcn/ui
+- `Backend` — FastAPI, SQLAlchemy, Alembic
+- `Async` — Redis, Celery Worker, Celery Beat
+- `Data` — PostgreSQL
 
-## 🚀 Быстрый старт
+## Локальный запуск
+
+Рекомендуемый способ для разработки:
 
 ```bash
-# 1. Клонирование и настройка
-git clone <repo>
-cp .env.example .env
+# 1. Установить зависимости frontend
+npm install
 
-# 2. Запуск всех сервисов
-./start_all.sh
+# 2. Запустить все локальные сервисы
+make start
 
-# 3. Проверка статуса
-./status.sh
+# 3. Проверить статус
+make status
 ```
 
-**URL:**
-- 🌐 Frontend: http://localhost:9002
-- 🔌 API: http://localhost:8000
-- 📚 Swagger: http://localhost:8000/docs
-- 📖 ReDoc: http://localhost:8000/redoc
+Доступные URL после запуска:
 
-## 📊 Возможности
+- Frontend: `http://localhost:9002`
+- Backend API: `http://localhost:8000`
+- Swagger: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
 
-| Функция | Описание |
-|---------|----------|
-| 📈 **Дашборд** | KPI: выручка, прибыль, расходы, возвраты |
-| 💰 **Unit-экономика** | Анализ прибыльности по SKU |
-| 🔄 **Синхронизация** | Автоматическое обновление данных из WB |
-| 🔔 **Уведомления** | Telegram бот для оповещений |
-| 📦 **Себестоимость** | Загрузка и управление ценами закупки |
+## Основные команды
 
-## 🛠️ Технологии
+```bash
+make start            # запустить все локальные сервисы
+make stop             # остановить сервисы без PostgreSQL/Redis
+make stop-interactive # остановить сервисы с вопросами по PostgreSQL/Redis
+make status           # показать статус сервисов
+make health           # health-check всех сервисов
 
-### Frontend
-- **Next.js 16** с App Router
-- **React 19** + TypeScript 5.9
-- **Tailwind CSS** + shadcn/ui
-- **Chart.js** для графиков
+npm run dev           # frontend dev server на 9002
+npm run build         # production build frontend
+npm run lint          # ESLint
+npm run typecheck     # TypeScript
 
-### Backend
-- **FastAPI 0.135** + Pydantic v2
-- **SQLAlchemy 2.0** + Alembic
-- **Celery** + Redis (очереди)
-- **PostgreSQL 15**
-- **Python 3.12**
-
-### Minimum Runtime Requirements
-- **Node.js**: 20.9+ (LTS)
-- **Python**: 3.12
-- **PostgreSQL**: 15.x
-- **Redis**: 7.x
-
-### Сервисы
-- **MetricsService** — расчёт KPI по формулам
-- **RateLimitManager** — защита от rate-limit WB API
-- **TokenValidator** — валидация WB токенов
-
-## 📁 Структура проекта
-
+./start_backend.sh    # только backend
+./start_all.sh        # все локальные сервисы
+./status.sh           # подробный статус
 ```
+
+## Структура проекта
+
+```text
 igdebablo/
-├── backend/
-│   ├── app/
-│   │   ├── api/           # REST endpoints
-│   │   ├── models/        # SQLAlchemy модели
-│   │   ├── services/      # Бизнес-логика
-│   │   │   ├── metrics_service.py    # KPI расчёты
-│   │   │   ├── wb_service.py         # WB интеграция
-│   │   │   └── wb_client.py          # HTTP клиент
-│   │   ├── utils/
-│   │   │   ├── cache.py              # L1/L2 кэширование
-│   │   │   ├── rate_limit_manager.py # Rate limiting
-│   │   │   └── token_validator.py    # Валидация токенов
-│   │   └── tasks/         # Celery задачи
-│   └── tests/             # Юнит-тесты (53+)
-├── src/                   # Next.js frontend
-├── scripts/
-│   ├── debug/             # Отладочные скрипты
-│   └── sync/              # Скрипты синхронизации
-├── docs/                  # Документация
-└── docker-compose.yml
+├── src/                        # Next.js App Router frontend
+├── backend/                    # FastAPI backend
+│   ├── app/                    # API, сервисы, модели, задачи
+│   ├── alembic/                # миграции
+│   └── tests/                  # unit/integration тесты
+├── docs/                       # пользовательская и техническая документация
+├── scripts/                    # вспомогательные shell-скрипты
+├── start_all.sh                # запуск локального окружения
+├── stop_all.sh                 # остановка локального окружения
+├── status.sh                   # статус локального окружения
+└── Makefile                    # короткие команды управления
 ```
 
-## 📚 Документация
+## Ключевые возможности
 
-| Документ | Описание |
-|----------|----------|
-| [docs/SETUP.md](docs/SETUP.md) | Полная инструкция по установке |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Руководство разработчика |
-| [docs/api.md](docs/api.md) | API документация |
-| [docs/DOCKER.md](docs/DOCKER.md) | Docker развёртывание |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Архитектура системы |
-| [docs/WB_CLASSIFICATION.md](docs/WB_CLASSIFICATION.md) | Классификация операций WB |
+- дашборд KPI по продажам и расходам
+- unit-экономика по SKU и категориям
+- синхронизация Wildberries через Celery
+- загрузка CSV с себестоимостью
+- Telegram-интеграция
+- администрирование пользователей
 
-## 🧪 Тестирование
+## Документация
+
+- `docs/README.md` — индекс документации
+- `docs/QUICK_START.md` — быстрый старт
+- `docs/SETUP.md` — полная настройка локального окружения
+- `docs/DEVELOPMENT.md` — разработка и структура проекта
+- `docs/SCRIPTS.md` — локальные скрипты и `Makefile`
+- `docs/TROUBLESHOOTING.md` — типовые проблемы и решения
+- `docs/DOCKER.md` — Docker/Coolify сценарии
+
+## Docker
+
+`docker-compose.yml` в текущей версии ориентирован на контейнерный стек backend/postgres/redis/celery/frontend и deployment-сценарии. Для локальной разработки основной и поддерживаемый путь — запуск через `make start` / `./start_all.sh`.
+
+## Тестирование
 
 ```bash
-cd backend
+python backend/tests/integration/health_check.py
+python backend/tests/integration/run_all_tests.py
 
-# Все тесты
-python -m pytest tests/ -v
-
-# Только unit-тесты (без БД)
-python -m pytest tests/test_metrics_service.py tests/test_token_validator.py tests/test_cache.py -v
+cd backend && python -m pytest tests/unit -v
 ```
 
-**Покрытие:** 53+ тестов
+## Примечание по окружению
 
-## ⚙️ Переменные окружения
-
-### Backend (.env)
-```env
-DATABASE_URL=postgresql://user@localhost:5432/igdebablo_db
-REDIS_URL=redis://localhost:6379/0
-JWT_SECRET=your-secret-key
-CORS_ORIGINS=http://localhost:9002
-TELEGRAM_BOT_TOKEN=your-bot-token
-```
-
-### Frontend (.env.local)
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
-
-## 📝 Команды разработки
-
-### Frontend
-```bash
-npm run dev           # Запуск Next.js dev сервера (порт 9002)
-npm run build         # Production сборка
-npm run start         # Запуск production сервера
-npm run lint          # Проверка кода ESLint (non-interactive)
-npm run typecheck     # Проверка типов TypeScript
-```
-
-**Примечание:** Линтер работает в non-interactive режиме и не требует пользовательского ввода.
-
-### Backend
-```bash
-cd backend && source venv/bin/activate && python run.py
-
-# Celery worker
-celery -A app.celery_app worker --loglevel=info
-
-# Миграции
-alembic revision --autogenerate -m "описание"
-alembic upgrade head
-
-# Статус системы
-curl http://localhost:8000/status
-```
-
-## 📄 Лицензия
-
-Приватный проект © 2024
+- backend-скрипты сначала используют `backend/.venv`, затем `backend/venv`
+- frontend работает на `9002`, backend на `8000`
+- для синхронизации WB должны быть подняты backend, Redis и Celery Worker

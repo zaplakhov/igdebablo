@@ -210,7 +210,7 @@ ENDPOINT_SERVICE_V2_ROLLOUT_PERCENT=100
    ```
 
 2. **Анализ root cause:**
-   - Проверить логи: `tail -f backend/logs/app.log`
+   - Проверить логи: `tail -f /tmp/backend.log`
    - Получить метрики: `GET /api/admin/features/metrics`
    - Найти конкретную причину проблем
    - Исправить проблему
