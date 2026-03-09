@@ -13,13 +13,11 @@ interface LanguageContextType {
 
 const translations: Record<Language, Record<string, string>> = {
   ru: {
-    // Navigation
     "nav.dashboard": "Дашборд",
     "nav.unitEconomics": "Unit Economics",
     "nav.settings": "Настройки",
     "nav.adminPanel": "Панель администратора",
 
-    // Dashboard
     "dashboard.title": "Дашборд",
     "dashboard.sales": "Продажи",
     "dashboard.orders": "Заказы",
@@ -27,7 +25,6 @@ const translations: Record<Language, Record<string, string>> = {
     "dashboard.cost": "Себестоимость",
     "expenses": "Расходы",
 
-    // Unit Economics
     "unitEconomics.title": "Unit Economics",
     "unitEconomics.productLevel": "Уровень товара",
     "unitEconomics.periodSelector": "Период",
@@ -36,7 +33,6 @@ const translations: Record<Language, Record<string, string>> = {
     "unitEconomics.last30Days": "За 30 дней",
     "unitEconomics.customPeriod": "Выбрать период",
 
-    // Settings
     "settings.title": "Настройки",
     "settings.description": "Управление аккаунтом и интеграциями",
     "settings.profile": "Профиль",
@@ -74,7 +70,6 @@ const translations: Record<Language, Record<string, string>> = {
     "settings.uploading": "Загрузка...",
     "settings.uploadFile": "Загрузить файл",
 
-    // Register
     "register.title": "Создать аккаунт",
     "register.description": "Введите данные для создания нового аккаунта",
     "register.email": "Email",
@@ -91,7 +86,6 @@ const translations: Record<Language, Record<string, string>> = {
     "register.errorTitle": "Ошибка регистрации",
     "register.errorFallback": "Не удалось зарегистрироваться",
 
-    // Common
     "common.success": "Успешно",
     "common.error": "Ошибка",
     "common.save": "Сохранить",
@@ -107,14 +101,12 @@ const translations: Record<Language, Record<string, string>> = {
     "common.english": "Английский",
     "common.comingSoon": "Скоро",
 
-    // Aggregation
     "aggregation.day": "День",
     "aggregation.week": "Неделя",
     "aggregation.month": "Месяц",
 
-    // Admin Panel
     "admin.title": "Панель администратора",
-    "admin.description": "Управление продавцами и аналитика данных",
+    "admin.description": "Control center мониторинга приложения и управления пользователями",
 
     // Admin Page
     "admin.users": "Пользователи",
@@ -145,17 +137,72 @@ const translations: Record<Language, Record<string, string>> = {
     "admin.password": "Пароль",
     "admin.passwordMinLength": "Пароль должен содержать минимум 6 символов",
     "admin.passwordCopied": "Пароль скопирован!",
+    "admin.copyPassword": "Скопировать пароль",
     "admin.regeneratePassword": "Сгенерировать новый",
+    "admin.refreshData": "Обновить данные",
+    "admin.retrySummary": "Повторить summary",
+    "admin.retryUsers": "Повторить users",
+    "admin.summaryUnavailable": "Summary недоступен",
+    "admin.summaryUnavailableDescription": "Операционные метрики временно недоступны, но user workspace продолжает работать.",
+    "admin.usersUnavailable": "Users workspace недоступен",
+    "admin.usersUnavailableDescription": "Список пользователей временно не загрузился. Повторите запрос без перезагрузки страницы.",
+    "admin.totalUsers": "Всего пользователей",
+    "admin.blockedUsers": "Заблокировано",
+    "admin.connectedWbAccounts": "Активные WB аккаунты",
+    "admin.runningTasks": "Активные sync задачи",
+    "admin.databaseSize": "Размер БД",
+    "admin.degradedSections": "Проблемные секции",
+    "admin.systemHealth": "Состояние системы",
+    "admin.systemHealthDescription": "Статус API, базы данных, cache и feature flags без перехода на другие экраны.",
+    "admin.applicationLoad": "Application load",
+    "admin.applicationLoadDescription": "Нагрузка V1 считается по sync backlog, росту данных и подключенным WB аккаунтам.",
+    "admin.featureFlags": "Feature flags",
+    "admin.featureFlagsUnavailable": "Summary feature flags недоступен",
+    "admin.featureFlagsTotal": "Всего флагов",
+    "admin.featureFlagsForce": "Force enabled",
+    "admin.featureFlagsPartial": "Частичный rollout",
+    "admin.pendingTasks": "Ожидают sync",
+    "admin.failedTasks": "Упавшие sync",
+    "admin.completedToday": "Завершено сегодня",
+    "admin.connectedWbUsers": "Пользователи с WB",
+    "admin.onboardingPendingUsers": "Онбординг не завершен",
+    "admin.filterAll": "Все",
+    "admin.filterActive": "Активные",
+    "admin.filterBlocked": "Заблокированные",
+    "admin.filterAdmins": "Админы",
+    "admin.filterOnboardingPending": "Онбординг",
+    "admin.noUsersForFilter": "Для выбранного фильтра пользователи не найдены",
+    "admin.changePassword": "Изменить пароль",
+    "admin.changePasswordDescription": "Новый пароль для пользователя",
+    "admin.newPassword": "Новый пароль",
+    "admin.deleteUser": "Удалить пользователя",
+    "admin.deleteUserDescription": "Это действие нельзя отменить.",
+    "admin.statusHealthy": "Норма",
+    "admin.statusWarning": "Риск",
+    "admin.statusCritical": "Критично",
+    "admin.statusUnknown": "Неизвестно",
+    "admin.healthApi": "API",
+    "admin.healthDatabase": "База данных",
+    "admin.healthCache": "Cache",
+    "admin.healthApiDetail": "Admin dashboard summary доступен",
+    "admin.healthDatabaseHealthy": "Основная база данных доступна",
+    "admin.healthDatabaseCritical": "Проверка основной базы данных завершилась ошибкой",
+    "admin.healthCacheHealthy": "Redis доступен и метрики cache получены",
+    "admin.healthCacheFallback": "Метрики cache недоступны, используется деградированный fallback",
+    "admin.degradedCache": "Cache",
+    "admin.degradedFeatureFlags": "Feature flags",
+    "admin.degradedDatabaseSize": "Размер БД",
+    "admin.degradedCacheMessage": "Redis или cache-метрики сейчас недоступны, панель работает в fallback-режиме.",
+    "admin.degradedFeatureFlagsMessage": "Сводка feature flags временно недоступна, блок показан в компактном degraded-режиме.",
+    "admin.degradedDatabaseSizeMessage": "Размер базы данных недоступен в текущем окружении, вместо него показан fallback unknown.",
   },
 
   en: {
-    // Navigation
     "nav.dashboard": "Dashboard",
     "nav.unitEconomics": "Unit Economics",
     "nav.settings": "Settings",
     "nav.adminPanel": "Admin Panel",
 
-    // Dashboard
     "dashboard.title": "Dashboard",
     "dashboard.sales": "Sales",
     "dashboard.orders": "Orders",
@@ -163,7 +210,6 @@ const translations: Record<Language, Record<string, string>> = {
     "dashboard.cost": "Cost",
     "expenses": "Expenses",
 
-    // Unit Economics
     "unitEconomics.title": "Unit Economics",
     "unitEconomics.productLevel": "Product Level",
     "unitEconomics.periodSelector": "Period Selector",
@@ -172,7 +218,6 @@ const translations: Record<Language, Record<string, string>> = {
     "unitEconomics.last30Days": "Last 30 Days",
     "unitEconomics.customPeriod": "Custom Period",
 
-    // Settings
     "settings.title": "Settings",
     "settings.description": "Manage your account and integrations",
     "settings.profile": "Profile",
@@ -210,7 +255,6 @@ const translations: Record<Language, Record<string, string>> = {
     "settings.uploading": "Uploading...",
     "settings.uploadFile": "Upload File",
 
-    // Register
     "register.title": "Create Account",
     "register.description": "Enter your details to create a new account",
     "register.email": "Email",
@@ -227,7 +271,6 @@ const translations: Record<Language, Record<string, string>> = {
     "register.errorTitle": "Registration error",
     "register.errorFallback": "Failed to register",
 
-    // Common
     "common.success": "Success",
     "common.error": "Error",
     "common.save": "Save",
@@ -243,14 +286,12 @@ const translations: Record<Language, Record<string, string>> = {
     "common.english": "English",
     "common.comingSoon": "Soon",
 
-    // Aggregation
     "aggregation.day": "Day",
     "aggregation.week": "Week",
     "aggregation.month": "Month",
 
-    // Admin Panel
     "admin.title": "Admin Panel",
-    "admin.description": "Manage seller accounts",
+    "admin.description": "Monitor application health and manage users from one control center",
     "admin.addUser": "Add User",
     "admin.users": "Users",
     "admin.usersDescription": "A list of all registered sellers",
@@ -280,9 +321,64 @@ const translations: Record<Language, Record<string, string>> = {
     "admin.password": "Password",
     "admin.passwordMinLength": "Password must be at least 6 characters",
     "admin.passwordCopied": "Password copied!",
+    "admin.copyPassword": "Copy password",
     "admin.regeneratePassword": "Generate new",
-
-    // Admin Analysis Page
+    "admin.refreshData": "Refresh data",
+    "admin.retrySummary": "Retry summary",
+    "admin.retryUsers": "Retry users",
+    "admin.summaryUnavailable": "Summary unavailable",
+    "admin.summaryUnavailableDescription": "Operational metrics are temporarily unavailable, but the users workspace still works.",
+    "admin.usersUnavailable": "Users workspace unavailable",
+    "admin.usersUnavailableDescription": "Users list could not be loaded. Retry without reloading the page.",
+    "admin.totalUsers": "Total users",
+    "admin.blockedUsers": "Blocked users",
+    "admin.connectedWbAccounts": "Active WB accounts",
+    "admin.runningTasks": "Running sync tasks",
+    "admin.databaseSize": "Database size",
+    "admin.degradedSections": "Degraded sections",
+    "admin.systemHealth": "System health",
+    "admin.systemHealthDescription": "API, database, cache, and feature-flag status on one screen.",
+    "admin.applicationLoad": "Application load",
+    "admin.applicationLoadDescription": "V1 load is based on sync backlog, data growth, and connected WB accounts.",
+    "admin.featureFlags": "Feature flags",
+    "admin.featureFlagsUnavailable": "Feature-flag summary unavailable",
+    "admin.featureFlagsTotal": "Total flags",
+    "admin.featureFlagsForce": "Force enabled",
+    "admin.featureFlagsPartial": "Partial rollout",
+    "admin.pendingTasks": "Pending sync",
+    "admin.failedTasks": "Failed sync",
+    "admin.completedToday": "Completed today",
+    "admin.connectedWbUsers": "Users with WB",
+    "admin.onboardingPendingUsers": "Onboarding pending",
+    "admin.filterAll": "All",
+    "admin.filterActive": "Active",
+    "admin.filterBlocked": "Blocked",
+    "admin.filterAdmins": "Admins",
+    "admin.filterOnboardingPending": "Onboarding",
+    "admin.noUsersForFilter": "No users match the selected filter",
+    "admin.changePassword": "Change password",
+    "admin.changePasswordDescription": "New password for user",
+    "admin.newPassword": "New password",
+    "admin.deleteUser": "Delete user",
+    "admin.deleteUserDescription": "This action cannot be undone.",
+    "admin.statusHealthy": "Healthy",
+    "admin.statusWarning": "Warning",
+    "admin.statusCritical": "Critical",
+    "admin.statusUnknown": "Unknown",
+    "admin.healthApi": "API",
+    "admin.healthDatabase": "Database",
+    "admin.healthCache": "Cache",
+    "admin.healthApiDetail": "Admin dashboard summary is available",
+    "admin.healthDatabaseHealthy": "Primary database is reachable",
+    "admin.healthDatabaseCritical": "Primary database health check failed",
+    "admin.healthCacheHealthy": "Redis is reachable and cache metrics are available",
+    "admin.healthCacheFallback": "Cache metrics are unavailable, fallback mode is active",
+    "admin.degradedCache": "Cache",
+    "admin.degradedFeatureFlags": "Feature flags",
+    "admin.degradedDatabaseSize": "Database size",
+    "admin.degradedCacheMessage": "Redis or cache metrics are unavailable right now, the dashboard is using a fallback mode.",
+    "admin.degradedFeatureFlagsMessage": "Feature-flag summary is temporarily unavailable, so this block is shown in a compact degraded state.",
+    "admin.degradedDatabaseSizeMessage": "Database size is unavailable in the current environment, so the dashboard falls back to unknown.",
   },
 }
 
