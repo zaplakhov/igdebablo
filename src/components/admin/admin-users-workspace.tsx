@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Ban, Check, CheckCircle, Copy, Key, MoreHorizontal, Trash2, UserPlus } from "lucide-react"
+import { Ban, Check, CheckCircle, Copy, Key, MoreHorizontal, Shield, Trash2, UserPlus } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -24,6 +24,13 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   Table,
   TableBody,
   TableCell,
@@ -32,7 +39,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
-import { api, User } from "@/lib/api"
+import { api, User, UserGroup } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 type AdminUserFilter = "all" | "active" | "blocked" | "admins" | "onboarding_pending"
@@ -77,19 +84,51 @@ function copyText(value: string) {
   return navigator.clipboard.writeText(value)
 }
 
+function getUserGroupBadgeClass(group: UserGroup) {
+  switch (group) {
+    case "admin":
+      return "border-blue-500 text-blue-700"
+    case "moderator":
+      return "border-amber-500 text-amber-700"
+    case "subscription":
+      return "border-emerald-500 text-emerald-700"
+    case "free":
+    default:
+      return "border-slate-400 text-slate-700"
+  }
+}
+
+function getUserGroupLabel(group: UserGroup, t: (key: string) => string) {
+  switch (group) {
+    case "admin":
+      return t("admin.groupAdmin")
+    case "moderator":
+      return t("admin.groupModerator")
+    case "subscription":
+      return t("admin.groupSubscription")
+    case "free":
+    default:
+      return t("admin.groupFree")
+  }
+}
+
 function UserActionsMenu({
   user,
-  currentUser,
   onBlock,
   onChangePassword,
+  onChangeGroup,
   onDelete,
+  canManageUsers,
+  canChangeGroups,
   t,
 }: {
   user: User
-  currentUser: User | null
   onBlock: () => void
   onChangePassword: () => void
+  onChangeGroup: () => void
   onDelete: () => void
+  canManageUsers: boolean
+  canChangeGroups: boolean
   t: (key: string) => string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -97,22 +136,31 @@ function UserActionsMenu({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild={true}>
-        <Button aria-haspopup="true" size="icon" variant="ghost" disabled={user.id === currentUser?.id}>
+        <Button aria-haspopup="true" size="icon" variant="ghost" disabled={!canManageUsers && !canChangeGroups}>
           <MoreHorizontal className="h-4 w-4" />
           <span className="sr-only">{t("admin.actions")}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={(event) => event.preventDefault()}>
         <DropdownMenuLabel>{t("admin.actions")}</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); onBlock() }}>
-          {user.is_active ? <><Ban className="mr-2 h-4 w-4" /> {t("admin.block")}</> : <><CheckCircle className="mr-2 h-4 w-4" /> {t("admin.unblock")}</>}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); setTimeout(onChangePassword, 100) }}>
-          <Key className="mr-2 h-4 w-4" /> {t("admin.changePassword")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); setTimeout(onDelete, 100) }} className="text-destructive focus:text-destructive">
-          <Trash2 className="mr-2 h-4 w-4" /> {t("admin.deleteUser")}
-        </DropdownMenuItem>
+        {canChangeGroups ? (
+          <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); setTimeout(onChangeGroup, 100) }}>
+            <Shield className="mr-2 h-4 w-4" /> {t("admin.changeGroup")}
+          </DropdownMenuItem>
+        ) : null}
+        {canManageUsers ? (
+          <>
+            <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); onBlock() }}>
+              {user.is_active ? <><Ban className="mr-2 h-4 w-4" /> {t("admin.block")}</> : <><CheckCircle className="mr-2 h-4 w-4" /> {t("admin.unblock")}</>}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); setTimeout(onChangePassword, 100) }}>
+              <Key className="mr-2 h-4 w-4" /> {t("admin.changePassword")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); setTimeout(onDelete, 100) }} className="text-destructive focus:text-destructive">
+              <Trash2 className="mr-2 h-4 w-4" /> {t("admin.deleteUser")}
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -144,6 +192,10 @@ export function AdminUsersWorkspace({
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false)
   const [userToDelete, setUserToDelete] = React.useState<{ id: number; email: string } | null>(null)
   const [isDeleting, setIsDeleting] = React.useState(false)
+  const [isChangeGroupDialogOpen, setIsChangeGroupDialogOpen] = React.useState(false)
+  const [userToChangeGroup, setUserToChangeGroup] = React.useState<User | null>(null)
+  const [selectedGroup, setSelectedGroup] = React.useState<UserGroup | "">("")
+  const [isChangingGroup, setIsChangingGroup] = React.useState(false)
 
   React.useEffect(() => {
     if (createRequestVersion > 0) {
@@ -166,6 +218,12 @@ export function AdminUsersWorkspace({
     }
   }, [isChangePasswordDialogOpen, selectedUserId])
 
+  React.useEffect(() => {
+    if (isChangeGroupDialogOpen && userToChangeGroup) {
+      setSelectedGroup(userToChangeGroup.user_group)
+    }
+  }, [isChangeGroupDialogOpen, userToChangeGroup])
+
   const refreshAfterMutation = React.useCallback(async () => {
     await onReload()
     await onSummaryRefresh()
@@ -175,7 +233,7 @@ export function AdminUsersWorkspace({
     { key: "all" as const, label: t("admin.filterAll"), count: users.length },
     { key: "active" as const, label: t("admin.filterActive"), count: users.filter((user) => user.is_active).length },
     { key: "blocked" as const, label: t("admin.filterBlocked"), count: users.filter((user) => !user.is_active).length },
-    { key: "admins" as const, label: t("admin.filterAdmins"), count: users.filter((user) => user.is_admin).length },
+    { key: "admins" as const, label: t("admin.filterAdmins"), count: users.filter((user) => user.user_group === "admin").length },
     { key: "onboarding_pending" as const, label: t("admin.filterOnboardingPending"), count: users.filter((user) => !user.onboarding_completed).length },
   ]), [t, users])
 
@@ -186,7 +244,7 @@ export function AdminUsersWorkspace({
       case "blocked":
         return users.filter((user) => !user.is_active)
       case "admins":
-        return users.filter((user) => user.is_admin)
+        return users.filter((user) => user.user_group === "admin")
       case "onboarding_pending":
         return users.filter((user) => !user.onboarding_completed)
       default:
@@ -276,6 +334,31 @@ export function AdminUsersWorkspace({
     }
   }
 
+  const handleChangeGroup = async () => {
+    if (!userToChangeGroup || !selectedGroup) {
+      toast({ title: t("common.error"), description: t("admin.selectGroup"), variant: "destructive" })
+      return
+    }
+
+    setIsChangingGroup(true)
+    try {
+      await api.users.updateGroup(userToChangeGroup.id, selectedGroup)
+      toast({ title: t("common.success"), description: t("admin.changeGroupSuccess") })
+      setIsChangeGroupDialogOpen(false)
+      setUserToChangeGroup(null)
+      setSelectedGroup("")
+      await refreshAfterMutation()
+    } catch (issue: any) {
+      toast({ title: t("common.error"), description: issue.message || t("admin.changeGroupError"), variant: "destructive" })
+    } finally {
+      setIsChangingGroup(false)
+    }
+  }
+
+  const canManageUsers = Boolean(currentUser?.can_manage_users)
+  const canChangeGroups = Boolean(currentUser?.can_change_user_groups)
+  const groupOptions: UserGroup[] = ["admin", "moderator", "subscription", "free"]
+
   return (
     <Card className="border-border/70 bg-card/80">
       <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -283,10 +366,14 @@ export function AdminUsersWorkspace({
           <CardTitle>{t("admin.users")}</CardTitle>
           <CardDescription>{t("admin.usersDescription")}</CardDescription>
         </div>
-        <Button onClick={() => setIsCreateDialogOpen(true)}>
-          <UserPlus className="mr-2 h-4 w-4" />
-          {t("admin.createUser")}
-        </Button>
+        {canManageUsers ? (
+          <Button onClick={() => setIsCreateDialogOpen(true)}>
+            <UserPlus className="mr-2 h-4 w-4" />
+            {t("admin.createUser")}
+          </Button>
+        ) : (
+          <div className="text-sm text-muted-foreground">{t("admin.permissionsViewOnly")}</div>
+        )}
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex flex-wrap gap-2">
@@ -315,13 +402,13 @@ export function AdminUsersWorkspace({
               <div className="hidden md:block">
                 <Table>
                   <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("admin.id")}</TableHead>
-                      <TableHead>{t("admin.email")}</TableHead>
-                      <TableHead>{t("admin.status")}</TableHead>
-                      <TableHead>{t("admin.admin")}</TableHead>
-                      <TableHead><span className="sr-only">{t("admin.actions")}</span></TableHead>
-                    </TableRow>
+                      <TableRow>
+                        <TableHead>{t("admin.id")}</TableHead>
+                        <TableHead>{t("admin.email")}</TableHead>
+                        <TableHead>{t("admin.status")}</TableHead>
+                        <TableHead>{t("admin.group")}</TableHead>
+                        <TableHead><span className="sr-only">{t("admin.actions")}</span></TableHead>
+                      </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredUsers.map((user) => (
@@ -333,14 +420,23 @@ export function AdminUsersWorkspace({
                             {user.is_active ? t("admin.active") : t("admin.blocked")}
                           </Badge>
                         </TableCell>
-                        <TableCell>{user.is_admin ? <Badge variant="outline" className="border-blue-500 text-blue-700">{t("common.admin")}</Badge> : null}</TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-2">
+                            <Badge variant="outline" className={getUserGroupBadgeClass(user.user_group)}>
+                              {getUserGroupLabel(user.user_group, t)}
+                            </Badge>
+                            {user.is_superadmin ? <Badge variant="outline">{t("admin.superadmin")}</Badge> : null}
+                          </div>
+                        </TableCell>
                         <TableCell>
                           <UserActionsMenu
                             user={user}
-                            currentUser={currentUser}
                             onBlock={() => handleBlockToggle(user)}
                             onChangePassword={() => { setSelectedUserId(user.id); setSelectedUserEmail(user.email); setIsChangePasswordDialogOpen(true) }}
+                            onChangeGroup={() => { setUserToChangeGroup(user); setIsChangeGroupDialogOpen(true) }}
                             onDelete={() => { setUserToDelete({ id: user.id, email: user.email }); setIsDeleteDialogOpen(true) }}
+                            canManageUsers={canManageUsers && user.id !== currentUser?.id}
+                            canChangeGroups={canChangeGroups && user.id !== currentUser?.id}
                             t={t}
                           />
                         </TableCell>
@@ -357,16 +453,19 @@ export function AdminUsersWorkspace({
                         <div className="font-medium">#{user.id} · {user.email}</div>
                         <div className="mt-2 flex flex-wrap gap-2">
                           <Badge variant={user.is_active ? "outline" : "destructive"} className={cn(user.is_active ? "border-emerald-500 text-emerald-700" : undefined)}>{user.is_active ? t("admin.active") : t("admin.blocked")}</Badge>
-                          {user.is_admin ? <Badge variant="outline" className="border-blue-500 text-blue-700">{t("common.admin")}</Badge> : null}
+                          <Badge variant="outline" className={getUserGroupBadgeClass(user.user_group)}>{getUserGroupLabel(user.user_group, t)}</Badge>
+                          {user.is_superadmin ? <Badge variant="outline">{t("admin.superadmin")}</Badge> : null}
                           {!user.onboarding_completed ? <Badge variant="outline">{t("admin.filterOnboardingPending")}</Badge> : null}
                         </div>
                       </div>
                       <UserActionsMenu
                         user={user}
-                        currentUser={currentUser}
                         onBlock={() => handleBlockToggle(user)}
                         onChangePassword={() => { setSelectedUserId(user.id); setSelectedUserEmail(user.email); setIsChangePasswordDialogOpen(true) }}
+                        onChangeGroup={() => { setUserToChangeGroup(user); setIsChangeGroupDialogOpen(true) }}
                         onDelete={() => { setUserToDelete({ id: user.id, email: user.email }); setIsDeleteDialogOpen(true) }}
+                        canManageUsers={canManageUsers && user.id !== currentUser?.id}
+                        canChangeGroups={canChangeGroups && user.id !== currentUser?.id}
                         t={t}
                       />
                     </div>
@@ -444,6 +543,36 @@ export function AdminUsersWorkspace({
             <DialogFooter>
               <Button variant="outline" onClick={() => setIsDeleteDialogOpen(false)} disabled={isDeleting}>{t("common.cancel")}</Button>
               <Button variant="destructive" onClick={handleDeleteUser} disabled={isDeleting}>{isDeleting ? t("common.loading") : t("common.delete")}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={isChangeGroupDialogOpen} onOpenChange={(open) => { setIsChangeGroupDialogOpen(open); if (!open) { setUserToChangeGroup(null); setSelectedGroup("") } }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t("admin.changeGroup")}</DialogTitle>
+              <DialogDescription>
+                {userToChangeGroup ? `${userToChangeGroup.email}. ${t("admin.changeGroupDescription")}` : t("admin.changeGroupDescription")}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <Label htmlFor="user-group">{t("admin.group")}</Label>
+                <Select value={selectedGroup} onValueChange={(value) => setSelectedGroup(value as UserGroup)} disabled={isChangingGroup}>
+                  <SelectTrigger id="user-group">
+                    <SelectValue placeholder={t("admin.selectGroup")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {groupOptions.map((group) => (
+                      <SelectItem key={group} value={group}>{getUserGroupLabel(group, t)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setIsChangeGroupDialogOpen(false)} disabled={isChangingGroup}>{t("common.cancel")}</Button>
+              <Button onClick={handleChangeGroup} disabled={isChangingGroup}>{isChangingGroup ? t("common.loading") : t("admin.changeGroup")}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

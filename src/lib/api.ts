@@ -5,7 +5,8 @@
 import type {
   DashboardKPIs,
   SalesData,
-  SyncTask,
+    SyncTask,
+  UserGroup,
   UnitEconomics,
   User,
   WBAccount,
@@ -15,6 +16,7 @@ export type {
   DashboardKPIs,
   SalesData,
   SyncTask,
+  UserGroup,
   UnitEconomics,
   User,
   WBAccount,
@@ -351,6 +353,13 @@ export const api = {
       return request<User>('/api/users/', {
         method: 'POST',
         body: JSON.stringify(data),
+      });
+    },
+
+    async updateGroup(userId: number, userGroup: UserGroup): Promise<User> {
+      return request<User>(`/api/users/${userId}/group`, {
+        method: 'PATCH',
+        body: JSON.stringify({ user_group: userGroup }),
       });
     },
 

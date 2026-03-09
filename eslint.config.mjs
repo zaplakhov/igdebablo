@@ -22,6 +22,8 @@ export default [
       '.cache/',
       '.turbo/',
       '.vercel/',
+      '.worktrees/',
+      '**/.worktrees/**',
       'coverage/',
       'next-env.d.ts',
       '*.min.js',

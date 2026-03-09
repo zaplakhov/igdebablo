@@ -1,10 +1,21 @@
 """
 Модель пользователя
 """
-from sqlalchemy import Column, Integer, String, DateTime, Boolean
+import enum
+
+from sqlalchemy import Boolean, Column, DateTime, Enum, Integer, String
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
+
+
+class UserGroup(str, enum.Enum):
+    """Канонические группы пользователей."""
+
+    ADMIN = "admin"
+    MODERATOR = "moderator"
+    SUBSCRIPTION = "subscription"
+    FREE = "free"
 
 
 class User(Base):
@@ -19,6 +30,13 @@ class User(Base):
     tax_accounting = Column(String, nullable=True)  # Налоговый учет: 'none', 'simplified_6_no_vat', 'simplified_6_vat_22', 'general_vat_22'
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False)
+    user_group = Column(
+        Enum(UserGroup, name="user_group_enum", native_enum=False),
+        nullable=False,
+        default=UserGroup.FREE,
+        server_default=UserGroup.FREE.value,
+    )
+    is_superadmin = Column(Boolean, default=False, nullable=False, server_default="false")
     onboarding_completed = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -36,4 +54,14 @@ class User(Base):
     telegram_binding_codes = relationship("TelegramBindingCode", back_populates="user", cascade="all, delete-orphan")
     orders_data = relationship("OrderData", back_populates="user", cascade="all, delete-orphan")
 
+    @property
+    def has_staff_access(self):
+        return getattr(self, "user_group") in {UserGroup.ADMIN, UserGroup.MODERATOR}
 
+    @property
+    def can_manage_users(self):
+        return getattr(self, "user_group") == UserGroup.ADMIN
+
+    @property
+    def can_change_user_groups(self):
+        return bool(getattr(self, "is_superadmin"))

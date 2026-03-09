@@ -20,7 +20,7 @@ sys.path.insert(0, backend_dir)
 
 from sqlalchemy.orm import Session
 from app.database import SessionLocal
-from app.models.user import User
+from app.models.user import User, UserGroup
 from app.utils.auth import get_password_hash
 
 
@@ -36,10 +36,15 @@ def create_default_admin():
         existing = db.query(User).filter(User.email == email).first()
         if existing:
             if existing.is_admin:
+                existing.user_group = UserGroup.ADMIN
+                existing.is_superadmin = True
+                db.commit()
                 print(f"✅ Администратор {email} уже существует")
                 print(f"   Пароль: {password}")
             else:
                 existing.is_admin = True
+                existing.user_group = UserGroup.ADMIN
+                existing.is_superadmin = True
                 db.commit()
                 print(f"✅ Пользователь {email} теперь администратор")
                 print(f"   Пароль: {password}")
@@ -52,7 +57,9 @@ def create_default_admin():
             email=email,
             password_hash=hashed_password,
             is_active=True,
-            is_admin=True
+            is_admin=True,
+            user_group=UserGroup.ADMIN,
+            is_superadmin=True,
         )
         
         db.add(admin_user)
@@ -77,4 +84,3 @@ def create_default_admin():
 
 if __name__ == "__main__":
     create_default_admin()
-

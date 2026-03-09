@@ -4,6 +4,8 @@ Pydantic схемы для аутентификации
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 
+from app.models.user import UserGroup
+
 
 class UserRegister(BaseModel):
     """Схема для регистрации пользователя"""
@@ -38,8 +40,11 @@ class UserResponse(BaseModel):
     tax_accounting: Optional[str] = None
     is_active: bool
     is_admin: bool
+    user_group: UserGroup = UserGroup.FREE
+    is_superadmin: bool = False
+    can_manage_users: bool = False
+    can_change_user_groups: bool = False
     onboarding_completed: bool = False
 
     class Config:
         from_attributes = True
-

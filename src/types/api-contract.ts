@@ -1,8 +1,14 @@
+export type UserGroup = 'admin' | 'moderator' | 'subscription' | 'free';
+
 export interface User {
   id: number;
   email: string;
   nickname: string | null;
   is_admin: boolean;
+  user_group: UserGroup;
+  is_superadmin: boolean;
+  can_manage_users: boolean;
+  can_change_user_groups: boolean;
   is_active: boolean;
   telegram_id: string | null;
   tax_accounting: string | null;

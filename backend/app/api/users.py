@@ -7,9 +7,9 @@ from pydantic import BaseModel
 
 from app.database import get_db
 from app.models.user import User
-from app.schemas.user import UserResponse
+from app.schemas.user import UserGroupUpdate, UserResponse
 from app.schemas.auth import UserRegister
-from app.api.dependencies import get_current_admin_user
+from app.api.dependencies import get_current_admin_user, get_current_staff_user, get_current_superadmin_user
 from app.services.auth_service import AuthService
 from app.services.admin_service import AdminService
 
@@ -20,7 +20,7 @@ router = APIRouter()
 async def get_users(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(get_current_staff_user),
     db: Session = Depends(get_db)
 ):
     """Получение списка пользователей (только для админов)"""
@@ -30,7 +30,7 @@ async def get_users(
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user(
     user_id: int,
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(get_current_staff_user),
     db: Session = Depends(get_db)
 ):
     """Получение информации о пользователе"""
@@ -42,9 +42,9 @@ async def block_user(
     user_id: int,
     current_user: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db)
-):
+): 
     """Блокировка пользователя"""
-    return AdminService.block_user(db, user_id, current_user.id)
+    return AdminService.block_user(db, user_id, int(getattr(current_user, "id")))
 
 
 @router.patch("/{user_id}/unblock", response_model=UserResponse)
@@ -64,7 +64,7 @@ async def delete_user(
     db: Session = Depends(get_db)
 ):
     """Удаление пользователя"""
-    return AdminService.delete_user(db, user_id, current_user.id)
+    return AdminService.delete_user(db, user_id, int(getattr(current_user, "id")))
 
 
 class PasswordUpdate(BaseModel):
@@ -92,3 +92,13 @@ async def create_user(
     """Создание нового пользователя (только для админов)"""
     return AuthService.register_user(db, user_data)
 
+
+@router.patch("/{user_id}/group", response_model=UserResponse)
+async def update_user_group(
+    user_id: int,
+    group_data: UserGroupUpdate,
+    current_user: User = Depends(get_current_superadmin_user),
+    db: Session = Depends(get_db)
+):
+    """Смена группы пользователя (только для главного администратора)."""
+    return AdminService.update_user_group(db, user_id, group_data.user_group, current_user)

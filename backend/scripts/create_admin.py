@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy.orm import Session
 from app.database import SessionLocal
-from app.models.user import User
+from app.models.user import User, UserGroup
 from app.utils.auth import get_password_hash
 from getpass import getpass
 from typing import Optional
@@ -38,8 +38,15 @@ def create_admin():
             make_admin = input("Сделать этого пользователя администратором? (y/n): ").strip().lower()
             if make_admin == 'y':
                 existing_user.is_admin = True
+                existing_user.user_group = UserGroup.ADMIN
+                existing_user.is_superadmin = True
                 db.commit()
                 print(f"✅ Пользователь {email} теперь администратор")
+            elif existing_user.is_admin:
+                existing_user.user_group = UserGroup.ADMIN
+                existing_user.is_superadmin = True
+                db.commit()
+                print(f"✅ Администратор {email} синхронизирован с новой моделью ролей")
             else:
                 print("Отменено")
             return
@@ -62,7 +69,9 @@ def create_admin():
             email=email,
             password_hash=hashed_password,
             is_active=True,
-            is_admin=True
+            is_admin=True,
+            user_group=UserGroup.ADMIN,
+            is_superadmin=True,
         )
         
         db.add(admin_user)
@@ -86,4 +95,3 @@ def create_admin():
 
 if __name__ == "__main__":
     create_admin()
-

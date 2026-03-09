@@ -10,7 +10,7 @@ from app.main import app
 from app.models.order_data import OrderData
 from app.models.sales_data import SalesData
 from app.models.sync_task import SyncTask
-from app.models.user import User
+from app.models.user import User, UserGroup
 from app.models.wb_account import WBAccount
 from app.services.auth_service import AuthService
 from app.services.admin_dashboard_service import AdminDashboardService
@@ -65,6 +65,8 @@ def _create_user(
         email=email,
         password_hash=get_password_hash("test-password-123"),
         is_admin=is_admin,
+        user_group=UserGroup.ADMIN if is_admin else UserGroup.FREE,
+        is_superadmin=is_admin,
         is_active=is_active,
         onboarding_completed=onboarding_completed,
     )

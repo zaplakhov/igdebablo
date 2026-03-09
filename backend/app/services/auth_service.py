@@ -4,7 +4,7 @@
 from typing import Optional
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
-from app.models.user import User
+from app.models.user import User, UserGroup
 from app.schemas.auth import UserRegister, UserResponse
 from app.schemas.user import ProfileUpdate
 from app.utils.auth import verify_password, get_password_hash, create_access_token
@@ -32,7 +32,9 @@ class AuthService:
             email=user_data.email,
             password_hash=hashed_password,
             is_active=True,
-            is_admin=False
+            is_admin=False,
+            user_group=UserGroup.FREE,
+            is_superadmin=False,
         )
         db.add(new_user)
         db.commit()
@@ -156,4 +158,3 @@ class AuthService:
         db.commit()
         db.refresh(user)
         return user
-

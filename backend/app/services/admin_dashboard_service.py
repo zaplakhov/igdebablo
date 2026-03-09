@@ -34,7 +34,7 @@ from app.features.config import feature_flag_config
 from app.models.order_data import OrderData
 from app.models.sales_data import SalesData
 from app.models.sync_task import SyncTask
-from app.models.user import User
+from app.models.user import User, UserGroup
 from app.models.wb_account import WBAccount
 from app.schemas.admin_dashboard import (
     AdminDashboardResponse,
@@ -112,7 +112,12 @@ class AdminDashboardService:
         total_users = db.query(func.count(User.id)).scalar() or 0
         active_users = db.query(func.count(User.id)).filter(User.is_active.is_(True)).scalar() or 0
         blocked_users = db.query(func.count(User.id)).filter(User.is_active.is_(False)).scalar() or 0
-        admin_users = db.query(func.count(User.id)).filter(User.is_admin.is_(True)).scalar() or 0
+        admin_users = (
+            db.query(func.count(User.id))
+            .filter(User.user_group == UserGroup.ADMIN)
+            .scalar()
+            or 0
+        )
         onboarding_pending_users = (
             db.query(func.count(User.id)).filter(User.onboarding_completed.is_(False)).scalar() or 0
         )

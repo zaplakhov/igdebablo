@@ -144,10 +144,12 @@ export default function AdminPage() {
           </div>
 
           <div className="flex flex-wrap gap-3">
-            <Button onClick={() => setCreateRequestVersion((value) => value + 1)}>
-              <UserPlus className="mr-2 h-4 w-4" />
-              {t("admin.createUser")}
-            </Button>
+            {currentUser.can_manage_users ? (
+              <Button onClick={() => setCreateRequestVersion((value) => value + 1)}>
+                <UserPlus className="mr-2 h-4 w-4" />
+                {t("admin.createUser")}
+              </Button>
+            ) : null}
             <Button variant="outline" onClick={handleRefreshAll} disabled={isRefreshingSummary || isRefreshingUsers}>
               <RefreshCw className="mr-2 h-4 w-4" />
               {t("admin.refreshData")}

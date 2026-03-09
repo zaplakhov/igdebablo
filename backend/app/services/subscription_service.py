@@ -4,7 +4,7 @@
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 from app.models.subscription import Subscription, SubscriptionPlan, SubscriptionStatus
-from app.models.user import User
+from app.models.user import User, UserGroup
 
 
 class SubscriptionService:
@@ -110,3 +110,22 @@ class SubscriptionService:
 
         return new_subscription
 
+    @staticmethod
+    def sync_group_with_subscription(db: Session, user: User, user_group: UserGroup) -> None:
+        """Согласует coarse-grained группу с состоянием подписки."""
+        if user_group not in {UserGroup.FREE, UserGroup.SUBSCRIPTION}:
+            return
+
+        subscription = SubscriptionService.get_user_subscription(db, user.id)
+
+        if user_group == UserGroup.FREE:
+            subscription.plan = SubscriptionPlan.FREE
+            subscription.status = SubscriptionStatus.ACTIVE
+            subscription.expires_at = None
+        else:
+            if subscription.plan == SubscriptionPlan.FREE:
+                subscription.plan = SubscriptionPlan.BASIC
+            subscription.status = SubscriptionStatus.ACTIVE
+
+        db.commit()
+        db.refresh(subscription)

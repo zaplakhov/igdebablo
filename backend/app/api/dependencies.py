@@ -1,11 +1,13 @@
 """
 Dependencies для FastAPI роутов
 """
+from typing import Any, cast
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models.user import User
+from app.models.user import User, UserGroup
 from app.utils.auth import decode_access_token
 from app.services.auth_service import AuthService
 
@@ -49,7 +51,7 @@ async def get_current_user(
     if payload is None:
         raise credentials_exception
 
-    user_id: str = payload.get("sub")
+    user_id = cast(dict[str, Any], payload).get("sub")
     if user_id is None:
         raise credentials_exception
 
@@ -57,7 +59,7 @@ async def get_current_user(
     if user is None:
         raise credentials_exception
 
-    if not user.is_active:
+    if not cast(bool, user.is_active):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Пользователь заблокирован"
@@ -70,7 +72,7 @@ async def get_current_active_user(
     current_user: User = Depends(get_current_user)
 ) -> User:
     """Получение активного пользователя"""
-    if not current_user.is_active:
+    if not cast(bool, current_user.is_active):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Пользователь неактивен"
@@ -78,14 +80,39 @@ async def get_current_active_user(
     return current_user
 
 
-async def get_current_admin_user(
+async def get_current_staff_user(
     current_user: User = Depends(get_current_user)
 ) -> User:
-    """Получение администратора"""
-    if not current_user.is_admin:
+    """Получение пользователя с доступом к staff-разделам."""
+    current_group = cast(UserGroup, getattr(current_user, "user_group"))
+    if current_group not in {UserGroup.ADMIN, UserGroup.MODERATOR}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Недостаточно прав доступа"
         )
     return current_user
 
+
+async def get_current_admin_user(
+    current_user: User = Depends(get_current_staff_user)
+) -> User:
+    """Получение администратора с правом управлять пользователями."""
+    current_group = cast(UserGroup, getattr(current_user, "user_group"))
+    if current_group != UserGroup.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав доступа"
+        )
+    return current_user
+
+
+async def get_current_superadmin_user(
+    current_user: User = Depends(get_current_admin_user)
+) -> User:
+    """Получение главного администратора."""
+    if not cast(bool, current_user.is_superadmin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав доступа"
+        )
+    return current_user
