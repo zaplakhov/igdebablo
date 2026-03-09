@@ -84,6 +84,30 @@ make start
 ./check_backend.sh
 ```
 
+## Логин проходит, но сессия сразу пропадает
+
+Проверьте:
+
+- frontend ходит в backend по `http://localhost:8000`, а не по `http://127.0.0.1:8000`
+- `NEXT_PUBLIC_API_URL` не смешивает `localhost` и `127.0.0.1`
+- backend в локальном HTTP-режиме не выставляет `Secure` для `access_token`
+- в ответе `POST /api/auth/login` есть `Set-Cookie` с `HttpOnly` и `SameSite=Lax`
+
+Почему это важно:
+
+- смешение `localhost` и `127.0.0.1` ломает локальный cookie flow даже при `credentials: 'include'`
+- cookie с `Secure` на обычном `http://localhost` браузер может не сохранить, и `/api/auth/me` сразу станет неавторизованным
+
+Быстрая проверка:
+
+```bash
+curl -i -X POST http://localhost:8000/api/auth/login \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data 'username=YOUR_EMAIL&password=YOUR_PASSWORD'
+```
+
+В локальной среде ожидайте `Set-Cookie: access_token=...; HttpOnly; SameSite=lax` без флага `Secure`.
+
 ## Не работает синхронизация Wildberries
 
 Проверьте, что подняты:

@@ -51,12 +51,13 @@ def test_backend_health():
         return False
 
 def test_login_endpoint():
-    """Проверка эндпоинта логина"""
+    """Проверка эндпоинта логина через cookie-сессию"""
     print_header("Проверка 2: Эндпоинт логина")
     
     try:
-        # Отправляем запрос на логин с тестовыми данными
-        response = requests.post(
+        session = requests.Session()
+
+        response = session.post(
             f"{BACKEND_URL}/api/auth/login",
             data={
                 "username": TEST_USER_EMAIL,
@@ -67,14 +68,17 @@ def test_login_endpoint():
         
         if response.status_code == 200:
             data = response.json()
-            if "access_token" in data and "token_type" in data:
+            auth_cookie = session.cookies.get("access_token")
+            set_cookie = response.headers.get("set-cookie", "")
+
+            if auth_cookie and "HttpOnly" in set_cookie:
                 print_success("Вход выполнен успешно")
-                print(f"   Токен: {data['access_token'][:20]}...")
-                print(f"   Тип: {data['token_type']}")
-                return data['access_token']
+                print(f"   Ответ: {json.dumps(data, indent=2, ensure_ascii=False)}")
+                print(f"   Cookie сохранена: {auth_cookie[:20]}...")
+                return session
             else:
-                print_error("Ответ не содержит токен")
-                print(f"   Ответ: {json.dumps(data, indent=2)}")
+                print_error("Ответ не установил auth-cookie")
+                print(f"   Set-Cookie: {set_cookie or 'отсутствует'}")
                 return None
         elif response.status_code == 401:
             print_error("Неверный email или пароль")
@@ -91,16 +95,13 @@ def test_login_endpoint():
         print_error(f"Ошибка при попытке логина: {e}")
         return None
 
-def test_get_me(token: str):
-    """Проверка получения данных пользователя"""
+def test_get_me(session: requests.Session):
+    """Проверка получения данных пользователя через cookie-сессию"""
     print_header("Проверка 3: Получение данных пользователя")
     
     try:
-        response = requests.get(
+        response = session.get(
             f"{BACKEND_URL}/api/auth/me",
-            headers={
-                "Authorization": f"Bearer {token}"
-            },
             timeout=5
         )
         
@@ -136,15 +137,15 @@ def main():
         sys.exit(1)
     
     # Тест 2: Логин
-    token = test_login_endpoint()
-    if not token:
+    session = test_login_endpoint()
+    if not session:
         print("\n" + "="*60)
         print("❌ ТЕСТ ПРОВАЛЕН: Не удалось войти в систему")
         print("="*60 + "\n")
         sys.exit(1)
     
     # Тест 3: Получение данных пользователя
-    me_ok = test_get_me(token)
+    me_ok = test_get_me(session)
     
     # Итог
     print("\n" + "="*60)

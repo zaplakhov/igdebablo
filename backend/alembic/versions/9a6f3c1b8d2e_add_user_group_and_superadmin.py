@@ -44,7 +44,7 @@ def upgrade() -> None:
           AND id IN (
               SELECT DISTINCT user_id
               FROM subscriptions
-              WHERE status = 'active' AND plan <> 'free'
+              WHERE status = 'ACTIVE' AND plan <> 'FREE'
           )
         """
     )

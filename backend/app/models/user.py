@@ -18,6 +18,15 @@ class UserGroup(str, enum.Enum):
     FREE = "free"
 
 
+def user_group_enum_type() -> Enum:
+    return Enum(
+        UserGroup,
+        name="user_group_enum",
+        native_enum=False,
+        values_callable=lambda enum_cls: [item.value for item in enum_cls],
+    )
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -31,7 +40,7 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False)
     user_group = Column(
-        Enum(UserGroup, name="user_group_enum", native_enum=False),
+        user_group_enum_type(),
         nullable=False,
         default=UserGroup.FREE,
         server_default=UserGroup.FREE.value,

@@ -1,11 +1,11 @@
 """
 Конфигурация приложения
 """
+from pathlib import Path
+from typing import List, Optional
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
-from typing import List
-import os
-from pathlib import Path
 
 
 class Settings(BaseSettings):
@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 часа
+    AUTH_COOKIE_SECURE: Optional[bool] = None
     
     # CORS (парсим из строки, разделенной запятыми)
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:9002"
@@ -50,6 +51,11 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "И где бабло? API"
     VERSION: str = "1.0.0"
 
+    @property
+    def auth_cookie_secure_default(self) -> bool:
+        """Безопасная cookie policy по умолчанию: secure вне debug."""
+        return not self.DEBUG
+
     @field_validator("JWT_SECRET", "ENCRYPTION_KEY")
     @classmethod
     def strip_secret_values(cls, value: str) -> str:
@@ -77,4 +83,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-

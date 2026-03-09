@@ -1,20 +1,17 @@
 """
 API роуты для аутентификации
 """
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
+
 from app.database import get_db
 from app.config import settings
-from app.schemas.auth import UserRegister, UserLogin, UserResponse
+from app.schemas.auth import UserRegister, UserResponse
 from app.schemas.user import ProfileUpdate
 from app.services.auth_service import AuthService
 from app.api.dependencies import get_current_active_user
 from app.models.user import User
-from app.utils.auth import get_password_hash
 
 router = APIRouter()
 
@@ -25,6 +22,17 @@ def get_limiter():
 
 
 limiter = get_limiter()
+
+
+def should_use_secure_auth_cookie(request: Request) -> bool:
+    """Возвращает secure-policy для auth cookie с безопасным production fallback."""
+    if settings.AUTH_COOKIE_SECURE is not None:
+        return settings.AUTH_COOKIE_SECURE
+
+    if settings.auth_cookie_secure_default:
+        return True
+
+    return request.url.scheme == "https"
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -56,13 +64,14 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
     access_token = AuthService.create_token_for_user(user)
-    
+    secure_cookie = should_use_secure_auth_cookie(request)
+
     # Установка HttpOnly cookie
     response.set_cookie(
         key="access_token",
         value=f"Bearer {access_token}",
         httponly=True,
-        secure=True,  # Включаем для HTTPS (и localhost в большинстве браузеров)
+        secure=secure_cookie,
         samesite="lax",
         max_age=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60
     )
@@ -80,11 +89,12 @@ async def get_current_user_info(
 
 @router.post("/logout")
 async def logout(
+    request: Request,
     response: Response,
     current_user: User = Depends(get_current_active_user)
 ):
     """Выход пользователя (удаление cookie)"""
-    response.delete_cookie("access_token")
+    response.delete_cookie("access_token", httponly=True, samesite="lax", secure=should_use_secure_auth_cookie(request))
     return {"message": "Выход выполнен успешно"}
 
 
@@ -105,4 +115,3 @@ async def complete_onboarding(
 ):
     """Завершение онбординга пользователя"""
     return AuthService.complete_onboarding(db, current_user)
-

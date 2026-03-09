@@ -96,7 +96,7 @@ export interface AdminDashboardResponse {
   degraded_sections: AdminDashboardDegradedSection[];
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 // Утилита для получения токена (больше не используется, так как используем cookies)
 // export function getToken(): string | null { ... }
