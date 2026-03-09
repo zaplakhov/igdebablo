@@ -15,6 +15,9 @@ branch_labels = None
 depends_on = None
 
 
+PRIMARY_SUPERADMIN_EMAIL = "admin@igdebablo.ru"
+
+
 user_group_enum = sa.Enum(
     "admin",
     "moderator",
@@ -54,10 +57,12 @@ def upgrade() -> None:
         UPDATE users
         SET user_group = 'admin', is_admin = TRUE, is_superadmin = TRUE
         WHERE id = COALESCE(
+            (SELECT id FROM users WHERE email = '{primary_email}' LIMIT 1),
             (SELECT id FROM users WHERE is_admin = TRUE ORDER BY id ASC LIMIT 1),
             (SELECT id FROM users ORDER BY id ASC LIMIT 1)
         )
         """
+        .format(primary_email=PRIMARY_SUPERADMIN_EMAIL)
     )
 
     op.alter_column("users", "user_group", server_default=None)

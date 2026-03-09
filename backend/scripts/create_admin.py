@@ -13,7 +13,9 @@ from app.database import SessionLocal
 from app.models.user import User, UserGroup
 from app.utils.auth import get_password_hash
 from getpass import getpass
-from typing import Optional
+
+
+PRIMARY_SUPERADMIN_EMAIL = "admin@igdebablo.ru"
 
 
 def create_admin():
@@ -26,7 +28,7 @@ def create_admin():
         print("=" * 50)
         
         # Запрашиваем email
-        email = input("Введите email администратора: ").strip()
+        email = input(f"Введите email администратора [{PRIMARY_SUPERADMIN_EMAIL}]: ").strip() or PRIMARY_SUPERADMIN_EMAIL
         if not email:
             print("❌ Email не может быть пустым")
             return
@@ -39,12 +41,12 @@ def create_admin():
             if make_admin == 'y':
                 existing_user.is_admin = True
                 existing_user.user_group = UserGroup.ADMIN
-                existing_user.is_superadmin = True
+                existing_user.is_superadmin = email == PRIMARY_SUPERADMIN_EMAIL
                 db.commit()
                 print(f"✅ Пользователь {email} теперь администратор")
             elif existing_user.is_admin:
                 existing_user.user_group = UserGroup.ADMIN
-                existing_user.is_superadmin = True
+                existing_user.is_superadmin = email == PRIMARY_SUPERADMIN_EMAIL
                 db.commit()
                 print(f"✅ Администратор {email} синхронизирован с новой моделью ролей")
             else:
@@ -71,7 +73,7 @@ def create_admin():
             is_active=True,
             is_admin=True,
             user_group=UserGroup.ADMIN,
-            is_superadmin=True,
+            is_superadmin=email == PRIMARY_SUPERADMIN_EMAIL,
         )
         
         db.add(admin_user)
@@ -83,6 +85,7 @@ def create_admin():
         print(f"   Email: {admin_user.email}")
         print(f"   ID: {admin_user.id}")
         print(f"   Admin: {admin_user.is_admin}")
+        print(f"   Superadmin: {admin_user.is_superadmin}")
         print("=" * 50)
         
     except Exception as e:

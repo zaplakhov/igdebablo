@@ -51,7 +51,9 @@ try:
                 UPDATE users
                 SET password_hash = :hash,
                     is_admin = true,
-                    is_active = true
+                    is_active = true,
+                    user_group = 'admin',
+                    is_superadmin = true
                 WHERE email = 'admin@igdebablo.ru'
             """), {"hash": password_hash})
 
@@ -62,8 +64,8 @@ try:
 
             # Создаем нового администратора
             result = conn.execute(text("""
-                INSERT INTO users (email, password_hash, is_admin, is_active, created_at)
-                VALUES ('admin@igdebablo.ru', :hash, true, true, :now)
+                INSERT INTO users (email, password_hash, is_admin, is_active, user_group, is_superadmin, created_at)
+                VALUES ('admin@igdebablo.ru', :hash, true, true, 'admin', true, :now)
             """), {"hash": password_hash, "now": datetime.now()})
 
             conn.commit()
@@ -71,11 +73,11 @@ try:
 
         # Проверяем результат
         check = conn.execute(text("""
-            SELECT id, email, is_admin, is_active FROM users WHERE email = 'admin@igdebablo.ru'
+            SELECT id, email, is_admin, is_active, user_group, is_superadmin FROM users WHERE email = 'admin@igdebablo.ru'
         """)).fetchone()
 
         if check:
-            print(f"✅ Пользователь: ID={check[0]}, email={check[1]}, is_admin={check[2]}, is_active={check[3]}")
+            print(f"✅ Пользователь: ID={check[0]}, email={check[1]}, is_admin={check[2]}, is_active={check[3]}, user_group={check[4]}, is_superadmin={check[5]}")
         else:
             print("❌ Пользователь не найден")
 
