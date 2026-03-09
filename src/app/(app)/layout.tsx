@@ -124,14 +124,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         const userData = await api.auth.getMe()
         setUser(userData)
 
+        const shouldBypassOnboarding = userData.is_admin
+
         // Редирект на онбординг, если он не завершен (и мы не на странице онбординга)
-        if (!userData.onboarding_completed && pathname !== '/onboarding') {
+        if (!shouldBypassOnboarding && !userData.onboarding_completed && pathname !== '/onboarding') {
           router.push("/onboarding")
           return
         }
 
-        // Редирект с онбординга на dashboard, если онбординг уже завершён
-        if (userData.onboarding_completed && pathname === '/onboarding') {
+        // Редирект с онбординга на dashboard, если онбординг уже завершён или пользователь администратор
+        if ((shouldBypassOnboarding || userData.onboarding_completed) && pathname === '/onboarding') {
           router.push("/dashboard")
           return
         }

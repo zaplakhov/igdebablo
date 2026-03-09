@@ -24,7 +24,7 @@ export default function OnboardingPage() {
             try {
                 // Проверяем, не завершён ли уже онбординг
                 const user = await api.auth.getMe()
-                if (user.onboarding_completed) {
+                if (user.is_admin || user.onboarding_completed) {
                     router.push("/dashboard")
                     return
                 }
