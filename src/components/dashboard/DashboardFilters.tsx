@@ -129,15 +129,15 @@ export function DashboardFilters({
             </Select>
           </div>
 
-          {/* Выбор модели */}
+          {/* Выбор сегмента исполнения */}
           <div className="space-y-2">
-            <label className="text-sm font-medium">Тип доставки</label>
+            <label className="text-sm font-medium">Сегмент исполнения</label>
             <Select value={selectedModel} onValueChange={onModelChange}>
               <SelectTrigger>
-                <SelectValue placeholder="Все типы" />
+                <SelectValue placeholder="Все сегменты" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Все типы</SelectItem>
+                <SelectItem value="all">Все сегменты</SelectItem>
                 {models.map((model) => (
                   <SelectItem key={model.sku} value={model.sku}>
                     {model.name}

@@ -11,6 +11,7 @@ from app.models.sales_data import SalesData
 from app.models.order_data import OrderData
 from app.repositories.wb_repository import WBRepository
 from app.services.metrics_service import MetricsService
+from app.services.wb_query_service import WBQueryService
 from app.utils.cache import get_cached_kpi, cache_kpi
 import logging
 
@@ -64,6 +65,22 @@ class WBKPIsService:
                         pass
             return cached_kpi
 
+        segmentation_metadata = WBQueryService.get_dashboard_segmentation_metadata(
+            db=db,
+            user_id=user_id,
+            date_from=date_from,
+            date_to=date_to,
+            wb_account_id=wb_account_id,
+            requested_segment=delivery_type,
+        )
+        effective_delivery_type = None
+
+        if delivery_type and not segmentation_metadata["supports_global_segment_filter"]:
+            logger.info(
+                "WB KPI v2: delivery_type=%s проигнорирован, потому что глобальная сегментация dashboard не поддерживается",
+                delivery_type,
+            )
+
         # 2. Получение WB аккаунтов через репозиторий
         wb_accounts = WBRepository.get_accounts_for_user(db, user_id, wb_account_id)
 
@@ -79,6 +96,9 @@ class WBKPIsService:
                 "returns_percent": Decimal(0),
                 "returns_quantity": 0,
                 "advertising": Decimal(0),
+                "ordered": Decimal(0),
+                "ordered_quantity": 0,
+                "segmentation": segmentation_metadata,
             }
 
         wb_account_ids = [acc.id for acc in wb_accounts]
@@ -89,8 +109,8 @@ class WBKPIsService:
             SalesData.sale_dt <= date_to,
             SalesData.wb_account_id.in_(wb_account_ids)
         )
-        if delivery_type:
-            sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
+        if effective_delivery_type:
+            sales_query = sales_query.filter(SalesData.delivery_type == effective_delivery_type)
 
         sales_data = sales_query.all()
         logger.info(f"WB KPI v2: Получено {len(sales_data)} записей продаж")
@@ -135,6 +155,10 @@ class WBKPIsService:
             "returns_percent": kpis["returns_percent"],
             "returns_quantity": kpis["returns_quantity"],
             "advertising": kpis["advertising"],
+            "segmentation": {
+                **segmentation_metadata,
+                "applied_segment": effective_delivery_type,
+            },
         }
 
         # 7. Сохранение в кэш

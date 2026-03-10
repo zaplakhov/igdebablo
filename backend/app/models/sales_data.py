@@ -32,7 +32,7 @@ class SalesData(Base):
     margin = Column(Numeric(10, 2), nullable=True)  # Маржа в процентах (вычисляется)
     category = Column(String, nullable=True, index=True)  # Категория товара
     brand = Column(String, nullable=True)  # Бренд товара
-    delivery_type = Column(String, nullable=True, index=True)  # Тип доставки: FBO или FBO
+    delivery_type = Column(String, nullable=True, index=True)  # Эвристический сегмент исполнения: FBO или FBS
 
     # Новые поля для классификации операций из WB API
     payment_reason = Column(String, nullable=True, index=True)  # Обоснование для оплаты
@@ -68,4 +68,3 @@ class SalesData(Base):
     # Связи
     user = relationship("User", back_populates="sales_data")
     wb_account = relationship("WBAccount", back_populates="sales_data")
-
