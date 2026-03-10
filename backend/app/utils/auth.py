@@ -1,8 +1,26 @@
 """
-Утилиты для аутентификации
+Module: auth
+Role: утилиты JWT и password auth для backend auth flow
+Source of Truth: backend/app/utils/auth.py
+
+Uses:
+  app.config:settings: true
+  bcrypt:checkpw: true
+  bcrypt:gensalt: true
+  bcrypt:hashpw: true
+  jwt:decode: true
+  jwt:encode: true
+
+Used by:
+  backend/app/api/dependencies.py:get_current_user: true
+  backend/app/api/tests/test_user_group_contract.py:_auth_headers: true
+  backend/app/services/auth_service.py:AuthService.create_token_for_user: true
+  backend/tests/integration/test_admin_user_groups.py:_auth_headers: true
+
+Glossary: ai/glossary/auth.md
 """
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Any, Optional
 import jwt
 from jwt.exceptions import InvalidTokenError
 import bcrypt
@@ -29,7 +47,7 @@ def get_password_hash(password: str) -> str:
     return bcrypt.hashpw(password_bytes, salt).decode('utf-8')
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
     """Создание JWT токена"""
     to_encode = data.copy()
     if expires_delta:
@@ -45,7 +63,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return encoded_jwt
 
 
-def decode_access_token(token: str) -> Optional[dict]:
+def decode_access_token(token: str) -> Optional[dict[str, Any]]:
     """Декодирование JWT токена"""
     try:
         payload = jwt.decode(
@@ -54,3 +72,18 @@ def decode_access_token(token: str) -> Optional[dict]:
         return payload
     except InvalidTokenError:
         return None
+
+
+def get_impersonation_claims(payload: dict[str, Any]) -> dict[str, Any]:
+    """Нормализует impersonation claims из JWT payload."""
+    impersonator_user_id = payload.get("impersonator_user_id")
+    try:
+        normalized_impersonator_user_id = int(impersonator_user_id) if impersonator_user_id is not None else None
+    except (TypeError, ValueError):
+        normalized_impersonator_user_id = None
+
+    return {
+        "is_impersonating": bool(payload.get("is_impersonating")),
+        "impersonator_user_id": normalized_impersonator_user_id,
+        "impersonator_email": payload.get("impersonator_email"),
+    }

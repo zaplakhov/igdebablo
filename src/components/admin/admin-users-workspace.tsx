@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Ban, Check, CheckCircle, Copy, Key, MoreHorizontal, Shield, Trash2, UserPlus } from "lucide-react"
+import { Ban, Check, CheckCircle, Copy, Key, LogIn, MoreHorizontal, Shield, Trash2, UserPlus } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -52,6 +53,7 @@ interface AdminUsersWorkspaceProps {
   createRequestVersion: number
   onReload: () => Promise<void>
   onSummaryRefresh: () => Promise<void>
+  onImpersonate: (user: User) => Promise<void>
   t: (key: string) => string
 }
 
@@ -118,8 +120,10 @@ function UserActionsMenu({
   onChangePassword,
   onChangeGroup,
   onDelete,
+  onImpersonate,
   canManageUsers,
   canChangeGroups,
+  canImpersonate,
   t,
 }: {
   user: User
@@ -127,16 +131,19 @@ function UserActionsMenu({
   onChangePassword: () => void
   onChangeGroup: () => void
   onDelete: () => void
+  onImpersonate: () => void
   canManageUsers: boolean
   canChangeGroups: boolean
+  canImpersonate: boolean
   t: (key: string) => string
 }) {
   const [open, setOpen] = React.useState(false)
+  const hasActions = canManageUsers || canChangeGroups || canImpersonate
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild={true}>
-        <Button aria-haspopup="true" size="icon" variant="ghost" disabled={!canManageUsers && !canChangeGroups}>
+        <Button aria-haspopup="true" size="icon" variant="ghost" disabled={!hasActions}>
           <MoreHorizontal className="h-4 w-4" />
           <span className="sr-only">{t("admin.actions")}</span>
         </Button>
@@ -148,8 +155,14 @@ function UserActionsMenu({
             <Shield className="mr-2 h-4 w-4" /> {t("admin.changeGroup")}
           </DropdownMenuItem>
         ) : null}
+        {canImpersonate ? (
+          <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); setTimeout(onImpersonate, 100) }}>
+            <LogIn className="mr-2 h-4 w-4" /> {t("admin.impersonateUser")}
+          </DropdownMenuItem>
+        ) : null}
         {canManageUsers ? (
           <>
+            {canImpersonate ? <DropdownMenuSeparator /> : null}
             <DropdownMenuItem onSelect={(event) => { event.preventDefault(); setOpen(false); onBlock() }}>
               {user.is_active ? <><Ban className="mr-2 h-4 w-4" /> {t("admin.block")}</> : <><CheckCircle className="mr-2 h-4 w-4" /> {t("admin.unblock")}</>}
             </DropdownMenuItem>
@@ -174,6 +187,7 @@ export function AdminUsersWorkspace({
   createRequestVersion,
   onReload,
   onSummaryRefresh,
+  onImpersonate,
   t,
 }: AdminUsersWorkspaceProps) {
   const { toast } = useToast()
@@ -357,6 +371,7 @@ export function AdminUsersWorkspace({
 
   const canManageUsers = Boolean(currentUser?.can_manage_users)
   const canChangeGroups = Boolean(currentUser?.can_change_user_groups)
+  const canStartImpersonation = Boolean(currentUser?.is_superadmin && !currentUser?.is_impersonating)
   const groupOptions: UserGroup[] = ["admin", "moderator", "subscription", "free"]
 
   return (
@@ -364,7 +379,9 @@ export function AdminUsersWorkspace({
       <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <CardTitle>{t("admin.users")}</CardTitle>
-          <CardDescription>{t("admin.usersDescription")}</CardDescription>
+          <CardDescription>
+            {t("admin.usersDescription")} {canStartImpersonation ? t("admin.impersonationGuardHint") : ""}
+          </CardDescription>
         </div>
         {canManageUsers ? (
           <Button onClick={() => setIsCreateDialogOpen(true)}>
@@ -434,9 +451,11 @@ export function AdminUsersWorkspace({
                             onBlock={() => handleBlockToggle(user)}
                             onChangePassword={() => { setSelectedUserId(user.id); setSelectedUserEmail(user.email); setIsChangePasswordDialogOpen(true) }}
                             onChangeGroup={() => { setUserToChangeGroup(user); setIsChangeGroupDialogOpen(true) }}
+                            onImpersonate={() => { void onImpersonate(user) }}
                             onDelete={() => { setUserToDelete({ id: user.id, email: user.email }); setIsDeleteDialogOpen(true) }}
                             canManageUsers={canManageUsers && user.id !== currentUser?.id}
                             canChangeGroups={canChangeGroups && user.id !== currentUser?.id}
+                    canImpersonate={canStartImpersonation && user.is_active && user.id !== currentUser?.id}
                             t={t}
                           />
                         </TableCell>
@@ -463,9 +482,11 @@ export function AdminUsersWorkspace({
                         onBlock={() => handleBlockToggle(user)}
                         onChangePassword={() => { setSelectedUserId(user.id); setSelectedUserEmail(user.email); setIsChangePasswordDialogOpen(true) }}
                         onChangeGroup={() => { setUserToChangeGroup(user); setIsChangeGroupDialogOpen(true) }}
+                        onImpersonate={() => { void onImpersonate(user) }}
                         onDelete={() => { setUserToDelete({ id: user.id, email: user.email }); setIsDeleteDialogOpen(true) }}
                         canManageUsers={canManageUsers && user.id !== currentUser?.id}
                         canChangeGroups={canChangeGroups && user.id !== currentUser?.id}
+                        canImpersonate={canStartImpersonation && user.is_active && user.id !== currentUser?.id}
                         t={t}
                       />
                     </div>

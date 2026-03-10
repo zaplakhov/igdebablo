@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { useLanguage } from "@/contexts/LanguageContext"
 import { useToast } from "@/hooks/use-toast"
-import { AdminDashboardResponse, api, User } from "@/lib/api"
+import { AdminDashboardResponse, ApiError, api, User } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const statusStyles = {
@@ -22,6 +22,14 @@ const statusStyles = {
   critical: "border-red-500/30 bg-red-500/10 text-red-700",
   unknown: "border-slate-400/30 bg-slate-500/10 text-slate-700",
 } as const
+
+const impersonationErrorMap: Record<string, string> = {
+  missing_admin_session: "admin.impersonationMissingAdminSession",
+  self_impersonation: "admin.impersonationBlockedSelf",
+  nested_impersonation: "admin.impersonationBlockedNested",
+  inactive_target: "admin.impersonationBlockedInactive",
+  user_not_found: "admin.impersonationTargetNotFound",
+}
 
 export default function AdminPage() {
   const router = useRouter()
@@ -36,6 +44,17 @@ export default function AdminPage() {
   const [isRefreshingSummary, setIsRefreshingSummary] = React.useState(false)
   const [isRefreshingUsers, setIsRefreshingUsers] = React.useState(false)
   const [createRequestVersion, setCreateRequestVersion] = React.useState(0)
+
+  const getImpersonationErrorDescription = React.useCallback((issue: unknown) => {
+    if (issue instanceof ApiError && issue.code) {
+      const translationKey = impersonationErrorMap[issue.code]
+      if (translationKey) {
+        return t(translationKey)
+      }
+    }
+
+    return t("admin.impersonationError")
+  }, [t])
 
   const loadAdminPage = React.useCallback(async () => {
     setIsBootstrapping(true)
@@ -113,6 +132,24 @@ export default function AdminPage() {
     await Promise.allSettled([reloadSummary(), reloadUsers()])
   }, [reloadSummary, reloadUsers])
 
+  const handleImpersonate = React.useCallback(async (targetUser: User) => {
+    try {
+      const effectiveUser = await api.users.impersonate(targetUser.id)
+      setCurrentUser(effectiveUser)
+      toast({
+        title: t("common.success"),
+        description: `${t("admin.impersonationStarted")} ${targetUser.email}. ${t("admin.impersonationRedirect")}`,
+      })
+      router.push("/dashboard")
+    } catch (issue: unknown) {
+      toast({
+        title: t("common.error"),
+        description: getImpersonationErrorDescription(issue),
+        variant: "destructive",
+      })
+    }
+  }, [getImpersonationErrorDescription, router, t, toast])
+
   if (isBootstrapping || !currentUser) {
     return <Card><CardContent className="flex min-h-[240px] items-center justify-center text-muted-foreground">{t("admin.loading")}</CardContent></Card>
   }
@@ -163,7 +200,7 @@ export default function AdminPage() {
         <AdminSystemHealth summary={summary} isLoading={isRefreshingSummary} error={summaryError} onRetry={reloadSummary} t={t} />
         <AdminDataMetrics summary={summary} isLoading={isRefreshingSummary} error={summaryError} t={t} />
       </div>
-      <AdminUsersWorkspace users={users} currentUser={currentUser} isLoading={isRefreshingUsers} error={usersError} createRequestVersion={createRequestVersion} onReload={reloadUsers} onSummaryRefresh={reloadSummary} t={t} />
+      <AdminUsersWorkspace users={users} currentUser={currentUser} isLoading={isRefreshingUsers} error={usersError} createRequestVersion={createRequestVersion} onReload={reloadUsers} onSummaryRefresh={reloadSummary} onImpersonate={handleImpersonate} t={t} />
     </div>
   )
 }

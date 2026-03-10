@@ -2,6 +2,7 @@
 
 | ID | Title | Type | Status | Spec | Updated |
 |----|-------|------|--------|------|---------|
+| TECH-026 | RF: Имперсонация пользователя из /admin с безопасным возвратом в аккаунт главного администратора | TECH | DONE | [TECH-026](features/TECH-026-2026-03-10-rf-admin-user-impersonation-with-safe-return-to-superadmin.md) | 2026-03-10 |
 | TECH-025 | BUG: Страница входа по умолчанию открывается на английском | TECH | DONE | [TECH-025](features/TECH-025-2026-03-10-bug-login-page-default-language-russian.md) | 2026-03-10 |
 | TECH-024 | BUG: Невозможно войти ни под одним аккаунтом в локальном окружении | TECH | SPARKED | [TECH-024](features/TECH-024-2026-03-09-bug-login-fails-for-all-accounts-local-cookie-auth.md) | 2026-03-09 |
 | TECH-016 | BUG: Страница регистрации по умолчанию открывается на английском | TECH | DONE | [TECH-016](features/TECH-016-2026-03-08-bug-register-page-default-language-russian.md) | 2026-03-08 |
