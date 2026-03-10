@@ -86,6 +86,14 @@ const translations: Record<Language, Record<string, string>> = {
     "register.errorTitle": "Ошибка регистрации",
     "register.errorFallback": "Не удалось зарегистрироваться",
 
+    "login.description": "Введите данные для входа в систему",
+    "login.email": "Email",
+    "login.password": "Пароль",
+    "login.submit": "Войти",
+    "login.submitting": "Вход...",
+    "login.haveAccount": "У вас нет аккаунта?",
+    "login.register": "Зарегистрироваться",
+
     "common.success": "Успешно",
     "common.error": "Ошибка",
     "common.save": "Сохранить",
@@ -284,6 +292,14 @@ const translations: Record<Language, Record<string, string>> = {
     "register.successDescription": "You can now sign in to your account",
     "register.errorTitle": "Registration error",
     "register.errorFallback": "Failed to register",
+
+    "login.description": "Enter your credentials to access your dashboard",
+    "login.email": "Email",
+    "login.password": "Password",
+    "login.submit": "Sign In",
+    "login.submitting": "Signing in...",
+    "login.haveAccount": "Don't have an account?",
+    "login.register": "Register",
 
     "common.success": "Success",
     "common.error": "Error",
