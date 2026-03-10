@@ -136,8 +136,6 @@ export default function DashboardPage() {
   const segmentation = kpis?.segmentation
   const supportsGlobalSegmentFilter = segmentation?.supports_global_segment_filter ?? false
   const canApplySegmentFilter = supportsGlobalSegmentFilter && models.length > 0
-  const segmentMessage = segmentation?.message ?? null
-  const unsupportedSegmentKpis = segmentation?.unsupported_kpis ?? []
 
   // Вспомогательная функция для логирования (только для админов)
   const debugLog = React.useCallback((...args: any[]) => {
@@ -1836,30 +1834,31 @@ export default function DashboardPage() {
               </TooltipContent>
             </Tooltip>
 
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Select
-                  value={selectedModel}
-                  onValueChange={setSelectedModel}
-                  disabled={!canApplySegmentFilter}
-                >
-                  <SelectTrigger className="w-10 h-10 p-0" disabled={!canApplySegmentFilter}>
-                    <Package className="h-4 w-4" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Все сегменты</SelectItem>
-                    {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
-                      <SelectItem key={model.sku} value={model.sku}>
-                        {model.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>Сегмент: {selectedModel === "all" ? "Все сегменты" : models.find(m => m.sku === selectedModel)?.name || "Выбран сегмент"}</p>
-              </TooltipContent>
-            </Tooltip>
+            {canApplySegmentFilter && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Select
+                    value={selectedModel}
+                    onValueChange={setSelectedModel}
+                  >
+                    <SelectTrigger className="w-10 h-10 p-0">
+                      <Package className="h-4 w-4" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Все сегменты</SelectItem>
+                      {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
+                        <SelectItem key={model.sku} value={model.sku}>
+                          {model.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>Сегмент: {selectedModel === "all" ? "Все сегменты" : models.find(m => m.sku === selectedModel)?.name || "Выбран сегмент"}</p>
+                </TooltipContent>
+              </Tooltip>
+            )}
 
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1969,26 +1968,27 @@ export default function DashboardPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground whitespace-nowrap">Сегмент исполнения</span>
-              <Select
-                value={selectedModel}
-                onValueChange={setSelectedModel}
-                disabled={!canApplySegmentFilter}
-              >
-                <SelectTrigger className="w-[200px]">
-                  <SelectValue placeholder={!models.length ? "Нет сегментов" : "Все сегменты"} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Все сегменты</SelectItem>
-                  {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
-                    <SelectItem key={model.sku} value={model.sku}>
-                      {model.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {canApplySegmentFilter && (
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-muted-foreground whitespace-nowrap">Сегмент исполнения</span>
+                <Select
+                  value={selectedModel}
+                  onValueChange={setSelectedModel}
+                >
+                  <SelectTrigger className="w-[200px]">
+                    <SelectValue placeholder="Все сегменты" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Все сегменты</SelectItem>
+                    {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
+                      <SelectItem key={model.sku} value={model.sku}>
+                        {model.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="flex items-center gap-2 ml-auto">
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -2023,19 +2023,6 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
-      )}
-      {segmentMessage && (
-        <Card className="mb-4 border-dashed bg-muted/30">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Сегментация WB</CardTitle>
-            <CardDescription>{segmentMessage}</CardDescription>
-          </CardHeader>
-          {unsupportedSegmentKpis.length > 0 && (
-            <CardContent className="pt-0 text-sm text-muted-foreground">
-              KPI без полной поддержки сегментации: {unsupportedSegmentKpis.join(", ")}
-            </CardContent>
-          )}
-        </Card>
       )}
       {isLoading ? (
         <div className="flex items-center justify-center p-8">
