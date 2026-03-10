@@ -119,3 +119,4 @@ session-*.md
 .opencode/
 ai/*
 opencode.json
+ai/backlog.md
