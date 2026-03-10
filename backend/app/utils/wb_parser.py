@@ -165,24 +165,22 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
         if price > 0:
             margin = (profit / (price * quantity)) * 100
     
-    # Определение типа доставки (FBO/FBS)
-    # FBO - товар на складе WB (есть warehouse_name) - продажа со склада WB
-    # FBS - товар на складе продавца (нет warehouse_name) - продажа со склада продавца
+    # Определение текущего эвристического сегмента исполнения (FBO/FBS).
+    # Это не полная модель работы WB, а ограниченный fulfillment-срез
+    # для аналитики продаж на основе доступных полей отчета.
     sale_type = sale.get("saleType") or sale.get("sale_type")
     warehouse_name = sale.get("warehouseName") or sale.get("warehouse_name")
     warehouse_type = sale.get("warehouseType") or sale.get("warehouse_type")
     
-    # Приоритет: warehouse_name - самый надежный признак
-    # Если есть warehouse_name, это точно FBO (товар на складе WB)
+    # Приоритет: warehouse_name - самый надежный признак.
+    # Если есть warehouse_name, считаем это сегментом склада WB.
     if warehouse_name:
         delivery_type = "FBO"
     elif sale_type is not None:
-        # Если нет warehouse_name, но есть saleType
-        # saleType = 1 означает FBO, saleType = 0 означает FBS
+        # Если нет warehouse_name, используем saleType как слабую эвристику
         delivery_type = "FBO" if sale_type == 1 else "FBS"
     else:
-        # По умолчанию считаем FBS, если нет других признаков
-        # (если нет warehouse_name, значит товар на складе продавца)
+        # По умолчанию относим к FBS, но это только best-effort классификация
         delivery_type = "FBS"
     
     return {

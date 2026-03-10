@@ -133,6 +133,11 @@ export default function DashboardPage() {
   const [salesData, setSalesData] = React.useState<SalesData[]>([])
   const [models, setModels] = React.useState<{ sku: string, name: string }[]>([])
   const [user, setUser] = React.useState<User | null>(null)
+  const segmentation = kpis?.segmentation
+  const supportsGlobalSegmentFilter = segmentation?.supports_global_segment_filter ?? false
+  const canApplySegmentFilter = supportsGlobalSegmentFilter && models.length > 0
+  const segmentMessage = segmentation?.message ?? null
+  const unsupportedSegmentKpis = segmentation?.unsupported_kpis ?? []
 
   // Вспомогательная функция для логирования (только для админов)
   const debugLog = React.useCallback((...args: any[]) => {
@@ -167,6 +172,19 @@ export default function DashboardPage() {
   const lastUpdateTimeRef = React.useRef<number>(Date.now())
   // Флаг для отслеживания процесса обновления
   const [isRefreshing, setIsRefreshing] = React.useState(false)
+
+  React.useEffect(() => {
+    const nextModels = (segmentation?.available_segments ?? []).map((segment) => ({
+      sku: segment.code,
+      name: segment.label,
+    }))
+
+    setModels(nextModels)
+
+    if (!supportsGlobalSegmentFilter && selectedModel !== "all") {
+      setSelectedModel("all")
+    }
+  }, [segmentation, selectedModel, supportsGlobalSegmentFilter])
 
   // Загрузка сохраненных состояний из localStorage
   React.useEffect(() => {
@@ -411,7 +429,7 @@ export default function DashboardPage() {
         const dateFrom = format(date.from!, "yyyy-MM-dd")
         const dateTo = format(date.to!, "yyyy-MM-dd")
         const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
-        const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+        const deliveryType = canApplySegmentFilter && selectedModel !== "all" ? selectedModel : undefined
         const sales = await api.wb.getSales({
           dateFrom: dateFrom,
           dateTo: dateTo,
@@ -427,28 +445,6 @@ export default function DashboardPage() {
         setSalesData(sales)
         // Обновляем время последнего обновления
         lastUpdateTimeRef.current = Date.now()
-
-        // Извлекаем уникальные модели работы (FBO/FBS)
-        const uniqueModels = new Set<string>()
-        sales.forEach(sale => {
-          const deliveryType = sale.delivery_type
-          if (deliveryType) {
-            uniqueModels.add(deliveryType)
-          }
-        })
-
-        // Если нет данных о типе доставки, показываем оба варианта
-        if (uniqueModels.size === 0) {
-          setModels([
-            { sku: 'FBO', name: 'FBO' },
-            { sku: 'FBS', name: 'FBS' }
-          ])
-        } else {
-          setModels(Array.from(uniqueModels).map(type => ({
-            sku: type,
-            name: type
-          })))
-        }
       } catch (error: any) {
         console.error("Ошибка загрузки продаж:", error)
         // Если ошибка авторизации, перенаправляем на страницу входа
@@ -458,7 +454,7 @@ export default function DashboardPage() {
       }
     }
     loadSalesData()
-  }, [date, selectedAccount, selectedModel])
+  }, [canApplySegmentFilter, date, selectedAccount, selectedModel])
 
   // Загрузка KPI (с индикатором загрузки)
   React.useEffect(() => {
@@ -470,7 +466,7 @@ export default function DashboardPage() {
         const dateFrom = format(date.from!, "yyyy-MM-dd")
         const dateTo = format(date.to!, "yyyy-MM-dd")
         const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
-        const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+        const deliveryType = canApplySegmentFilter && selectedModel !== "all" ? selectedModel : undefined
 
         // Загружаем данные за текущий период
         const data = await api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType)
@@ -543,7 +539,7 @@ export default function DashboardPage() {
     }
 
     loadData()
-  }, [date, selectedAccount, selectedModel, toast])
+  }, [canApplySegmentFilter, date, selectedAccount, selectedModel, toast])
 
   // Функция для перезагрузки всех данных
   const refreshData = React.useCallback(async () => {
@@ -554,32 +550,28 @@ export default function DashboardPage() {
       const dateFrom = format(date.from!, "yyyy-MM-dd")
       const dateTo = format(date.to!, "yyyy-MM-dd")
       const accountId = selectedAccount !== "all" ? parseInt(selectedAccount) : undefined
-      const deliveryType = selectedModel !== "all" ? selectedModel : undefined
+      const deliveryType = canApplySegmentFilter && selectedModel !== "all" ? selectedModel : undefined
 
       // Загружаем KPI и продажи параллельно
       const [kpiData, sales] = await Promise.all([
-        api.wb.getDashboardKPIs(dateFrom, dateTo, accountId),
+        api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType),
         api.wb.getSales({
           date_from: dateFrom,
           date_to: dateTo,
           wb_account_id: accountId,
+          deliveryType,
         })
       ])
-
-      // Фильтруем продажи по delivery_type на клиенте, если нужно
-      const filteredSales = deliveryType
-        ? sales.filter(sale => sale.delivery_type === deliveryType)
-        : sales
 
       debugLog("Обновление данных через refreshData:", {
         kpiData,
         advertising: kpiData?.advertising,
         expenses: kpiData?.expenses,
-        salesCount: filteredSales.length
+        salesCount: sales.length
       })
 
       setKpis(kpiData)
-      setSalesData(filteredSales)
+      setSalesData(sales)
 
       // Загружаем данные за предыдущий период для сравнения
       const periodDays = Math.ceil((date.to!.getTime() - date.from!.getTime()) / (1000 * 60 * 60 * 24)) + 1
@@ -619,7 +611,7 @@ export default function DashboardPage() {
     } finally {
       setIsRefreshing(false)
     }
-  }, [date, selectedAccount, selectedModel, toast])
+  }, [canApplySegmentFilter, date, selectedAccount, selectedModel, toast])
 
   // Автоматическое обновление при фокусе на вкладку (если прошло более 30 секунд)
   React.useEffect(() => {
@@ -1849,13 +1841,13 @@ export default function DashboardPage() {
                 <Select
                   value={selectedModel}
                   onValueChange={setSelectedModel}
-                  disabled={models.length === 0}
+                  disabled={!canApplySegmentFilter}
                 >
-                  <SelectTrigger className="w-10 h-10 p-0" disabled={models.length === 0}>
+                  <SelectTrigger className="w-10 h-10 p-0" disabled={!canApplySegmentFilter}>
                     <Package className="h-4 w-4" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">Все модели</SelectItem>
+                    <SelectItem value="all">Все сегменты</SelectItem>
                     {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
                       <SelectItem key={model.sku} value={model.sku}>
                         {model.name}
@@ -1865,7 +1857,7 @@ export default function DashboardPage() {
                 </Select>
               </TooltipTrigger>
               <TooltipContent>
-                <p>Модель: {selectedModel === "all" ? "Все модели" : models.find(m => m.sku === selectedModel)?.name || "Выбрана модель"}</p>
+                <p>Сегмент: {selectedModel === "all" ? "Все сегменты" : models.find(m => m.sku === selectedModel)?.name || "Выбран сегмент"}</p>
               </TooltipContent>
             </Tooltip>
 
@@ -1904,7 +1896,7 @@ export default function DashboardPage() {
         </TooltipProvider>
       ) : (
         <div className="flex flex-col gap-3">
-          {/* Первая строка: Дата, Агрегация, Модель */}
+          {/* Первая строка: Дата, агрегация и сегмент */}
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground whitespace-nowrap">Дата начисления</span>
@@ -1978,17 +1970,17 @@ export default function DashboardPage() {
               </Select>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground whitespace-nowrap">Модель</span>
+              <span className="text-sm text-muted-foreground whitespace-nowrap">Сегмент исполнения</span>
               <Select
                 value={selectedModel}
                 onValueChange={setSelectedModel}
-                disabled={models.length === 0}
+                disabled={!canApplySegmentFilter}
               >
                 <SelectTrigger className="w-[200px]">
-                  <SelectValue placeholder={models.length === 0 ? "Нет данных" : "Все модели"} />
+                  <SelectValue placeholder={!models.length ? "Нет сегментов" : "Все сегменты"} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Все модели</SelectItem>
+                  <SelectItem value="all">Все сегменты</SelectItem>
                   {models.filter(model => model.sku && model.sku.trim() !== "").map((model) => (
                     <SelectItem key={model.sku} value={model.sku}>
                       {model.name}
@@ -2031,6 +2023,19 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+      )}
+      {segmentMessage && (
+        <Card className="mb-4 border-dashed bg-muted/30">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Сегментация WB</CardTitle>
+            <CardDescription>{segmentMessage}</CardDescription>
+          </CardHeader>
+          {unsupportedSegmentKpis.length > 0 && (
+            <CardContent className="pt-0 text-sm text-muted-foreground">
+              KPI без полной поддержки сегментации: {unsupportedSegmentKpis.join(", ")}
+            </CardContent>
+          )}
+        </Card>
       )}
       {isLoading ? (
         <div className="flex items-center justify-center p-8">

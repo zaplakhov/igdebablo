@@ -82,6 +82,25 @@ export interface DashboardKPIs {
   returns_quantity?: number;
   ordered?: number;
   ordered_quantity?: number;
+  segmentation?: DashboardSegmentationMetadata;
+}
+
+export interface DashboardSegmentOption {
+  code: string;
+  label: string;
+  confidence: string;
+}
+
+export interface DashboardSegmentationMetadata {
+  dimension_key: string;
+  dimension_label: string;
+  supports_global_segment_filter: boolean;
+  support_level: string;
+  available_segments: DashboardSegmentOption[];
+  unsupported_kpis: string[];
+  requested_segment?: string | null;
+  applied_segment?: string | null;
+  message?: string | null;
 }
 
 export interface UnitEconomics {

@@ -1,7 +1,7 @@
 """
 Pydantic схемы для Wildberries API
 """
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from datetime import date, datetime
 from decimal import Decimal
@@ -92,6 +92,26 @@ class UnitEconomicsResponse(BaseModel):
     items_count: int
 
 
+class DashboardSegmentOption(BaseModel):
+    """Доступный сегмент исполнения WB для аналитики."""
+    code: str
+    label: str
+    confidence: str = "inferred"
+
+
+class DashboardSegmentationMetadata(BaseModel):
+    """Метаданные о поддержке сегментации dashboard."""
+    dimension_key: str = "delivery_type"
+    dimension_label: str = "Сегмент исполнения"
+    supports_global_segment_filter: bool = False
+    support_level: str = "partial"
+    available_segments: List[DashboardSegmentOption] = Field(default_factory=list)
+    unsupported_kpis: List[str] = Field(default_factory=list)
+    requested_segment: Optional[str] = None
+    applied_segment: Optional[str] = None
+    message: Optional[str] = None
+
+
 class DashboardKPIs(BaseModel):
     """Схема KPI для дашборда"""
     sales: Decimal
@@ -105,6 +125,7 @@ class DashboardKPIs(BaseModel):
     advertising: Decimal = Decimal(0)  # Расходы на рекламу из WBAdvertStats
     ordered: Decimal = Decimal(0)  # Сумма заказов
     ordered_quantity: int = 0  # Количество заказов
+    segmentation: Optional[DashboardSegmentationMetadata] = None
 
 
 
