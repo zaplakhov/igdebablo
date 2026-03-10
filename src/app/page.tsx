@@ -16,6 +16,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
+import { useLanguage } from "@/contexts/LanguageContext"
 
 const getErrorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error && error.message) {
@@ -28,6 +29,7 @@ const getErrorMessage = (error: unknown, fallback: string) => {
 export default function LoginPage() {
   const router = useRouter()
   const { toast } = useToast()
+  const { t, mounted } = useLanguage()
   const [isLoading, setIsLoading] = React.useState(false)
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
@@ -54,6 +56,21 @@ export default function LoginPage() {
     }
   }
 
+  if (!mounted) {
+    return (
+      <main className="flex items-center justify-center min-h-screen bg-background p-4">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <div className="flex flex-col items-center text-center space-y-2">
+              <BotMessageSquare className="w-10 h-10 text-primary" />
+              <CardTitle className="text-3xl font-bold">И где бабло?</CardTitle>
+            </div>
+          </CardHeader>
+        </Card>
+      </main>
+    )
+  }
+
   return (
     <main className="flex items-center justify-center min-h-screen bg-background p-4">
       <Card className="w-full max-w-sm">
@@ -63,13 +80,13 @@ export default function LoginPage() {
             <CardTitle className="text-3xl font-bold">И где бабло?</CardTitle>
           </div>
           <CardDescription className="text-center pt-2">
-            Enter your credentials to access your dashboard
+            {t('login.description')}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSignIn} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email">{t('login.email')}</Label>
               <Input
                 id="email"
                 type="email"
@@ -82,7 +99,7 @@ export default function LoginPage() {
             </div>
             <div className="space-y-2">
               <div className="flex items-center">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">{t('login.password')}</Label>
               </div>
               <Input
                 id="password"
@@ -94,12 +111,12 @@ export default function LoginPage() {
               />
             </div>
             <Button type="submit" className="w-full" disabled={isLoading}>
-              {isLoading ? "Вход..." : "Sign In"}
+              {isLoading ? t('login.submitting') : t('login.submit')}
             </Button>
             <div className="mt-4 text-center text-sm">
-              Don't have an account?{" "}
+              {t('login.haveAccount')}{" "}
               <Link href="/register" className="underline">
-                Register
+                {t('login.register')}
               </Link>
             </div>
           </form>
