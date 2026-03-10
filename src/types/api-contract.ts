@@ -9,12 +9,24 @@ export interface User {
   is_superadmin: boolean;
   can_manage_users: boolean;
   can_change_user_groups: boolean;
+  is_impersonating: boolean;
+  impersonator_user_id: number | null;
+  impersonator_email: string | null;
+  can_return_to_impersonator: boolean;
   is_active: boolean;
   telegram_id: string | null;
   tax_accounting: string | null;
   onboarding_completed: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export type AuthLogoutMode = 'logged_out' | 'restored_admin';
+
+export interface AuthLogoutResponse {
+  mode: AuthLogoutMode;
+  user: User | null;
+  message: string;
 }
 
 export interface WBAccount {

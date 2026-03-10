@@ -1,5 +1,19 @@
 """
-Pydantic схемы для пользователей
+Module: user_schemas
+Role: Pydantic-схемы admin/user API с общим impersonation контрактом
+Source of Truth: backend/app/schemas/user.py
+
+Uses:
+  app.models.user:UserGroup: true
+  pydantic:BaseModel: true
+  pydantic:EmailStr: true
+
+Used by:
+  backend/app/api/users.py:get_user: true
+  backend/app/api/users.py:impersonate_user: true
+  backend/app/services/auth_service.py:update_profile: true
+
+Glossary: ai/glossary/auth.md
 """
 from pydantic import BaseModel, EmailStr
 from typing import Optional, List
@@ -21,6 +35,10 @@ class UserResponse(BaseModel):
     is_superadmin: bool = False
     can_manage_users: bool = False
     can_change_user_groups: bool = False
+    is_impersonating: bool = False
+    impersonator_user_id: Optional[int] = None
+    impersonator_email: Optional[str] = None
+    can_return_to_impersonator: bool = False
     onboarding_completed: bool = False
     created_at: datetime
 

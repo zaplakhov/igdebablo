@@ -3,6 +3,7 @@
  */
 
 import type {
+  AuthLogoutResponse,
   DashboardKPIs,
   SalesData,
     SyncTask,
@@ -13,6 +14,7 @@ import type {
   WBAccountCreateResponse,
 } from '@/types/api-contract';
 export type {
+  AuthLogoutResponse,
   DashboardKPIs,
   SalesData,
   SyncTask,
@@ -96,6 +98,49 @@ export interface AdminDashboardResponse {
   degraded_sections: AdminDashboardDegradedSection[];
 }
 
+export type ImpersonationErrorCode =
+  | 'missing_admin_session'
+  | 'self_impersonation'
+  | 'nested_impersonation'
+  | 'inactive_target'
+  | 'user_not_found';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function getImpersonationErrorCode(status: number, detail: string): ImpersonationErrorCode | undefined {
+  if (detail === 'Не найдена исходная сессия администратора') {
+    return 'missing_admin_session';
+  }
+
+  if (detail === 'Пользователь не найден') {
+    return 'user_not_found';
+  }
+
+  if (status === 409 || detail === 'Нельзя начать вложенную имперсонацию') {
+    return 'nested_impersonation';
+  }
+
+  if (detail === 'Нельзя войти под своим аккаунтом') {
+    return 'self_impersonation';
+  }
+
+  if (detail === 'Нельзя войти под заблокированным пользователем') {
+    return 'inactive_target';
+  }
+
+  return undefined;
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 // Утилита для получения токена (больше не используется, так как используем cookies)
@@ -120,7 +165,7 @@ async function request<T>(
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({ detail: response.statusText }));
-    throw new Error(error.detail || `HTTP error! status: ${response.status}`);
+    throw new ApiError(error.detail || `HTTP error! status: ${response.status}`, response.status, error.code);
   }
 
   return response.json();
@@ -174,8 +219,8 @@ export const api = {
       });
     },
 
-    async logout(): Promise<void> {
-      await request('/api/auth/logout', { method: 'POST' });
+    async logout(): Promise<AuthLogoutResponse> {
+      return request<AuthLogoutResponse>('/api/auth/logout', { method: 'POST' });
     },
 
     async completeOnboarding(): Promise<User> {
@@ -361,6 +406,20 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ user_group: userGroup }),
       });
+    },
+
+    async impersonate(userId: number): Promise<User> {
+      try {
+        return await request<User>(`/api/users/${userId}/impersonate`, {
+          method: 'POST',
+        });
+      } catch (error) {
+        if (error instanceof ApiError) {
+          throw new ApiError(error.message, error.status, error.code ?? getImpersonationErrorCode(error.status, error.message));
+        }
+
+        throw error;
+      }
     },
 
     async delete(userId: number): Promise<void> {

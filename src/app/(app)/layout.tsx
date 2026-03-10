@@ -12,6 +12,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
 import { BotMessageSquare, LogOut, User as UserIcon } from "lucide-react"
 import { ThemeToggle } from '@/components/common/theme-toggle';
 import * as React from "react"
@@ -36,6 +37,8 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
 }) {
   const { state, toggleSidebar } = useSidebar()
   const isCollapsed = state === "collapsed"
+  const canReturnToAdmin = Boolean(user?.is_impersonating && user.can_return_to_impersonator)
+  const isImpersonating = Boolean(user?.is_impersonating)
 
   return (
     <div className="flex flex-col h-full">
@@ -72,9 +75,9 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
             )}
           </div>
         ) : user ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <div className={`flex items-center gap-3 p-2 rounded-lg bg-secondary cursor-pointer hover:bg-secondary/80 transition-colors ${isCollapsed ? 'justify-center gap-0' : ''}`}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+              <button type="button" className={`flex w-full items-center gap-3 rounded-lg bg-secondary p-2 text-left transition-colors hover:bg-secondary/80 ${isCollapsed ? 'justify-center gap-0' : ''}`}>
                 <Avatar className={`shrink-0 ${isCollapsed ? 'h-8 w-8' : ''}`}>
                   <AvatarFallback className={isCollapsed ? 'text-xs' : ''}>{userInitials}</AvatarFallback>
                 </Avatar>
@@ -84,9 +87,14 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
                     <p className="text-xs text-muted-foreground">
                       {user.is_admin ? t('common.admin') : t('common.user')}
                     </p>
+                    {isImpersonating ? (
+                      <Badge variant="outline" className="mt-2 max-w-full truncate border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700">
+                        {canReturnToAdmin && user.impersonator_email ? `${t('auth.impersonationBadge')} ${user.impersonator_email}` : t('auth.impersonationBadgeMissingReturn')}
+                      </Badge>
+                    ) : null}
                   </div>
                 )}
-              </div>
+              </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem onClick={() => router.push('/settings')}>
@@ -95,7 +103,7 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
               </DropdownMenuItem>
               <DropdownMenuItem onClick={handleLogout}>
                 <LogOut className="mr-2 h-4 w-4" />
-                {t('common.logout')}
+                {isImpersonating ? (canReturnToAdmin ? t('auth.returnToAdmin') : t('auth.endImpersonationSession')) : t('common.logout')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -124,7 +132,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         const userData = await api.auth.getMe()
         setUser(userData)
 
-        const shouldBypassOnboarding = userData.is_admin
+        const shouldBypassOnboarding = userData.is_admin && !userData.is_impersonating
 
         // Редирект на онбординг, если он не завершен (и мы не на странице онбординга)
         if (!shouldBypassOnboarding && !userData.onboarding_completed && pathname !== '/onboarding') {
@@ -148,9 +156,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   const handleLogout = async () => {
     try {
-      await api.auth.logout()
+      const payload = await api.auth.logout()
+
+      if (payload.mode === 'restored_admin' && payload.user) {
+        setUser(payload.user)
+        router.push('/admin')
+        return
+      }
+
+      setUser(null)
       router.push("/")
     } catch {
+      setUser(null)
       router.push("/")
     }
   }
