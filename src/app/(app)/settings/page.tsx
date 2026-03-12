@@ -34,6 +34,12 @@ import {
 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import * as React from "react"
+import {
+  getNotificationBackoffUntil,
+  getNotificationRequestLockUntil,
+  NOTIFICATION_BACKOFF_MS,
+  setNotificationBackoffUntil,
+} from "@/components/common/notification-bell"
 import { api, WBAccount, User, SyncTask } from "@/lib/api"
 import {
   formatNotificationDate,
@@ -299,6 +305,8 @@ export default function SettingsPage() {
   const [isSendingNotificationTest, setIsSendingNotificationTest] = React.useState(false)
   const [isRunningNotificationCheck, setIsRunningNotificationCheck] = React.useState(false)
   const [isUpdatingNotificationInbox, setIsUpdatingNotificationInbox] = React.useState(false)
+  const isNotificationRequestInFlightRef = React.useRef(false)
+  const notificationRetryTimeoutRef = React.useRef<number | null>(null)
 
   // Проверка аутентификации и загрузка пользователя
   React.useEffect(() => {
@@ -329,7 +337,31 @@ export default function SettingsPage() {
     loadData()
   }, [router])
 
-  const loadNotifications = React.useCallback(async () => {
+  const loadNotifications = React.useCallback(async (options?: { force?: boolean; showErrorToast?: boolean }) => {
+    if (!options?.force) {
+      const lockUntil = getNotificationRequestLockUntil()
+      if (lockUntil > Date.now()) {
+        if (notificationRetryTimeoutRef.current === null) {
+          notificationRetryTimeoutRef.current = window.setTimeout(() => {
+            notificationRetryTimeoutRef.current = null
+            void loadNotifications()
+          }, Math.min(lockUntil - Date.now(), 300))
+        }
+        setIsLoadingNotifications(false)
+        return
+      }
+    }
+
+    if (!options?.force && Date.now() < getNotificationBackoffUntil()) {
+      setIsLoadingNotifications(false)
+      return
+    }
+
+    if (isNotificationRequestInFlightRef.current) {
+      return
+    }
+
+    isNotificationRequestInFlightRef.current = true
     setIsLoadingNotifications(true)
 
     try {
@@ -339,23 +371,38 @@ export default function SettingsPage() {
         api.notifications.getHistory(8),
       ])
 
+      setNotificationBackoffUntil(0)
       setNotificationSettings(settings)
       setNotificationSummary(summary)
       setNotificationHistory(history)
     } catch (error: any) {
-      toast({
-        title: t('common.error'),
-        description: error.message || t('notifications.loadError'),
-        variant: 'destructive',
-      })
+      setNotificationBackoffUntil(Date.now() + NOTIFICATION_BACKOFF_MS)
+      setNotificationSettings(null)
+      setNotificationSummary(null)
+      setNotificationHistory([])
+      if (options?.showErrorToast) {
+        toast({
+          title: t('common.error'),
+          description: error.message || t('notifications.loadError'),
+          variant: 'destructive',
+        })
+      }
     } finally {
+      isNotificationRequestInFlightRef.current = false
       setIsLoadingNotifications(false)
     }
   }, [t, toast])
 
   React.useEffect(() => {
     if (!user) return
-    loadNotifications()
+
+    void loadNotifications()
+
+    return () => {
+      if (notificationRetryTimeoutRef.current !== null) {
+        window.clearTimeout(notificationRetryTimeoutRef.current)
+      }
+    }
   }, [loadNotifications, user])
 
   // Загрузка аккаунтов WB
@@ -685,7 +732,7 @@ export default function SettingsPage() {
           setIsTelegramDialogOpen(false)
           clearInterval(checkInterval)
           setIsCheckingBinding(false)
-          loadNotifications()
+          void loadNotifications({ force: true })
           toast({
             title: t('common.success'),
             description: "Telegram успешно привязан!",
@@ -743,7 +790,7 @@ export default function SettingsPage() {
     try {
       const updated = await api.notifications.updateSettings(buildNotificationPayload(notificationSettings))
       setNotificationSettings(updated)
-      await loadNotifications()
+      await loadNotifications({ force: true })
       toast({
         title: t('common.success'),
         description: t('notifications.saved'),
@@ -763,7 +810,7 @@ export default function SettingsPage() {
     setIsSendingNotificationTest(true)
     try {
       const result = await api.notifications.sendTest()
-      await loadNotifications()
+      await loadNotifications({ force: true })
       toast({
         title: t('common.success'),
         description: result.message || t('notifications.testSent'),
@@ -784,7 +831,7 @@ export default function SettingsPage() {
     try {
       const result = await api.notifications.check()
       setNotificationCheckResult(result)
-      await loadNotifications()
+      await loadNotifications({ force: true })
       toast({
         title: t('common.success'),
         description: t('notifications.checkComplete').replace('{count}', String(result.alerts_sent)),
@@ -815,7 +862,7 @@ export default function SettingsPage() {
       if (action === 'clear') {
         setNotificationHistory([])
       }
-      await loadNotifications()
+      await loadNotifications({ force: true })
       toast({
         title: t('common.success'),
         description: action === 'mark' ? t('notifications.markedReadToast') : t('notifications.clearedToast'),
@@ -987,7 +1034,7 @@ export default function SettingsPage() {
                              const userData = await api.auth.getMe()
                              setUser(userData)
                              setTelegramId("")
-                             loadNotifications()
+                              void loadNotifications({ force: true })
                              toast({
                                title: t('common.success'),
                                description: "Telegram отвязан",
