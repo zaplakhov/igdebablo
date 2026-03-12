@@ -306,6 +306,7 @@ export default function SettingsPage() {
   const [botUsername, setBotUsername] = React.useState("")
   const [codeCopied, setCodeCopied] = React.useState(false)
   const [isCheckingBinding, setIsCheckingBinding] = React.useState(false)
+  const [isUnbindingTelegram, setIsUnbindingTelegram] = React.useState(false)
   const [notificationSettings, setNotificationSettings] = React.useState<NotificationSettingsResponse | null>(null)
   const [notificationHistory, setNotificationHistory] = React.useState<NotificationLogResponse[]>([])
   const [notificationSummary, setNotificationSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
@@ -329,6 +330,8 @@ export default function SettingsPage() {
 
     return window.location.hash || null
   })
+  const isTelegramConnected = notificationSettings?.channel.telegram_connected ?? false
+  const telegramTarget = notificationSettings?.channel.telegram_target ?? null
   const isNotificationRequestInFlightRef = React.useRef(false)
   const notificationRetryTimeoutRef = React.useRef<number | null>(null)
 
@@ -785,6 +788,38 @@ export default function SettingsPage() {
     }
   }
 
+  const handleUnbindTelegram = async () => {
+    setIsUnbindingTelegram(true)
+
+    try {
+      await api.auth.updateProfile({ telegram_id: null })
+      const userData = await api.auth.getMe()
+      setUser(userData)
+      setTelegramId("")
+      setNotificationSettings((current) => current ? {
+        ...current,
+        channel: {
+          ...current.channel,
+          telegram_connected: false,
+          telegram_target: null,
+        },
+      } : current)
+      void loadNotifications({ force: true })
+      toast({
+        title: t('common.success'),
+        description: "Telegram отвязан",
+      })
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || "Не удалось отвязать Telegram",
+        variant: "destructive",
+      })
+    } finally {
+      setIsUnbindingTelegram(false)
+    }
+  }
+
   const startCheckingBinding = (code: string) => {
     setIsCheckingBinding(true)
     let checkCount = 0
@@ -798,6 +833,14 @@ export default function SettingsPage() {
         if (userData.telegram_id) {
           setTelegramId(userData.telegram_id)
           setUser(userData)
+          setNotificationSettings((current) => current ? {
+            ...current,
+            channel: {
+              ...current.channel,
+              telegram_connected: true,
+              telegram_target: userData.telegram_id,
+            },
+          } : current)
           setIsTelegramDialogOpen(false)
           clearInterval(checkInterval)
           setIsCheckingBinding(false)
@@ -1075,67 +1118,6 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>{t('settings.telegramId')}</Label>
-                  {telegramId ? (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 p-3 border rounded-lg bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800">
-                        <MessageSquare className="h-4 w-4 text-green-600 dark:text-green-400" />
-                        <div className="flex-1">
-                          <span className="text-sm font-medium text-green-900 dark:text-green-100">
-                            {t('settings.telegramConnected')}
-                          </span>
-                          <p className="text-xs text-green-700 dark:text-green-300 mt-0.5">
-                            ID: {telegramId}
-                          </p>
-                        </div>
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={async () => {
-                          try {
-                             await api.auth.updateProfile({ telegram_id: null })
-                             const userData = await api.auth.getMe()
-                             setUser(userData)
-                             setTelegramId("")
-                              void loadNotifications({ force: true })
-                             toast({
-                               title: t('common.success'),
-                               description: "Telegram отвязан",
-                            })
-                          } catch (error: any) {
-                            toast({
-                              title: t('common.error'),
-                              description: error.message || "Не удалось отвязать Telegram",
-                              variant: "destructive",
-                            })
-                          }
-                        }}
-                        disabled={isSavingProfile}
-                        className="w-full"
-                      >
-                        {t('settings.unbindTelegram')}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={handleGenerateBindingCode}
-                        className="w-full"
-                        disabled={isCheckingBinding}
-                      >
-                        <MessageSquare className="mr-2 h-4 w-4" />
-                        {isCheckingBinding ? t('settings.bindingTelegram') : t('settings.bindTelegram')}
-                      </Button>
-                      <p className="text-xs text-muted-foreground">
-                        {t('settings.telegramIdDescription')}
-                      </p>
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-2">
                   <Label htmlFor="password">{t('settings.newPassword')}</Label>
                   <Input
                     id="password"
@@ -1220,16 +1202,37 @@ export default function SettingsPage() {
                     />
                   </div>
                   <div className="mt-4 rounded-xl border px-3 py-3">
-                    <p className="text-sm font-semibold">
-                      {notificationSettings?.channel.telegram_connected
-                        ? t('notifications.channelConnected')
-                        : t('notifications.channelDisconnected')}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {notificationSettings?.channel.telegram_target
-                        ? `${t('notifications.channelTarget')}: ${notificationSettings.channel.telegram_target}`
-                        : t('notifications.channelHint')}
-                    </p>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold">
+                          {isTelegramConnected
+                            ? t('notifications.channelConnected')
+                            : t('notifications.channelDisconnected')}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {telegramTarget
+                            ? `${t('notifications.channelTarget')}: ${telegramTarget}`
+                            : t('notifications.channelHint')}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={isTelegramConnected ? handleUnbindTelegram : handleGenerateBindingCode}
+                        disabled={isCheckingBinding || isLoadingNotifications || isUnbindingTelegram}
+                        className="shrink-0"
+                      >
+                        {!isTelegramConnected && <MessageSquare className="mr-2 h-4 w-4" />}
+                        {isTelegramConnected
+                          ? isUnbindingTelegram
+                            ? t('settings.unbindingTelegram')
+                            : t('settings.unbindTelegram')
+                          : isCheckingBinding
+                            ? t('settings.bindingTelegram')
+                            : t('settings.bindTelegram')}
+                      </Button>
+                    </div>
                   </div>
                 </div>
 
