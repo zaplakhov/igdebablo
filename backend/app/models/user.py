@@ -1,5 +1,19 @@
 """
-Модель пользователя
+Module: user_model
+Role: Каноническая модель пользователя и статусы доступа/каналов доставки
+Source of Truth: backend/app/models/user.py
+
+Uses:
+  app.database:Base: true
+  app.models.notification:Notification: true
+  sqlalchemy.orm:relationship: true
+
+Used by:
+  backend/app/api/auth.py:get_current_user_profile: true
+  backend/app/services/telegram_binding_service.py:TelegramService.bind_telegram: true
+  backend/app/services/notification_service.py:NotificationService.get_settings_snapshot: true
+
+Glossary: ai/glossary/auth.md
 """
 import enum
 
@@ -74,3 +88,7 @@ class User(Base):
     @property
     def can_change_user_groups(self):
         return bool(getattr(self, "is_superadmin"))
+
+    @property
+    def telegram_connected(self) -> bool:
+        return bool(getattr(self, "telegram_id"))

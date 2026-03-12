@@ -1,17 +1,30 @@
 """
-API роуты для управления уведомлениями
+Module: notifications_api
+Role: API seller-safety настроек, inbox-state и debug-trigger endpoints
+Source of Truth: backend/app/api/notifications.py
+Uses: app.services.notification_service:NotificationService:true, app.services.alert_service:AlertService:true
+Used by: backend/app/main.py:include_router:true
+Glossary: ai/glossary/analytics.md
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, cast
+
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from typing import List
+
+from app.api.dependencies import get_current_active_user
 from app.database import get_db
 from app.models.user import User
 from app.schemas.notification import (
-    NotificationSettingsUpdate,
+    NotificationActionResponse,
+    NotificationBulkActionRequest,
+    NotificationCheckResponse,
+    NotificationCheckResult,
+    NotificationLogResponse,
     NotificationSettingsResponse,
-    NotificationLogResponse
+    NotificationSettingsUpdate,
+    NotificationTestResponse,
+    NotificationUnreadSummaryResponse,
 )
-from app.api.dependencies import get_current_active_user
 from app.services.alert_service import AlertService
 from app.services.notification_service import NotificationService
 
@@ -19,75 +32,43 @@ router = APIRouter()
 
 
 @router.get("/settings", response_model=NotificationSettingsResponse)
-async def get_notification_settings(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """Получение настроек уведомлений"""
-    return NotificationService.get_settings(db, current_user.id)
+async def get_notification_settings(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    return NotificationService.get_settings_snapshot(db, current_user)
 
 
 @router.patch("/settings", response_model=NotificationSettingsResponse)
-async def update_notification_settings(
-    settings_update: NotificationSettingsUpdate,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """Обновление настроек уведомлений"""
-    return NotificationService.update_settings(db, current_user.id, settings_update)
-
-
-@router.post("/test")
-async def test_notification(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """Отправка тестового уведомления"""
-    if not NotificationService.verify_telegram_configured(db, current_user.id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Telegram chat ID не настроен"
-        )
-
-    from app.services.telegram_service import TelegramService
-    telegram_service = TelegramService()
-
-    telegram_chat_id = NotificationService.get_telegram_chat_id(db, current_user.id)
-
-    sent = await telegram_service.send_message(
-        telegram_chat_id,
-        "✅ <b>Тестовое уведомление</b>\n\nЭто тестовое сообщение от И где бабло?."
-    )
-
-    if not sent:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не удалось отправить уведомление"
-        )
-
-    return {"message": "Тестовое уведомление отправлено"}
-
-
-@router.post("/check")
-async def check_alerts(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """Ручная проверка пороговых значений"""
-    alerts = await AlertService.check_thresholds(db, current_user.id)
-    return {
-        "message": "Проверка завершена",
-        "alerts_sent": len(alerts),
-        "alerts": alerts
-    }
+async def update_notification_settings(settings_update: NotificationSettingsUpdate, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    return NotificationService.update_settings(db, current_user, settings_update)
 
 
 @router.get("/history", response_model=List[NotificationLogResponse])
-async def get_notification_history(
-    limit: int = 50,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
-):
-    """Получение истории уведомлений"""
-    return NotificationService.get_history(db, current_user.id, limit)
+async def get_notification_history(limit: int = 50, offset: int = 0, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    history = NotificationService.get_history(db, cast(int, current_user.id), limit + offset)
+    return history[offset:offset + limit]
 
+
+@router.get("/unread", response_model=NotificationUnreadSummaryResponse)
+async def get_unread_summary(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    return NotificationService.get_unread_summary(db, cast(int, current_user.id))
+
+
+@router.post("/mark-read", response_model=NotificationActionResponse)
+async def mark_read(request: NotificationBulkActionRequest, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    return NotificationService.mark_selected_read(db, cast(int, current_user.id), ids=request.ids, mark_all=request.all or not request.ids)
+
+
+@router.post("/clear", response_model=NotificationActionResponse)
+async def clear_history(request: NotificationBulkActionRequest, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    return NotificationService.clear_history_view(db, cast(int, current_user.id), ids=request.ids, clear_all=request.all or not request.ids)
+
+
+@router.post("/test", response_model=NotificationTestResponse)
+async def test_notification(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    return await NotificationService.send_test_notification(db, current_user)
+
+
+@router.post("/check", response_model=NotificationCheckResponse)
+async def check_alerts(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+    raw_results = await AlertService.check_thresholds(db, cast(int, current_user.id))
+    results = [NotificationCheckResult(**result) for result in raw_results]
+    return NotificationCheckResponse(checked=True, alerts_sent=len(results), results=results)

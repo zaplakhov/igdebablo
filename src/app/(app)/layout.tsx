@@ -15,6 +15,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { BotMessageSquare, LogOut, User as UserIcon } from "lucide-react"
 import { ThemeToggle } from '@/components/common/theme-toggle';
+import { NotificationBell } from '@/components/common/notification-bell';
 import * as React from "react"
 import { api, User } from "@/lib/api"
 import { useRouter, usePathname } from "next/navigation"
@@ -56,11 +57,18 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
           </button>
           {!isCollapsed && (
             <div className="flex items-center gap-2 shrink-0">
+              <NotificationBell />
               <ThemeToggle />
               <SidebarTrigger className="hidden md:flex" />
             </div>
           )}
         </div>
+        {isCollapsed ? (
+          <div className="mt-2 flex items-center justify-center gap-2">
+            <NotificationBell />
+            <ThemeToggle />
+          </div>
+        ) : null}
       </SidebarHeader>
       <SidebarNav user={user} />
       <SidebarFooter className="mt-auto">
@@ -196,6 +204,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="font-semibold text-lg">И где бабло?</div>
           </div>
           <div className='flex items-center gap-2'>
+            <NotificationBell />
             <ThemeToggle />
             {user && (
               <Avatar className="h-8 w-8">

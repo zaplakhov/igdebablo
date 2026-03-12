@@ -3,7 +3,13 @@
 import * as React from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
-import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package, RefreshCw } from "lucide-react"
+import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package, RefreshCw, ShieldAlert } from "lucide-react"
+import { NotificationBell } from "@/components/common/notification-bell"
+import {
+  formatNotificationDate,
+  getNotificationLifecycleKey,
+  prioritizeNotificationHistory,
+} from "@/components/common/notification-center-sheet"
 import { DateRange } from "react-day-picker"
 import {
   AreaChart,
@@ -27,6 +33,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import {
   ChartContainer,
   ChartTooltipContent,
@@ -63,6 +70,7 @@ import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
 import { useLanguage } from "@/contexts/LanguageContext"
+import type { NotificationLogResponse, NotificationUnreadSummaryResponse } from "@/types/api-contract"
 
 // Конфигурация для графиков
 const accrualsChartConfig = {
@@ -109,7 +117,7 @@ type ExpensesChartPoint = {
 export default function DashboardPage() {
   const router = useRouter()
   const { toast } = useToast()
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
   const [date, setDate] = React.useState<DateRange | undefined>(undefined)
   const [isCalendarOpen, setIsCalendarOpen] = React.useState(false)
   const [isSelectingRange, setIsSelectingRange] = React.useState(false)
@@ -133,6 +141,10 @@ export default function DashboardPage() {
   const [salesData, setSalesData] = React.useState<SalesData[]>([])
   const [models, setModels] = React.useState<{ sku: string, name: string }[]>([])
   const [user, setUser] = React.useState<User | null>(null)
+  const [notificationHistory, setNotificationHistory] = React.useState<NotificationLogResponse[]>([])
+  const [notificationSummary, setNotificationSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
+  const [isNotificationsLoading, setIsNotificationsLoading] = React.useState(true)
+  const [notificationHistoryLimit, setNotificationHistoryLimit] = React.useState(50)
   const segmentation = kpis?.segmentation
   const supportsGlobalSegmentFilter = segmentation?.supports_global_segment_filter ?? false
   const canApplySegmentFilter = supportsGlobalSegmentFilter && models.length > 0
@@ -183,6 +195,28 @@ export default function DashboardPage() {
       setSelectedModel("all")
     }
   }, [segmentation, selectedModel, supportsGlobalSegmentFilter])
+
+  const loadNotifications = React.useCallback(async () => {
+    setIsNotificationsLoading(true)
+
+    try {
+      const [summary, history] = await Promise.all([
+        api.notifications.getUnreadSummary(),
+        api.notifications.getHistory(notificationHistoryLimit, 0),
+      ])
+      setNotificationSummary(summary)
+      setNotificationHistory(history)
+    } catch {
+      setNotificationSummary(null)
+      setNotificationHistory([])
+    } finally {
+      setIsNotificationsLoading(false)
+    }
+  }, [notificationHistoryLimit])
+
+  React.useEffect(() => {
+    loadNotifications()
+  }, [loadNotifications])
 
   // Загрузка сохраненных состояний из localStorage
   React.useEffect(() => {
@@ -1441,6 +1475,16 @@ export default function DashboardPage() {
     return pieChartData.reduce((acc, curr) => acc + curr.value, 0)
   }, [pieChartData])
 
+  const prioritizedNotifications = React.useMemo(
+    () => prioritizeNotificationHistory(notificationHistory).slice(0, 4),
+    [notificationHistory]
+  )
+
+  const fullNotificationHistory = React.useMemo(
+    () => prioritizeNotificationHistory(notificationHistory),
+    [notificationHistory]
+  )
+
   // Функция для расчета налога в зависимости от типа налогового учета
   const calculateTax = React.useCallback((revenue: number, taxAccounting: string | null | undefined): number | null => {
     if (!taxAccounting || taxAccounting === 'none' || revenue <= 0) {
@@ -2080,6 +2124,202 @@ export default function DashboardPage() {
           <p className="text-muted-foreground">Нет данных для отображения. Выберите период и синхронизируйте данные.</p>
         </div>
       )}
+
+      <Card className="mt-4 overflow-hidden">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-primary" />
+              {t('notifications.dashboardTitle')}
+            </CardTitle>
+            <CardDescription>{t('notifications.dashboardDescription')}</CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {notificationSummary?.unread_total ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const response = await api.notifications.markAllRead()
+                    setNotificationSummary(response.unread_summary)
+                    await loadNotifications()
+                    toast({
+                      title: t('common.success'),
+                      description: t('notifications.markedReadToast'),
+                    })
+                  } catch (error: any) {
+                    toast({
+                      title: t('common.error'),
+                      description: error.message || t('notifications.loadError'),
+                      variant: 'destructive',
+                    })
+                  }
+                }}
+              >
+                {t('notifications.markAllRead')}
+              </Button>
+            ) : null}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                if (!notificationHistory.length || !confirm('Вы уверены, что хотите очистить историю уведомлений из dashboard inbox? Аудит и дедупликация сохранятся.')) {
+                  return
+                }
+
+                try {
+                  const response = await api.notifications.clearHistory()
+                  setNotificationSummary(response.unread_summary)
+                  await loadNotifications()
+                  toast({
+                    title: t('common.success'),
+                    description: t('notifications.clearedToast'),
+                  })
+                } catch (error: any) {
+                  toast({
+                    title: t('common.error'),
+                    description: error.message || t('notifications.loadError'),
+                    variant: 'destructive',
+                  })
+                }
+              }}
+              disabled={!notificationHistory.length}
+            >
+              {t('notifications.clearHistory')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => router.push('/dashboard#notification-history')}>
+              {t('notifications.openAll')}
+            </Button>
+            <div className="sm:hidden">
+              <NotificationBell />
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {isNotificationsLoading ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {Array.from({ length: 2 }).map((_, index) => (
+                <div key={index} className="rounded-xl border p-4">
+                  <div className="h-4 w-1/3 animate-pulse rounded bg-muted" />
+                  <div className="mt-3 h-3 w-full animate-pulse rounded bg-muted" />
+                  <div className="mt-2 h-3 w-2/3 animate-pulse rounded bg-muted" />
+                </div>
+              ))}
+            </div>
+          ) : prioritizedNotifications.length === 0 ? (
+            <div className="rounded-2xl border border-dashed px-6 py-10 text-center">
+              <p className="text-sm font-medium">{t('notifications.emptyTitle')}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t('notifications.dashboardEmptyDescription')}</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border p-3">
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('notifications.unread')}</p>
+                  <p className="mt-2 text-2xl font-semibold">{notificationSummary?.unread_total ?? 0}</p>
+                </div>
+                <div className="rounded-xl border border-red-200 bg-red-50/60 p-3 dark:border-red-900/40 dark:bg-red-950/20">
+                  <p className="text-xs uppercase tracking-wide text-red-700 dark:text-red-200">{t('notifications.critical')}</p>
+                  <p className="mt-2 text-2xl font-semibold text-red-900 dark:text-red-100">{notificationSummary?.unread_critical ?? 0}</p>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/40 dark:bg-amber-950/20">
+                  <p className="text-xs uppercase tracking-wide text-amber-700 dark:text-amber-200">{t('notifications.warning')}</p>
+                  <p className="mt-2 text-2xl font-semibold text-amber-900 dark:text-amber-100">{notificationSummary?.unread_warning ?? 0}</p>
+                </div>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {prioritizedNotifications.map((item) => {
+                  const unread = !item.read_at
+                  const lifecycleKey = getNotificationLifecycleKey(item)
+                  const tone = item.severity === 'critical'
+                    ? 'border-red-200 bg-red-50/70 dark:border-red-900/40 dark:bg-red-950/20'
+                    : item.severity === 'warning'
+                      ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/20'
+                      : 'border-border bg-muted/40'
+
+                  return (
+                    <div key={item.id} className={`rounded-xl border p-4 ${tone}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate text-sm font-semibold">{item.title}</p>
+                            {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-current" /> : null}
+                          </div>
+                          <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
+                            {t(`notifications.state.${lifecycleKey}`)}
+                          </Badge>
+                          <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
+                            {t(`notifications.delivery.${item.delivery_mode}`)}
+                          </Badge>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                        <span>{item.scope_label || item.scope_key || item.rule_code}</span>
+                        <span>{formatNotificationDate(item.triggered_at, language)}</span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <div id="notification-history" className="rounded-2xl border p-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold">{t('notifications.fullHistoryTitle')}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('notifications.fullHistoryDescription')}</p>
+                  </div>
+                  <Badge variant="outline">{fullNotificationHistory.length}</Badge>
+                </div>
+                <div className="mt-4 space-y-3">
+                  {fullNotificationHistory.map((item) => {
+                    const unread = !item.read_at
+                    const lifecycleKey = getNotificationLifecycleKey(item)
+                    const tone = item.severity === 'critical'
+                      ? 'border-red-200 bg-red-50/70 dark:border-red-900/40 dark:bg-red-950/20'
+                      : item.severity === 'warning'
+                        ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/20'
+                        : 'border-border bg-muted/40'
+
+                    return (
+                      <div key={`full-${item.id}`} className={`rounded-xl border p-4 ${tone}`}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="truncate text-sm font-semibold">{item.title}</p>
+                              {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-current" /> : null}
+                            </div>
+                            <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
+                          </div>
+                          <div className="flex shrink-0 flex-col items-end gap-1">
+                            <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
+                              {t(`notifications.state.${lifecycleKey}`)}
+                            </Badge>
+                            <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
+                              {t(`notifications.delivery.${item.delivery_mode}`)}
+                            </Badge>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                          <span>{item.scope_label || item.scope_key || item.rule_code}</span>
+                          <span>{formatNotificationDate(item.triggered_at, language)}</span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                {fullNotificationHistory.length >= notificationHistoryLimit ? (
+                  <Button variant="outline" className="mt-4 w-full" onClick={() => setNotificationHistoryLimit((current) => current + 50)}>
+                    {t('notifications.loadMoreHistory')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="mt-4">
         <CardHeader>

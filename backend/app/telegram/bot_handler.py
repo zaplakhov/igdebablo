@@ -5,16 +5,21 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from app.config import settings
 from app.database import SessionLocal
-from app.models.user import User
 import logging
 import asyncio
+from typing import Any, cast
+
+from app.services.telegram_binding_service import TelegramService
 
 logger = logging.getLogger(__name__)
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработчик команды /start"""
-    await update.message.reply_text(
+    message = update.message
+    if message is None:
+        return
+    await message.reply_text(
         "👋 Привет! Я бот для привязки Telegram аккаунта к приложению 'И где бабло?'.\n\n"
         "Чтобы привязать аккаунт:\n"
         "1. Откройте настройки в приложении\n"
@@ -26,13 +31,16 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_code_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработчик сообщений с кодом привязки"""
-    message_text = update.message.text.strip().upper()
+    message = update.message
+    if message is None or message.text is None:
+        return
+    message_text = message.text.strip().upper()
     
     # Проверяем, похоже ли сообщение на код (6 символов)
     if len(message_text) == 6 and message_text.isalnum():
         try:
             # Получаем chat_id пользователя
-            chat_id = str(update.message.chat_id)
+            chat_id = str(message.chat_id)
             
             # Ищем код в базе данных
             from app.models.telegram_binding import TelegramBindingCode
@@ -46,59 +54,37 @@ async def handle_code_message(update: Update, context: ContextTypes.DEFAULT_TYPE
                 ).first()
                 
                 if not binding_code:
-                    await update.message.reply_text(
+                    await message.reply_text(
                         "❌ Код не найден. Убедитесь, что вы скопировали код правильно.\n\n"
                         "Код действителен 5 минут с момента генерации."
                     )
                     return
                 
                 # Проверяем срок действия
+                binding_code = cast(Any, binding_code)
                 if datetime.now(timezone.utc) > binding_code.expires_at:
                     db.delete(binding_code)
                     db.commit()
-                    await update.message.reply_text(
+                    await message.reply_text(
                         "❌ Код истек. Пожалуйста, сгенерируйте новый код в приложении."
                     )
                     return
                 
-                user_id = binding_code.user_id
-                
-                # Проверяем, не занят ли telegram_id
-                existing_user = db.query(User).filter(
-                    User.telegram_id == chat_id,
-                    User.id != user_id
-                ).first()
-                
-                if existing_user:
-                    await update.message.reply_text(
-                        "❌ Этот Telegram аккаунт уже привязан к другому пользователю."
-                    )
-                    return
-                
-                # Обновляем пользователя
-                user = db.query(User).filter(User.id == user_id).first()
-                if user:
-                    user.telegram_id = chat_id
-                    db.delete(binding_code)  # Удаляем использованный код
-                    db.commit()
-                    
-                    await update.message.reply_text(
-                        f"✅ Отлично! Ваш Telegram аккаунт успешно привязан!\n\n"
-                        f"Теперь вы будете получать уведомления в этом чате."
-                    )
-                else:
-                    await update.message.reply_text(
-                        "❌ Пользователь не найден. Обратитесь в поддержку."
-                    )
+                TelegramService.bind_telegram(db, message_text, chat_id)
+
+                await message.reply_text(
+                    "✅ Отлично! Ваш Telegram аккаунт успешно привязан!\n\n"
+                    "Теперь seller-safety уведомления и история inbox будут использовать этот чат."
+                )
             finally:
                 db.close()
         except Exception as e:
             logger.error(f"Ошибка при привязке Telegram: {e}")
-            await update.message.reply_text(
+            await message.reply_text(
                 "❌ Произошла ошибка при привязке аккаунта. Попробуйте позже или обратитесь в поддержку."
             )
     else:
-        await update.message.reply_text(
+        await message.reply_text(
             "Отправьте мне код привязки (6 символов), который вы получили в приложении.\n\n"
             "Или используйте команду /start для получения инструкций."
         )
@@ -121,7 +107,7 @@ def setup_bot():
 
 async def run_bot():
     """Запуск бота (для использования в отдельном процессе)"""
-    application = setup_bot()
+    application = cast(Any, setup_bot())
     if application:
         await application.initialize()
         await application.start()
@@ -141,4 +127,3 @@ async def run_bot():
     else:
         logger.error("Не удалось запустить Telegram бот: токен не установлен")
         raise ValueError("TELEGRAM_BOT_TOKEN не установлен")
-

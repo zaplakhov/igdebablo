@@ -28,6 +28,7 @@ class UserResponse(BaseModel):
     email: str
     nickname: Optional[str] = None
     telegram_id: Optional[str] = None
+    telegram_connected: bool = False
     tax_accounting: Optional[str] = None
     is_active: bool
     is_admin: bool
