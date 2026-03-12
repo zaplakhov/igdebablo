@@ -3,7 +3,7 @@
 import * as React from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
-import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Bell, Package, RefreshCw } from "lucide-react"
+import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package, RefreshCw } from "lucide-react"
 import { DateRange } from "react-day-picker"
 import {
   AreaChart,
@@ -611,10 +611,6 @@ export default function DashboardPage() {
       setIsRefreshing(false)
     }
   }, [canApplySegmentFilter, date, selectedAccount, selectedModel, toast])
-
-  const openNotificationControlCenter = React.useCallback(() => {
-    router.push('/settings#notification-control-center')
-  }, [router])
 
   // Автоматическое обновление при фокусе на вкладку (если прошло более 30 секунд)
   React.useEffect(() => {
@@ -1871,24 +1867,6 @@ export default function DashboardPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={openNotificationControlCenter}
-                  className="h-7 w-7 p-0"
-                  title={t('notifications.openInbox')}
-                  aria-label={t('notifications.openInbox')}
-                >
-                  <Bell className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>{t('notifications.openInbox')}</p>
-              </TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
                   onClick={refreshData}
                   disabled={isRefreshing || !date?.from || !date?.to}
                   className="h-7 w-7 p-0"
@@ -2016,24 +1994,6 @@ export default function DashboardPage() {
               </div>
             )}
             <div className="flex items-center gap-2 ml-auto">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={openNotificationControlCenter}
-                    className="h-7 w-7 p-0"
-                    title={t('notifications.openInbox')}
-                    aria-label={t('notifications.openInbox')}
-                  >
-                    <Bell className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>{t('notifications.openInbox')}</p>
-                </TooltipContent>
-              </Tooltip>
-
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
