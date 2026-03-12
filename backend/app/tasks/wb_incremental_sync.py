@@ -22,6 +22,32 @@ from decimal import Decimal
 logger = logging.getLogger(__name__)
 
 
+def _trigger_seller_safety_post_sync(user_id: int, wb_account_id: int, enrichment_ready: bool) -> None:
+    if not enrichment_ready:
+        logger.info(
+            "[seller_safety_post_sync] Пропускаем seller-safety post-sync для user_id=%s wb_account_id=%s: данные еще не прошли enrichment-этапы",
+            user_id,
+            wb_account_id,
+        )
+        return
+
+    try:
+        from app.tasks.seller_safety_alerts import seller_safety_post_sync_eval
+
+        seller_safety_post_sync_eval.delay(user_id=user_id, wb_account_id=wb_account_id)
+        logger.info(
+            "[seller_safety_post_sync] Поставлена задача seller_safety_post_sync_eval для user_id=%s wb_account_id=%s",
+            user_id,
+            wb_account_id,
+        )
+    except Exception as e:
+        logger.warning(
+            "[seller_safety_post_sync] Не удалось поставить seller-safety post-sync задачу: %s",
+            e,
+            exc_info=True,
+        )
+
+
 def get_distributed_lock() -> DistributedLock:
     """Получение distributed lock с Redis"""
     redis_client = get_cache_client()
@@ -114,6 +140,7 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
     lock = get_distributed_lock()
     lock_token = None
     idempotency_record = None
+    enrichment_ready = True
 
     try:
         # Получаем аккаунт
@@ -247,6 +274,7 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             )
         except Exception as e:
             logger.warning(f"[sync_wb_incremental] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
+            enrichment_ready = False
             # Не прерываем процесс, если синхронизация рекламы не удалась
 
         # Применяем себестоимость к новым продажам за синхронизированный период
@@ -342,6 +370,7 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
                 logger.info(f"[sync_wb_incremental] Нет загруженной себестоимости для применения")
         except Exception as e:
             logger.warning(f"[sync_wb_incremental] Ошибка при применении себестоимости (не критично): {e}", exc_info=True)
+            enrichment_ready = False
             # Не прерываем процесс, если применение себестоимости не удалось
 
         # Обновляем время последней синхронизации
@@ -367,6 +396,8 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             count_new + orders_new,
             count_new
         )
+
+        _trigger_seller_safety_post_sync(wb_account.user_id, wb_account.id, enrichment_ready=enrichment_ready)
 
         logger.info(f"[sync_wb_incremental] Инкрементное обновление завершено успешно")
 
@@ -410,6 +441,7 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
 
     db = SessionLocal()
     try:
+        enrichment_ready = True
         # Получаем аккаунт
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
         if not wb_account:
@@ -474,6 +506,7 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
             )
         except Exception as e:
             logger.warning(f"[sync_wb_check_corrections] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
+            enrichment_ready = False
             # Не прерываем процесс, если синхронизация рекламы не удалась
 
         # Применяем себестоимость к новым продажам за проверенный период
@@ -569,11 +602,14 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
                 logger.info(f"[sync_wb_check_corrections] Нет загруженной себестоимости для применения")
         except Exception as e:
             logger.warning(f"[sync_wb_check_corrections] Ошибка при применении себестоимости (не критично): {e}", exc_info=True)
+            enrichment_ready = False
             # Не прерываем процесс, если применение себестоимости не удалось
 
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = app_now()
         db.commit()
+
+        _trigger_seller_safety_post_sync(wb_account.user_id, wb_account.id, enrichment_ready=enrichment_ready)
 
     except Exception as e:
         logger.error(f"[sync_wb_check_corrections] Ошибка при проверке корректировок: {e}", exc_info=True)

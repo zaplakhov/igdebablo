@@ -5,14 +5,20 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from datetime import datetime, timedelta, timezone
 import secrets
+from typing import Any, cast
 
 from app.models.user import User
 from app.models.telegram_binding import TelegramBindingCode
 from app.config import settings
+from app.services.notification_service import NotificationService
 
 
 class TelegramService:
     """Сервис для работы с Telegram"""
+
+    @staticmethod
+    def _as_utc(value: datetime) -> datetime:
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
     @staticmethod
     def generate_binding_code(db: Session, user_id: int) -> dict:
@@ -79,7 +85,8 @@ class TelegramService:
             )
 
         # Проверяем срок действия
-        if datetime.now(timezone.utc) > binding_code.expires_at:
+        binding_code = cast(Any, binding_code)
+        if datetime.now(timezone.utc) > TelegramService._as_utc(binding_code.expires_at):
             db.delete(binding_code)
             db.commit()
             raise HTTPException(
@@ -104,7 +111,7 @@ class TelegramService:
             )
 
         # Обновляем пользователя
-        user = db.query(User).filter(User.id == user_id).first()
+        user = cast(Any, db.query(User).filter(User.id == user_id).first())
         if not user:
             db.delete(binding_code)
             db.commit()
@@ -114,6 +121,7 @@ class TelegramService:
             )
 
         user.telegram_id = telegram_id
+        NotificationService.ensure_user_settings(db, cast(int, user.id))
         db.delete(binding_code)  # Удаляем использованный код
         db.commit()
         db.refresh(user)
@@ -147,7 +155,8 @@ class TelegramService:
                 "message": "Код не найден или истек"
             }
 
-        if datetime.now(timezone.utc) > binding_code.expires_at:
+        binding_code = cast(Any, binding_code)
+        if datetime.now(timezone.utc) > TelegramService._as_utc(binding_code.expires_at):
             db.delete(binding_code)
             db.commit()
             return {

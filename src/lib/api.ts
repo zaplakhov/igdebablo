@@ -5,8 +5,15 @@
 import type {
   AuthLogoutResponse,
   DashboardKPIs,
+  NotificationActionResponse,
+  NotificationCheckResponse,
+  NotificationLogResponse,
+  NotificationSettingsResponse,
+  NotificationSettingsUpdate,
+  NotificationTestResponse,
+  NotificationUnreadSummaryResponse,
   SalesData,
-    SyncTask,
+  SyncTask,
   UserGroup,
   UnitEconomics,
   User,
@@ -16,6 +23,13 @@ import type {
 export type {
   AuthLogoutResponse,
   DashboardKPIs,
+  NotificationActionResponse,
+  NotificationCheckResponse,
+  NotificationLogResponse,
+  NotificationSettingsResponse,
+  NotificationSettingsUpdate,
+  NotificationTestResponse,
+  NotificationUnreadSummaryResponse,
   SalesData,
   SyncTask,
   UserGroup,
@@ -378,9 +392,53 @@ export const api = {
     },
 
     async checkBindingCode(code: string): Promise<{ status: string; telegram_id?: string; valid?: boolean }> {
-      return request<{ status: string; telegram_id?: string; valid?: boolean }>('/api/telegram/bind-telegram', {
+      return request<{ status: string; telegram_id?: string; valid?: boolean }>(`/api/telegram/check-binding-code/${code}`);
+    },
+  },
+
+  notifications: {
+    async getSettings(): Promise<NotificationSettingsResponse> {
+      return request<NotificationSettingsResponse>('/api/notifications/settings');
+    },
+
+    async updateSettings(data: NotificationSettingsUpdate): Promise<NotificationSettingsResponse> {
+      return request<NotificationSettingsResponse>('/api/notifications/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getHistory(limit = 50, offset = 0): Promise<NotificationLogResponse[]> {
+      return request<NotificationLogResponse[]>(`/api/notifications/history?limit=${limit}&offset=${offset}`);
+    },
+
+    async getUnreadSummary(): Promise<NotificationUnreadSummaryResponse> {
+      return request<NotificationUnreadSummaryResponse>('/api/notifications/unread');
+    },
+
+    async markAllRead(): Promise<NotificationActionResponse> {
+      return request<NotificationActionResponse>('/api/notifications/mark-read', {
         method: 'POST',
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ all: true }),
+      });
+    },
+
+    async clearHistory(): Promise<NotificationActionResponse> {
+      return request<NotificationActionResponse>('/api/notifications/clear', {
+        method: 'POST',
+        body: JSON.stringify({ all: true }),
+      });
+    },
+
+    async sendTest(): Promise<NotificationTestResponse> {
+      return request<NotificationTestResponse>('/api/notifications/test', {
+        method: 'POST',
+      });
+    },
+
+    async check(): Promise<NotificationCheckResponse> {
+      return request<NotificationCheckResponse>('/api/notifications/check', {
+        method: 'POST',
       });
     },
   },

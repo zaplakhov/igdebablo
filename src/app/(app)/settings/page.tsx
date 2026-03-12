@@ -2,6 +2,12 @@
 
 import { Button } from "@/components/ui/button"
 import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion"
+import {
   Card,
   CardContent,
   CardDescription,
@@ -11,10 +17,29 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Upload, MessageSquare, Lock, Copy, Check, ExternalLink, Loader2, CheckCircle2, XCircle } from "lucide-react"
+import {
+  BellRing,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Lock,
+  MessageSquare,
+  ShieldAlert,
+  TestTube2,
+  Upload,
+  XCircle,
+  Zap,
+} from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import * as React from "react"
 import { api, WBAccount, User, SyncTask } from "@/lib/api"
+import {
+  formatNotificationDate,
+  getNotificationLifecycleKey,
+  prioritizeNotificationHistory,
+} from "@/components/common/notification-center-sheet"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 import { checkAuth } from "@/lib/auth"
@@ -41,12 +66,180 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import { Switch } from "@/components/ui/switch"
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import type {
+  NotificationCheckResponse,
+  NotificationDeliveryMode,
+  NotificationLogResponse,
+  NotificationRuleConfig,
+  NotificationSettingsResponse,
+  NotificationSettingsUpdate,
+  NotificationUnreadSummaryResponse,
+} from "@/types/api-contract"
+
+const NOTIFICATION_RULE_GROUPS: Record<string, "health" | "marketing" | "catalog"> = {
+  critical_net_loss: "health",
+  profit_drop: "health",
+  ad_cost_overrun: "marketing",
+  expense_spike: "marketing",
+  returns_spike: "catalog",
+  sku_bleeding: "catalog",
+  silent_profit_erosion: "health",
+}
+
+function cloneNotificationSettings(settings: NotificationSettingsResponse): NotificationSettingsResponse {
+  return {
+    ...settings,
+    quiet_hours: { ...settings.quiet_hours },
+    digest: { ...settings.digest },
+    channel: { ...settings.channel },
+    summary: {
+      ...settings.summary,
+      enabled_rules: [...settings.summary.enabled_rules],
+      instant_rules: [...settings.summary.instant_rules],
+      business_hours_rules: [...settings.summary.business_hours_rules],
+      digest_rules: [...settings.summary.digest_rules],
+      quiet_hours: { ...settings.summary.quiet_hours },
+      digest: { ...settings.summary.digest },
+    },
+    rules: settings.rules.map((rule) => ({ ...rule })),
+  }
+}
+
+function applyNotificationPreset(settings: NotificationSettingsResponse, preset: string): NotificationSettingsResponse {
+  const next = cloneNotificationSettings(settings)
+  next.preset = preset
+
+  if (preset === "always_on") {
+    next.is_active = true
+    next.critical_override = true
+    next.quiet_hours.enabled = false
+    next.digest.enabled = true
+    next.rules = next.rules.map((rule) => ({
+      ...rule,
+      is_enabled: true,
+      delivery_mode: rule.rule_code === "silent_profit_erosion" ? "digest" : "instant",
+    }))
+    return next
+  }
+
+  if (preset === "working_day") {
+    next.is_active = true
+    next.critical_override = true
+    next.quiet_hours.enabled = true
+    next.digest.enabled = true
+    next.rules = next.rules.map((rule) => ({
+      ...rule,
+      is_enabled: true,
+      delivery_mode:
+        rule.rule_code === "critical_net_loss"
+          ? "instant"
+          : rule.rule_code === "sku_bleeding" || rule.rule_code === "silent_profit_erosion"
+            ? "digest"
+            : rule.rule_code === "ad_cost_overrun" || rule.rule_code === "profit_drop" || rule.rule_code === "expense_spike" || rule.rule_code === "returns_spike"
+            ? "business_hours"
+            : rule.delivery_mode,
+    }))
+    return next
+  }
+
+  if (preset === "critical_only") {
+    next.is_active = true
+    next.critical_override = true
+    next.digest.enabled = false
+    next.rules = next.rules.map((rule) => ({
+      ...rule,
+      is_enabled: rule.rule_code === "critical_net_loss",
+      delivery_mode: rule.rule_code === "critical_net_loss" ? "instant" : "digest",
+    }))
+    return next
+  }
+
+  if (preset === "digest_only") {
+    next.is_active = true
+    next.critical_override = false
+    next.quiet_hours.enabled = false
+    next.digest.enabled = true
+    next.rules = next.rules.map((rule) => ({
+      ...rule,
+      is_enabled: true,
+      delivery_mode: "digest",
+    }))
+  }
+
+  return next
+}
+
+function buildNotificationPayload(settings: NotificationSettingsResponse): NotificationSettingsUpdate {
+  return {
+    is_active: settings.is_active,
+    preset: settings.preset,
+    critical_override: settings.critical_override,
+    quiet_hours: settings.quiet_hours,
+    digest: settings.digest,
+    rules: Object.fromEntries(
+      settings.rules.map((rule) => [
+        rule.rule_code,
+        {
+          is_enabled: rule.is_enabled,
+          delivery_mode: rule.delivery_mode,
+          threshold: rule.threshold,
+          recovery_threshold: rule.recovery_threshold,
+          cooldown_hours: rule.cooldown_hours,
+          lookback_days: rule.lookback_days,
+          sample_guard: rule.sample_guard,
+        },
+      ])
+    ),
+  }
+}
+
+function formatPolicyRuleList(ruleCodes: string[], settings: NotificationSettingsResponse | null, t: (key: string) => string) {
+  if (!settings) {
+    return t('notifications.policyNone')
+  }
+
+  const labels = settings.rules
+    .filter((rule) => ruleCodes.includes(rule.rule_code) && rule.is_enabled)
+    .map((rule) => rule.title)
+
+  return labels.length > 0 ? labels.join(', ') : t('notifications.policyNone')
+}
+
+function buildNotificationPolicySummary(settings: NotificationSettingsResponse | null, t: (key: string) => string) {
+  if (!settings) {
+    return []
+  }
+
+  const quietHours = settings.quiet_hours.enabled
+    ? `${settings.quiet_hours.start}-${settings.quiet_hours.end}`
+    : t('notifications.policyDisabled')
+
+  const digestTime = settings.digest.enabled
+    ? settings.digest.time
+    : t('notifications.policyDisabled')
+
+  const instantRules = settings.rules.filter((rule) => rule.is_enabled && rule.delivery_mode === 'instant').map((rule) => rule.rule_code)
+  const businessHoursRules = settings.rules.filter((rule) => rule.is_enabled && rule.delivery_mode === 'business_hours').map((rule) => rule.rule_code)
+  const digestRules = settings.rules.filter((rule) => rule.is_enabled && rule.delivery_mode === 'digest').map((rule) => rule.rule_code)
+
+  return [
+    t('notifications.policyInstant').replace('{value}', formatPolicyRuleList(instantRules, settings, t)),
+    t('notifications.policyBusinessHours').replace('{value}', formatPolicyRuleList(businessHoursRules, settings, t)),
+    t('notifications.policyDigest').replace('{value}', formatPolicyRuleList(digestRules, settings, t)),
+    t('notifications.policyQuietHours').replace('{value}', quietHours),
+    t('notifications.policyDigestTime').replace('{value}', digestTime),
+    t('notifications.policyCriticalOverride').replace('{value}', settings.critical_override ? t('notifications.policyEnabled') : t('notifications.policyDisabled')),
+  ]
+}
 
 export default function SettingsPage() {
   const router = useRouter()
@@ -97,6 +290,15 @@ export default function SettingsPage() {
   const [botUsername, setBotUsername] = React.useState("")
   const [codeCopied, setCodeCopied] = React.useState(false)
   const [isCheckingBinding, setIsCheckingBinding] = React.useState(false)
+  const [notificationSettings, setNotificationSettings] = React.useState<NotificationSettingsResponse | null>(null)
+  const [notificationHistory, setNotificationHistory] = React.useState<NotificationLogResponse[]>([])
+  const [notificationSummary, setNotificationSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
+  const [notificationCheckResult, setNotificationCheckResult] = React.useState<NotificationCheckResponse | null>(null)
+  const [isLoadingNotifications, setIsLoadingNotifications] = React.useState(true)
+  const [isSavingNotifications, setIsSavingNotifications] = React.useState(false)
+  const [isSendingNotificationTest, setIsSendingNotificationTest] = React.useState(false)
+  const [isRunningNotificationCheck, setIsRunningNotificationCheck] = React.useState(false)
+  const [isUpdatingNotificationInbox, setIsUpdatingNotificationInbox] = React.useState(false)
 
   // Проверка аутентификации и загрузка пользователя
   React.useEffect(() => {
@@ -126,6 +328,35 @@ export default function SettingsPage() {
     }
     loadData()
   }, [router])
+
+  const loadNotifications = React.useCallback(async () => {
+    setIsLoadingNotifications(true)
+
+    try {
+      const [settings, summary, history] = await Promise.all([
+        api.notifications.getSettings(),
+        api.notifications.getUnreadSummary(),
+        api.notifications.getHistory(8),
+      ])
+
+      setNotificationSettings(settings)
+      setNotificationSummary(summary)
+      setNotificationHistory(history)
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || t('notifications.loadError'),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsLoadingNotifications(false)
+    }
+  }, [t, toast])
+
+  React.useEffect(() => {
+    if (!user) return
+    loadNotifications()
+  }, [loadNotifications, user])
 
   // Загрузка аккаунтов WB
   React.useEffect(() => {
@@ -454,6 +685,7 @@ export default function SettingsPage() {
           setIsTelegramDialogOpen(false)
           clearInterval(checkInterval)
           setIsCheckingBinding(false)
+          loadNotifications()
           toast({
             title: t('common.success'),
             description: "Telegram успешно привязан!",
@@ -491,6 +723,112 @@ export default function SettingsPage() {
     navigator.clipboard.writeText(bindingCode)
     setCodeCopied(true)
     setTimeout(() => setCodeCopied(false), 2000)
+  }
+
+  const updateNotificationRule = React.useCallback((ruleCode: string, patch: Partial<NotificationRuleConfig>) => {
+    setNotificationSettings((current) => {
+      if (!current) return current
+
+      return {
+        ...current,
+        rules: current.rules.map((rule) => (rule.rule_code === ruleCode ? { ...rule, ...patch } : rule)),
+      }
+    })
+  }, [])
+
+  const handleSaveNotifications = async () => {
+    if (!notificationSettings) return
+
+    setIsSavingNotifications(true)
+    try {
+      const updated = await api.notifications.updateSettings(buildNotificationPayload(notificationSettings))
+      setNotificationSettings(updated)
+      await loadNotifications()
+      toast({
+        title: t('common.success'),
+        description: t('notifications.saved'),
+      })
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || t('notifications.loadError'),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsSavingNotifications(false)
+    }
+  }
+
+  const handleSendNotificationTest = async () => {
+    setIsSendingNotificationTest(true)
+    try {
+      const result = await api.notifications.sendTest()
+      await loadNotifications()
+      toast({
+        title: t('common.success'),
+        description: result.message || t('notifications.testSent'),
+      })
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || t('notifications.loadError'),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsSendingNotificationTest(false)
+    }
+  }
+
+  const handleRunNotificationCheck = async () => {
+    setIsRunningNotificationCheck(true)
+    try {
+      const result = await api.notifications.check()
+      setNotificationCheckResult(result)
+      await loadNotifications()
+      toast({
+        title: t('common.success'),
+        description: t('notifications.checkComplete').replace('{count}', String(result.alerts_sent)),
+      })
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || t('notifications.loadError'),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsRunningNotificationCheck(false)
+    }
+  }
+
+  const handleBulkNotificationAction = async (action: 'mark' | 'clear') => {
+    if (action === 'clear' && !confirm('Вы уверены, что хотите очистить историю уведомлений из пользовательского inbox? Аудит и дедупликация в backend сохранятся.')) {
+      return
+    }
+
+    setIsUpdatingNotificationInbox(true)
+    try {
+      const result = action === 'mark'
+        ? await api.notifications.markAllRead()
+        : await api.notifications.clearHistory()
+
+      setNotificationSummary(result.unread_summary)
+      if (action === 'clear') {
+        setNotificationHistory([])
+      }
+      await loadNotifications()
+      toast({
+        title: t('common.success'),
+        description: action === 'mark' ? t('notifications.markedReadToast') : t('notifications.clearedToast'),
+      })
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || t('notifications.loadError'),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsUpdatingNotificationInbox(false)
+    }
   }
 
   const handleDeleteAccount = async (accountId: number) => {
@@ -547,6 +885,29 @@ export default function SettingsPage() {
       setDeletingAccountId(null)
     }
   }
+
+  const prioritizedNotificationHistory = React.useMemo(
+    () => prioritizeNotificationHistory(notificationHistory),
+    [notificationHistory]
+  )
+
+  const notificationGroups = React.useMemo(() => {
+    const empty = {
+      health: [] as NotificationRuleConfig[],
+      marketing: [] as NotificationRuleConfig[],
+      catalog: [] as NotificationRuleConfig[],
+    }
+
+    if (!notificationSettings) {
+      return empty
+    }
+
+    return notificationSettings.rules.reduce((groups, rule) => {
+      const group = NOTIFICATION_RULE_GROUPS[rule.rule_code] || 'health'
+      groups[group].push(rule)
+      return groups
+    }, empty)
+  }, [notificationSettings])
 
   return (
     <div className="space-y-8">
@@ -622,13 +983,14 @@ export default function SettingsPage() {
                         size="sm"
                         onClick={async () => {
                           try {
-                            await api.auth.updateProfile({ telegram_id: undefined })
-                            const userData = await api.auth.getMe()
-                            setUser(userData)
-                            setTelegramId("")
-                            toast({
-                              title: t('common.success'),
-                              description: "Telegram отвязан",
+                             await api.auth.updateProfile({ telegram_id: null })
+                             const userData = await api.auth.getMe()
+                             setUser(userData)
+                             setTelegramId("")
+                             loadNotifications()
+                             toast({
+                               title: t('common.success'),
+                               description: "Telegram отвязан",
                             })
                           } catch (error: any) {
                             toast({
@@ -719,6 +1081,342 @@ export default function SettingsPage() {
                 {isSavingProfile ? t('common.loading') : t('settings.save')}
               </Button>
             </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <BellRing className="h-5 w-5 text-primary" />
+                {t('notifications.controlCenterTitle')}
+              </CardTitle>
+              <CardDescription>{t('notifications.controlCenterDescription')}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-2xl border p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">{t('notifications.channelStatus')}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('notifications.channelDescription')}</p>
+                    </div>
+                    <Switch
+                      checked={notificationSettings?.is_active ?? false}
+                      onCheckedChange={(checked) => setNotificationSettings((current) => current ? { ...current, is_active: checked } : current)}
+                      disabled={isLoadingNotifications}
+                    />
+                  </div>
+                  <div className="mt-4 rounded-xl border px-3 py-3">
+                    <p className="text-sm font-semibold">
+                      {notificationSettings?.channel.telegram_connected
+                        ? t('notifications.channelConnected')
+                        : t('notifications.channelDisconnected')}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {notificationSettings?.channel.telegram_target
+                        ? `${t('notifications.channelTarget')}: ${notificationSettings.channel.telegram_target}`
+                        : t('notifications.channelHint')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border p-4">
+                  <Label htmlFor="notifications-preset">{t('notifications.preset')}</Label>
+                  <Select
+                    value={notificationSettings?.preset ?? 'working_day'}
+                    onValueChange={(value) => {
+                      setNotificationSettings((current) => current ? applyNotificationPreset(current, value) : current)
+                    }}
+                    disabled={!notificationSettings || isLoadingNotifications}
+                  >
+                    <SelectTrigger id="notifications-preset" className="mt-3">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="always_on">{t('notifications.presetAlwaysOn')}</SelectItem>
+                      <SelectItem value="working_day">{t('notifications.presetWorkingDay')}</SelectItem>
+                      <SelectItem value="critical_only">{t('notifications.presetCriticalOnly')}</SelectItem>
+                      <SelectItem value="digest_only">{t('notifications.presetDigestOnly')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-3 text-xs text-muted-foreground">{t(`notifications.presetHint.${notificationSettings?.preset ?? 'working_day'}`)}</p>
+                </div>
+
+                <div className="rounded-2xl border p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">{t('notifications.quietHours')}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('notifications.quietHoursDescription')}</p>
+                    </div>
+                    <Switch
+                      checked={notificationSettings?.quiet_hours.enabled ?? true}
+                      onCheckedChange={(checked) => setNotificationSettings((current) => current ? { ...current, quiet_hours: { ...current.quiet_hours, enabled: checked } } : current)}
+                      disabled={!notificationSettings || isLoadingNotifications}
+                    />
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <div>
+                      <Label htmlFor="quiet-start">{t('notifications.quietHoursStart')}</Label>
+                      <Input
+                        id="quiet-start"
+                        type="time"
+                        className="mt-2"
+                        value={notificationSettings?.quiet_hours.start ?? '22:00'}
+                        onChange={(event) => setNotificationSettings((current) => current ? { ...current, quiet_hours: { ...current.quiet_hours, start: event.target.value } } : current)}
+                        disabled={!notificationSettings || isLoadingNotifications}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="quiet-end">{t('notifications.quietHoursEnd')}</Label>
+                      <Input
+                        id="quiet-end"
+                        type="time"
+                        className="mt-2"
+                        value={notificationSettings?.quiet_hours.end ?? '09:00'}
+                        onChange={(event) => setNotificationSettings((current) => current ? { ...current, quiet_hours: { ...current.quiet_hours, end: event.target.value } } : current)}
+                        disabled={!notificationSettings || isLoadingNotifications}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">{t('notifications.digestTime')}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('notifications.digestDescription')}</p>
+                    </div>
+                    <Switch
+                      checked={notificationSettings?.digest.enabled ?? true}
+                      onCheckedChange={(checked) => setNotificationSettings((current) => current ? { ...current, digest: { ...current.digest, enabled: checked } } : current)}
+                      disabled={!notificationSettings || isLoadingNotifications}
+                    />
+                  </div>
+                  <div className="mt-4">
+                    <Label htmlFor="digest-time">{t('notifications.digestSendAt')}</Label>
+                    <Input
+                      id="digest-time"
+                      type="time"
+                      className="mt-2"
+                      value={notificationSettings?.digest.time ?? '09:00'}
+                      onChange={(event) => setNotificationSettings((current) => current ? { ...current, digest: { ...current.digest, time: event.target.value } } : current)}
+                      disabled={!notificationSettings || isLoadingNotifications}
+                    />
+                  </div>
+                  <div className="mt-4 flex items-center justify-between rounded-xl border px-3 py-3">
+                    <div>
+                      <p className="text-sm font-medium">{t('notifications.criticalOverride')}</p>
+                      <p className="text-xs text-muted-foreground">{t('notifications.criticalOverrideDescription')}</p>
+                    </div>
+                    <Switch
+                      checked={notificationSettings?.critical_override ?? true}
+                      onCheckedChange={(checked) => setNotificationSettings((current) => current ? { ...current, critical_override: checked } : current)}
+                      disabled={!notificationSettings || isLoadingNotifications}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-[1.5fr_0.9fr]">
+                <div className="rounded-2xl border p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold">{t('notifications.rulesTitle')}</h3>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('notifications.rulesDescription')}</p>
+                    </div>
+                    <Badge variant="outline">{notificationSettings?.rules.filter((rule) => rule.is_enabled).length ?? 0}</Badge>
+                  </div>
+
+                  <Accordion type="multiple" defaultValue={["health", "marketing", "catalog"]} className="mt-4">
+                    {([
+                      ['health', t('notifications.group.health')],
+                      ['marketing', t('notifications.group.marketing')],
+                      ['catalog', t('notifications.group.catalog')],
+                    ] as const).map(([groupKey, label]) => {
+                      const rules = notificationGroups[groupKey]
+
+                      return (
+                        <AccordionItem key={groupKey} value={groupKey}>
+                          <AccordionTrigger>{label}</AccordionTrigger>
+                          <AccordionContent className="space-y-3">
+                            {rules.map((rule) => (
+                              <div key={rule.rule_code} className="rounded-xl border p-4">
+                                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-sm font-semibold">{rule.title}</p>
+                                      <Badge variant={rule.severity === 'critical' ? 'destructive' : 'secondary'}>
+                                        {t(`notifications.${rule.severity}`)}
+                                      </Badge>
+                                    </div>
+                                    <p className="mt-2 text-sm text-muted-foreground">{rule.description}</p>
+                                    <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                                      <span>{t('notifications.lookback').replace('{count}', String(rule.lookback_days))}</span>
+                                      <span>{t('notifications.cooldown').replace('{count}', String(rule.cooldown_hours))}</span>
+                                      <span>{t('notifications.sampleGuard').replace('{count}', String(rule.sample_guard))}</span>
+                                      {rule.threshold !== null ? <span>{t('notifications.threshold').replace('{value}', String(rule.threshold))}</span> : null}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-col gap-3 sm:min-w-56">
+                                    <div className="flex items-center justify-between rounded-lg border px-3 py-2">
+                                      <Label htmlFor={`rule-${rule.rule_code}`} className="text-sm">{t('notifications.ruleEnabled')}</Label>
+                                      <Switch
+                                        id={`rule-${rule.rule_code}`}
+                                        checked={rule.is_enabled}
+                                        onCheckedChange={(checked) => updateNotificationRule(rule.rule_code, { is_enabled: checked })}
+                                      />
+                                    </div>
+                                    <div>
+                                      <Label>{t('notifications.deliveryTitle')}</Label>
+                                      <Select
+                                        value={rule.delivery_mode}
+                                        onValueChange={(value: NotificationDeliveryMode) => updateNotificationRule(rule.rule_code, { delivery_mode: value })}
+                                      >
+                                        <SelectTrigger className="mt-2">
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem value="instant">{t('notifications.delivery.instant')}</SelectItem>
+                                          <SelectItem value="business_hours">{t('notifications.delivery.business_hours')}</SelectItem>
+                                          <SelectItem value="digest">{t('notifications.delivery.digest')}</SelectItem>
+                                        </SelectContent>
+                                      </Select>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </AccordionContent>
+                        </AccordionItem>
+                      )
+                    })}
+                  </Accordion>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="rounded-2xl border p-4">
+                    <h3 className="text-sm font-semibold">{t('notifications.summaryTitle')}</h3>
+                    <div className="mt-4 grid grid-cols-3 gap-3">
+                      <div className="rounded-xl border p-3 text-center">
+                        <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('notifications.unread')}</p>
+                        <p className="mt-2 text-2xl font-semibold">{notificationSummary?.unread_total ?? 0}</p>
+                      </div>
+                      <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 text-center dark:border-red-900/40 dark:bg-red-950/20">
+                        <p className="text-xs uppercase tracking-wide text-red-700 dark:text-red-200">{t('notifications.critical')}</p>
+                        <p className="mt-2 text-2xl font-semibold text-red-900 dark:text-red-100">{notificationSummary?.unread_critical ?? 0}</p>
+                      </div>
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-center dark:border-amber-900/40 dark:bg-amber-950/20">
+                        <p className="text-xs uppercase tracking-wide text-amber-700 dark:text-amber-200">{t('notifications.warning')}</p>
+                        <p className="mt-2 text-2xl font-semibold text-amber-900 dark:text-amber-100">{notificationSummary?.unread_warning ?? 0}</p>
+                      </div>
+                    </div>
+                    <Separator className="my-4" />
+                    <div className="space-y-2 text-sm text-muted-foreground">
+                      <p>{t('notifications.lastCheck').replace('{value}', notificationSettings?.last_check_at ? formatNotificationDate(notificationSettings.last_check_at, language) : t('notifications.never'))}</p>
+                      <p>{t('notifications.lastTest').replace('{value}', notificationSettings?.last_test_at ? formatNotificationDate(notificationSettings.last_test_at, language) : t('notifications.never'))}</p>
+                      <p>{t('notifications.lastDigest').replace('{value}', notificationSettings?.last_digest_at ? formatNotificationDate(notificationSettings.last_digest_at, language) : t('notifications.never'))}</p>
+                    </div>
+                    <Separator className="my-4" />
+                    <div className="space-y-2 text-sm text-muted-foreground">
+                      <p className="font-medium text-foreground">{t('notifications.policySummaryTitle')}</p>
+                      {buildNotificationPolicySummary(notificationSettings, t).map((line) => (
+                        <p key={line}>{line}</p>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border p-4">
+                    <h3 className="text-sm font-semibold">{t('notifications.actionsTitle')}</h3>
+                    <div className="mt-4 grid gap-2">
+                      <Button onClick={handleSaveNotifications} disabled={!notificationSettings || isSavingNotifications}>
+                        {isSavingNotifications ? t('common.loading') : t('notifications.saveSettings')}
+                      </Button>
+                      <Button variant="secondary" onClick={handleSendNotificationTest} disabled={isSendingNotificationTest}>
+                        <TestTube2 className="mr-2 h-4 w-4" />
+                        {isSendingNotificationTest ? t('common.loading') : t('notifications.sendTest')}
+                      </Button>
+                      <Button variant="outline" onClick={handleRunNotificationCheck} disabled={isRunningNotificationCheck}>
+                        <Zap className="mr-2 h-4 w-4" />
+                        {isRunningNotificationCheck ? t('common.loading') : t('notifications.runCheck')}
+                      </Button>
+                      <Button variant="outline" onClick={() => handleBulkNotificationAction('mark')} disabled={isUpdatingNotificationInbox || !notificationSummary?.unread_total}>
+                        {t('notifications.markAllRead')}
+                      </Button>
+                      <Button variant="outline" onClick={() => handleBulkNotificationAction('clear')} disabled={isUpdatingNotificationInbox || notificationHistory.length === 0}>
+                        {t('notifications.clearHistory')}
+                      </Button>
+                    </div>
+                    {notificationCheckResult ? (
+                      <div className="mt-4 rounded-xl border bg-muted/40 p-3 text-sm text-muted-foreground">
+                        <p className="font-medium text-foreground">{t('notifications.latestCheckResults')}</p>
+                        <p className="mt-1">{t('notifications.checkComplete').replace('{count}', String(notificationCheckResult.alerts_sent))}</p>
+                        {notificationCheckResult.results[0] ? (
+                          <p className="mt-2 text-xs">{notificationCheckResult.results[0].summary}</p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border p-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold">{t('notifications.recentEventsTitle')}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('notifications.recentEventsDescription')}</p>
+                  </div>
+                  <Badge variant="outline">{notificationHistory.length}</Badge>
+                </div>
+                <ScrollArea className="mt-4 h-72 pr-4">
+                  <div className="space-y-3">
+                    {isLoadingNotifications ? (
+                      Array.from({ length: 4 }).map((_, index) => (
+                        <div key={index} className="rounded-xl border p-4">
+                          <div className="h-4 w-1/3 animate-pulse rounded bg-muted" />
+                          <div className="mt-3 h-3 w-full animate-pulse rounded bg-muted" />
+                        </div>
+                      ))
+                    ) : prioritizedNotificationHistory.length === 0 ? (
+                      <div className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+                        <ShieldAlert className="mx-auto mb-3 h-6 w-6" />
+                        {t('notifications.noRecentEvents')}
+                      </div>
+                    ) : (
+                      prioritizedNotificationHistory.map((item) => {
+                        const unread = !item.read_at
+                        const lifecycleKey = getNotificationLifecycleKey(item)
+                        const tone = item.severity === 'critical'
+                          ? 'border-red-200 bg-red-50/70 dark:border-red-900/40 dark:bg-red-950/20'
+                          : item.severity === 'warning'
+                            ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/20'
+                            : 'border-border bg-muted/40'
+
+                        return (
+                          <div key={item.id} className={`rounded-xl border p-4 ${tone}`}>
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <p className="truncate text-sm font-semibold">{item.title}</p>
+                                  {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-current" /> : null}
+                                </div>
+                                <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
+                              </div>
+                              <div className="flex shrink-0 flex-col items-end gap-1">
+                                <Badge variant="outline">{t(`notifications.state.${lifecycleKey}`)}</Badge>
+                                <Badge variant="outline">{t(`notifications.delivery.${item.delivery_mode}`)}</Badge>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                              <span>{item.scope_label || item.scope_key || item.rule_code}</span>
+                              <span>{formatNotificationDate(item.triggered_at, language)}</span>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </ScrollArea>
+              </div>
+            </CardContent>
           </Card>
         </TabsContent>
 
@@ -994,6 +1692,7 @@ export default function SettingsPage() {
                   variant="outline"
                   size="icon"
                   onClick={handleCopyCode}
+                  aria-label={t('notifications.copyBindingCode')}
                 >
                   {codeCopied ? (
                     <Check className="h-4 w-4 text-green-600" />
