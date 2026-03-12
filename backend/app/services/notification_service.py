@@ -31,6 +31,12 @@ from app.schemas.notification import (
 from app.services.telegram_service import TelegramService
 
 
+NOTIFICATION_RUNTIME_UNAVAILABLE_DETAIL = (
+    "Notification API временно недоступен: backend notification runtime не смог "
+    "обработать запрос. Проверьте миграции и доступность базы данных."
+)
+
+
 class NotificationService:
     DEFAULT_SETTINGS: Dict[str, Any] = {"preset": "working_day", "critical_override": True, "quiet_hours": {"enabled": True, "start": "22:00", "end": "09:00", "timezone": "Europe/Moscow"}, "digest": {"enabled": True, "time": "09:00", "slots": ["09:00"], "timezone": "Europe/Moscow"}}
     DEFAULT_RULES: Dict[str, Dict[str, Any]] = {

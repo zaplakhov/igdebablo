@@ -6,9 +6,11 @@ Uses: app.services.notification_service:NotificationService:true, app.services.a
 Used by: backend/app/main.py:include_router:true
 Glossary: ai/glossary/analytics.md
 """
+import logging
 from typing import List, cast
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_active_user
@@ -26,14 +28,26 @@ from app.schemas.notification import (
     NotificationUnreadSummaryResponse,
 )
 from app.services.alert_service import AlertService
-from app.services.notification_service import NotificationService
+from app.services.notification_service import NOTIFICATION_RUNTIME_UNAVAILABLE_DETAIL, NotificationService
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+def _raise_notification_runtime_unavailable(exc: SQLAlchemyError) -> None:
+    logger.exception("Notification runtime unavailable")
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=NOTIFICATION_RUNTIME_UNAVAILABLE_DETAIL,
+    ) from exc
 
 
 @router.get("/settings", response_model=NotificationSettingsResponse)
 async def get_notification_settings(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
-    return NotificationService.get_settings_snapshot(db, current_user)
+    try:
+        return NotificationService.get_settings_snapshot(db, current_user)
+    except SQLAlchemyError as exc:
+        _raise_notification_runtime_unavailable(exc)
 
 
 @router.patch("/settings", response_model=NotificationSettingsResponse)
@@ -43,13 +57,19 @@ async def update_notification_settings(settings_update: NotificationSettingsUpda
 
 @router.get("/history", response_model=List[NotificationLogResponse])
 async def get_notification_history(limit: int = 50, offset: int = 0, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
-    history = NotificationService.get_history(db, cast(int, current_user.id), limit + offset)
-    return history[offset:offset + limit]
+    try:
+        history = NotificationService.get_history(db, cast(int, current_user.id), limit + offset)
+        return history[offset:offset + limit]
+    except SQLAlchemyError as exc:
+        _raise_notification_runtime_unavailable(exc)
 
 
 @router.get("/unread", response_model=NotificationUnreadSummaryResponse)
 async def get_unread_summary(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
-    return NotificationService.get_unread_summary(db, cast(int, current_user.id))
+    try:
+        return NotificationService.get_unread_summary(db, cast(int, current_user.id))
+    except SQLAlchemyError as exc:
+        _raise_notification_runtime_unavailable(exc)
 
 
 @router.post("/mark-read", response_model=NotificationActionResponse)

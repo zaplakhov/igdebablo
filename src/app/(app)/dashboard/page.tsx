@@ -4,7 +4,12 @@ import * as React from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package, RefreshCw, ShieldAlert } from "lucide-react"
-import { NotificationBell } from "@/components/common/notification-bell"
+import {
+  getNotificationBackoffUntil,
+  getNotificationRequestLockUntil,
+  NOTIFICATION_BACKOFF_MS,
+  setNotificationBackoffUntil,
+} from "@/components/common/notification-bell"
 import {
   formatNotificationDate,
   getNotificationLifecycleKey,
@@ -145,6 +150,8 @@ export default function DashboardPage() {
   const [notificationSummary, setNotificationSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
   const [isNotificationsLoading, setIsNotificationsLoading] = React.useState(true)
   const [notificationHistoryLimit, setNotificationHistoryLimit] = React.useState(50)
+  const isNotificationRequestInFlightRef = React.useRef(false)
+  const notificationRetryTimeoutRef = React.useRef<number | null>(null)
   const segmentation = kpis?.segmentation
   const supportsGlobalSegmentFilter = segmentation?.supports_global_segment_filter ?? false
   const canApplySegmentFilter = supportsGlobalSegmentFilter && models.length > 0
@@ -196,7 +203,31 @@ export default function DashboardPage() {
     }
   }, [segmentation, selectedModel, supportsGlobalSegmentFilter])
 
-  const loadNotifications = React.useCallback(async () => {
+  const loadNotifications = React.useCallback(async (options?: { force?: boolean }) => {
+    if (!options?.force) {
+      const lockUntil = getNotificationRequestLockUntil()
+      if (lockUntil > Date.now()) {
+        if (notificationRetryTimeoutRef.current === null) {
+          notificationRetryTimeoutRef.current = window.setTimeout(() => {
+            notificationRetryTimeoutRef.current = null
+            void loadNotifications()
+          }, Math.min(lockUntil - Date.now(), 300))
+        }
+        setIsNotificationsLoading(false)
+        return
+      }
+    }
+
+    if (!options?.force && Date.now() < getNotificationBackoffUntil()) {
+      setIsNotificationsLoading(false)
+      return
+    }
+
+    if (isNotificationRequestInFlightRef.current) {
+      return
+    }
+
+    isNotificationRequestInFlightRef.current = true
     setIsNotificationsLoading(true)
 
     try {
@@ -204,18 +235,27 @@ export default function DashboardPage() {
         api.notifications.getUnreadSummary(),
         api.notifications.getHistory(notificationHistoryLimit, 0),
       ])
+      setNotificationBackoffUntil(0)
       setNotificationSummary(summary)
       setNotificationHistory(history)
     } catch {
+      setNotificationBackoffUntil(Date.now() + NOTIFICATION_BACKOFF_MS)
       setNotificationSummary(null)
       setNotificationHistory([])
     } finally {
+      isNotificationRequestInFlightRef.current = false
       setIsNotificationsLoading(false)
     }
   }, [notificationHistoryLimit])
 
   React.useEffect(() => {
-    loadNotifications()
+    void loadNotifications()
+
+    return () => {
+      if (notificationRetryTimeoutRef.current !== null) {
+        window.clearTimeout(notificationRetryTimeoutRef.current)
+      }
+    }
   }, [loadNotifications])
 
   // Загрузка сохраненных состояний из localStorage
@@ -2143,7 +2183,7 @@ export default function DashboardPage() {
                   try {
                     const response = await api.notifications.markAllRead()
                     setNotificationSummary(response.unread_summary)
-                    await loadNotifications()
+                    await loadNotifications({ force: true })
                     toast({
                       title: t('common.success'),
                       description: t('notifications.markedReadToast'),
@@ -2171,7 +2211,7 @@ export default function DashboardPage() {
                 try {
                   const response = await api.notifications.clearHistory()
                   setNotificationSummary(response.unread_summary)
-                  await loadNotifications()
+                  await loadNotifications({ force: true })
                   toast({
                     title: t('common.success'),
                     description: t('notifications.clearedToast'),
@@ -2192,7 +2232,6 @@ export default function DashboardPage() {
               {t('notifications.openAll')}
             </Button>
             <div className="sm:hidden">
-              <NotificationBell />
             </div>
           </div>
         </CardHeader>

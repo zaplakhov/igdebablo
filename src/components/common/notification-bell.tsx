@@ -17,6 +17,59 @@ import type {
   NotificationUnreadSummaryResponse,
 } from "@/types/api-contract"
 
+export const NOTIFICATION_BACKOFF_MS = 60_000
+const NOTIFICATION_BACKOFF_STORAGE_KEY = "notification-api-backoff-until"
+export const NOTIFICATION_REQUEST_LOCK_MS = 10_000
+const NOTIFICATION_REQUEST_LOCK_STORAGE_KEY = "notification-api-request-lock-until"
+
+export function getNotificationBackoffUntil(): number {
+  if (typeof window === "undefined") {
+    return 0
+  }
+
+  const rawValue = window.sessionStorage.getItem(NOTIFICATION_BACKOFF_STORAGE_KEY)
+  const parsedValue = Number(rawValue)
+
+  return Number.isFinite(parsedValue) ? parsedValue : 0
+}
+
+export function setNotificationBackoffUntil(value: number) {
+  if (typeof window === "undefined") {
+    return
+  }
+
+  if (value <= 0) {
+    window.sessionStorage.removeItem(NOTIFICATION_BACKOFF_STORAGE_KEY)
+    return
+  }
+
+  window.sessionStorage.setItem(NOTIFICATION_BACKOFF_STORAGE_KEY, String(value))
+}
+
+export function getNotificationRequestLockUntil(): number {
+  if (typeof window === "undefined") {
+    return 0
+  }
+
+  const rawValue = window.sessionStorage.getItem(NOTIFICATION_REQUEST_LOCK_STORAGE_KEY)
+  const parsedValue = Number(rawValue)
+
+  return Number.isFinite(parsedValue) ? parsedValue : 0
+}
+
+export function setNotificationRequestLockUntil(value: number) {
+  if (typeof window === "undefined") {
+    return
+  }
+
+  if (value <= 0) {
+    window.sessionStorage.removeItem(NOTIFICATION_REQUEST_LOCK_STORAGE_KEY)
+    return
+  }
+
+  window.sessionStorage.setItem(NOTIFICATION_REQUEST_LOCK_STORAGE_KEY, String(value))
+}
+
 function BellButton({ unreadTotal, onClick }: { unreadTotal: number; onClick?: () => void }) {
   const { t } = useLanguage()
 
@@ -46,8 +99,22 @@ export function NotificationBell() {
   const [isMutating, setIsMutating] = React.useState(false)
   const [history, setHistory] = React.useState<NotificationLogResponse[]>([])
   const [summary, setSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
+  const isLoadingRef = React.useRef(false)
 
-  const loadNotifications = React.useCallback(async () => {
+  const loadNotifications = React.useCallback(async (options?: { force?: boolean }) => {
+    if (!options?.force && Date.now() < getNotificationBackoffUntil()) {
+      setIsLoading(false)
+      return
+    }
+
+    if (isLoadingRef.current) {
+      return
+    }
+
+    isLoadingRef.current = true
+    if (!options?.force) {
+      setNotificationRequestLockUntil(Date.now() + NOTIFICATION_REQUEST_LOCK_MS)
+    }
     setIsLoading(true)
 
     try {
@@ -56,25 +123,35 @@ export function NotificationBell() {
         api.notifications.getHistory(6),
       ])
 
+      setNotificationBackoffUntil(0)
       setSummary(nextSummary)
       setHistory(nextHistory)
     } catch {
+      setNotificationBackoffUntil(Date.now() + NOTIFICATION_BACKOFF_MS)
       setSummary(null)
       setHistory([])
     } finally {
+      if (!options?.force) {
+        setNotificationRequestLockUntil(0)
+      }
+      isLoadingRef.current = false
       setIsLoading(false)
     }
   }, [])
 
   React.useEffect(() => {
-    loadNotifications()
+    void loadNotifications()
 
     const mediaQuery = window.matchMedia("(min-width: 768px)")
     const syncViewport = () => setIsDesktop(mediaQuery.matches)
     syncViewport()
 
-    const refreshOnFocus = () => loadNotifications()
-    const intervalId = window.setInterval(loadNotifications, 60000)
+    const refreshOnFocus = () => {
+      void loadNotifications()
+    }
+    const intervalId = window.setInterval(() => {
+      void loadNotifications()
+    }, 60000)
 
     mediaQuery.addEventListener("change", syncViewport)
     window.addEventListener("focus", refreshOnFocus)
@@ -92,7 +169,7 @@ export function NotificationBell() {
     try {
       const response = await api.notifications.markAllRead()
       setSummary(response.unread_summary)
-      await loadNotifications()
+      await loadNotifications({ force: true })
     } finally {
       setIsMutating(false)
     }
@@ -105,7 +182,7 @@ export function NotificationBell() {
       const response = await api.notifications.clearHistory()
       setSummary(response.unread_summary)
       setHistory([])
-      await loadNotifications()
+      await loadNotifications({ force: true })
     } finally {
       setIsMutating(false)
     }
@@ -123,7 +200,7 @@ export function NotificationBell() {
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen)
           if (nextOpen) {
-            loadNotifications()
+            void loadNotifications({ force: true })
           }
         }}
       >
@@ -136,7 +213,7 @@ export function NotificationBell() {
             summary={summary}
             isLoading={isLoading}
             isMutating={isMutating}
-            onRefresh={loadNotifications}
+            onRefresh={() => loadNotifications({ force: true })}
             onMarkAllRead={handleMarkAllRead}
             onClearHistory={handleClearHistory}
             onOpenSettings={handleOpenSettings}
@@ -149,14 +226,14 @@ export function NotificationBell() {
   return (
     <>
       <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={() => setOpen(true)} />
-      <NotificationCenterSheet
-        open={open}
-        onOpenChange={setOpen}
+       <NotificationCenterSheet
+         open={open}
+         onOpenChange={setOpen}
         history={history}
         summary={summary}
         isLoading={isLoading}
         isMutating={isMutating}
-        onRefresh={loadNotifications}
+         onRefresh={() => loadNotifications({ force: true })}
         onMarkAllRead={handleMarkAllRead}
         onClearHistory={handleClearHistory}
         onOpenSettings={handleOpenSettings}

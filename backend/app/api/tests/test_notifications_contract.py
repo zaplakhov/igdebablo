@@ -2,6 +2,8 @@ from datetime import date
 from typing import Any, cast
 
 from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -11,6 +13,7 @@ from app.models.notification import Notification, NotificationLog
 from app.models.sales_data import SalesData
 from app.models.user import User, UserGroup
 from app.models.wb_account import WBAccount
+from app.services.notification_service import NOTIFICATION_RUNTIME_UNAVAILABLE_DETAIL, NotificationService
 from app.services.auth_service import AuthService
 from app.utils.auth import get_password_hash
 
@@ -101,6 +104,44 @@ def test_history_unread_mark_read_and_clear_contract(tmp_path) -> None:
         assert marked.json()["affected"] >= 1
         assert cleared.json()["affected"] >= 1
         assert history_after.json() == []
+    finally:
+        app.dependency_overrides.clear()
+        session.close()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "service_method", "create_notifications"),
+    [
+        ("/api/notifications/settings", "get_settings_snapshot", False),
+        ("/api/notifications/unread", "get_unread_summary", True),
+        ("/api/notifications/history", "get_history", True),
+    ],
+)
+def test_read_endpoints_return_diagnostic_503_when_notification_runtime_is_unavailable(tmp_path, monkeypatch, endpoint: str, service_method: str, create_notifications: bool) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'notifications-runtime-drift.db'}", connect_args={"check_same_thread": False})
+    session_local = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    User.__table__.create(bind=engine, checkfirst=True)
+    if create_notifications:
+        Notification.__table__.create(bind=engine, checkfirst=True)
+        NotificationLog.__table__.create(bind=engine, checkfirst=True)
+    session = session_local()
+
+    def override_get_db():
+        yield session
+
+    def raise_runtime_drift(*args, **kwargs):
+        raise OperationalError("SELECT notifications", {}, Exception("no such column: notifications.rules_json"))
+
+    monkeypatch.setattr(NotificationService, service_method, raise_runtime_drift)
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        user = _create_user(session, email=f"runtime-{service_method}@example.com")
+        with TestClient(app) as client:
+            response = client.get(endpoint, headers=_auth_headers(user))
+
+        assert response.status_code == 503
+        assert response.json() == {"detail": NOTIFICATION_RUNTIME_UNAVAILABLE_DETAIL}
     finally:
         app.dependency_overrides.clear()
         session.close()
