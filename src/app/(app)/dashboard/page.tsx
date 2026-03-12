@@ -4,6 +4,7 @@ import * as React from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { Calendar as CalendarIcon, ChevronUp, ChevronDown, BarChart3, Package, RefreshCw } from "lucide-react"
+import { NotificationBell } from '@/components/common/notification-bell';
 import { DateRange } from "react-day-picker"
 import {
   AreaChart,
@@ -1881,6 +1882,8 @@ export default function DashboardPage() {
               </TooltipContent>
             </Tooltip>
 
+            <NotificationBell />
+
             <Button
               variant="ghost"
               size="sm"
@@ -2011,6 +2014,9 @@ export default function DashboardPage() {
                   <p>Обновить данные</p>
                 </TooltipContent>
               </Tooltip>
+
+              <NotificationBell />
+
               <Button
                 variant="ghost"
                 size="sm"

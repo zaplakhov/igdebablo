@@ -57,7 +57,6 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
           </button>
           {!isCollapsed && (
             <div className="flex items-center gap-2 shrink-0">
-              <NotificationBell />
               <ThemeToggle />
               <SidebarTrigger className="hidden md:flex" />
             </div>
@@ -65,7 +64,6 @@ function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout
         </div>
         {isCollapsed ? (
           <div className="mt-2 flex items-center justify-center gap-2">
-            <NotificationBell />
             <ThemeToggle />
           </div>
         ) : null}
