@@ -308,6 +308,21 @@ export default function SettingsPage() {
   const isNotificationRequestInFlightRef = React.useRef(false)
   const notificationRetryTimeoutRef = React.useRef<number | null>(null)
 
+  const scrollToNotificationAnchor = React.useCallback(() => {
+    if (typeof window === 'undefined' || !window.location.hash) {
+      return
+    }
+
+    const target = document.querySelector(window.location.hash)
+    if (!(target instanceof HTMLElement)) {
+      return
+    }
+
+    window.requestAnimationFrame(() => {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }, [])
+
   // Проверка аутентификации и загрузка пользователя
   React.useEffect(() => {
     const loadData = async () => {
@@ -404,6 +419,15 @@ export default function SettingsPage() {
       }
     }
   }, [loadNotifications, user])
+
+  React.useEffect(() => {
+    scrollToNotificationAnchor()
+    window.addEventListener('hashchange', scrollToNotificationAnchor)
+
+    return () => {
+      window.removeEventListener('hashchange', scrollToNotificationAnchor)
+    }
+  }, [scrollToNotificationAnchor])
 
   // Загрузка аккаунтов WB
   React.useEffect(() => {
@@ -1130,7 +1154,7 @@ export default function SettingsPage() {
             </CardFooter>
           </Card>
 
-          <Card>
+          <Card id="notification-control-center" className="scroll-mt-24">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <BellRing className="h-5 w-5 text-primary" />
@@ -1405,7 +1429,7 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border p-4">
+              <div id="notification-history" className="scroll-mt-24 rounded-2xl border p-4">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h3 className="text-sm font-semibold">{t('notifications.recentEventsTitle')}</h3>
