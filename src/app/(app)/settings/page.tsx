@@ -1202,19 +1202,7 @@ export default function SettingsPage() {
                     />
                   </div>
                   <div className="mt-4 rounded-xl border px-3 py-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold">
-                          {isTelegramConnected
-                            ? t('notifications.channelConnected')
-                            : t('notifications.channelDisconnected')}
-                        </p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {telegramTarget
-                            ? `${t('notifications.channelTarget')}: ${telegramTarget}`
-                            : t('notifications.channelHint')}
-                        </p>
-                      </div>
+                    <div className="flex flex-col items-start gap-3">
                       <Button
                         type="button"
                         variant="outline"
@@ -1232,6 +1220,18 @@ export default function SettingsPage() {
                             ? t('settings.bindingTelegram')
                             : t('settings.bindTelegram')}
                       </Button>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">
+                          {isTelegramConnected
+                            ? t('notifications.channelConnected')
+                            : t('notifications.channelDisconnected')}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {telegramTarget
+                            ? `${t('notifications.channelTarget')}: ${telegramTarget}`
+                            : t('notifications.channelHint')}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>
