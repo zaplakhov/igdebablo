@@ -24,7 +24,6 @@ import {
   Copy,
   ExternalLink,
   Loader2,
-  Lock,
   MessageSquare,
   ShieldAlert,
   TestTube2,
@@ -99,6 +98,17 @@ const NOTIFICATION_RULE_GROUPS: Record<string, "health" | "marketing" | "catalog
   returns_spike: "catalog",
   sku_bleeding: "catalog",
   silent_profit_erosion: "health",
+}
+
+type SettingsTabValue = "profile" | "wildberries" | "notifications"
+
+const NOTIFICATION_HASH_TABS: Record<string, SettingsTabValue> = {
+  '#notification-control-center': 'notifications',
+  '#notification-history': 'notifications',
+}
+
+function getSettingsTabFromHash(hash: string): SettingsTabValue | null {
+  return NOTIFICATION_HASH_TABS[hash] ?? null
 }
 
 function cloneNotificationSettings(settings: NotificationSettingsResponse): NotificationSettingsResponse {
@@ -305,15 +315,58 @@ export default function SettingsPage() {
   const [isSendingNotificationTest, setIsSendingNotificationTest] = React.useState(false)
   const [isRunningNotificationCheck, setIsRunningNotificationCheck] = React.useState(false)
   const [isUpdatingNotificationInbox, setIsUpdatingNotificationInbox] = React.useState(false)
+  const [activeTab, setActiveTab] = React.useState<SettingsTabValue>(() => {
+    if (typeof window === 'undefined') {
+      return 'profile'
+    }
+
+    return getSettingsTabFromHash(window.location.hash) ?? 'profile'
+  })
+  const [pendingNotificationHash, setPendingNotificationHash] = React.useState<string | null>(() => {
+    if (typeof window === 'undefined') {
+      return null
+    }
+
+    return window.location.hash || null
+  })
   const isNotificationRequestInFlightRef = React.useRef(false)
   const notificationRetryTimeoutRef = React.useRef<number | null>(null)
 
-  const scrollToNotificationAnchor = React.useCallback(() => {
-    if (typeof window === 'undefined' || !window.location.hash) {
+  const syncTabWithHash = React.useCallback(() => {
+    if (typeof window === 'undefined') {
       return
     }
 
-    const target = document.querySelector(window.location.hash)
+    const hash = window.location.hash
+    const nextTab = getSettingsTabFromHash(hash)
+
+    if (nextTab) {
+      setActiveTab(nextTab)
+    }
+
+    setPendingNotificationHash(hash || null)
+  }, [])
+
+  React.useEffect(() => {
+    syncTabWithHash()
+    window.addEventListener('hashchange', syncTabWithHash)
+
+    return () => {
+      window.removeEventListener('hashchange', syncTabWithHash)
+    }
+  }, [syncTabWithHash])
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !pendingNotificationHash) {
+      return
+    }
+
+    const requiredTab = getSettingsTabFromHash(pendingNotificationHash)
+    if (requiredTab && activeTab !== requiredTab) {
+      return
+    }
+
+    const target = document.querySelector(pendingNotificationHash)
     if (!(target instanceof HTMLElement)) {
       return
     }
@@ -321,7 +374,8 @@ export default function SettingsPage() {
     window.requestAnimationFrame(() => {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
-  }, [])
+    setPendingNotificationHash(null)
+  }, [activeTab, pendingNotificationHash])
 
   // Проверка аутентификации и загрузка пользователя
   React.useEffect(() => {
@@ -419,15 +473,6 @@ export default function SettingsPage() {
       }
     }
   }, [loadNotifications, user])
-
-  React.useEffect(() => {
-    scrollToNotificationAnchor()
-    window.addEventListener('hashchange', scrollToNotificationAnchor)
-
-    return () => {
-      window.removeEventListener('hashchange', scrollToNotificationAnchor)
-    }
-  }, [scrollToNotificationAnchor])
 
   // Загрузка аккаунтов WB
   React.useEffect(() => {
@@ -989,16 +1034,11 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      <Tabs defaultValue="profile" className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTabValue)} className="w-full">
+        <TabsList className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
           <TabsTrigger value="profile">Профиль</TabsTrigger>
           <TabsTrigger value="wildberries">Wildberries</TabsTrigger>
-          <TabsTrigger value="ozon" disabled>
-            Ozon <Badge variant="secondary" className="ml-2">{t('common.comingSoon')}</Badge>
-          </TabsTrigger>
-          <TabsTrigger value="yandex" disabled>
-            Яндекс Маркет <Badge variant="secondary" className="ml-2">{t('common.comingSoon')}</Badge>
-          </TabsTrigger>
+          <TabsTrigger value="notifications">Уведомления</TabsTrigger>
         </TabsList>
 
         {/* Вкладка Профиль */}
@@ -1154,6 +1194,9 @@ export default function SettingsPage() {
             </CardFooter>
           </Card>
 
+        </TabsContent>
+
+        <TabsContent value="notifications" className="space-y-4">
           <Card id="notification-control-center" className="scroll-mt-24">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -1702,45 +1745,6 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* Вкладка Ozon */}
-        <TabsContent value="ozon" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Ozon</CardTitle>
-              <CardDescription>
-                Интеграция с маркетплейсом Ozon
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-col items-center justify-center py-8 text-center">
-                <Lock className="h-12 w-12 text-muted-foreground mb-4" />
-                <p className="text-muted-foreground">
-                  Функционал находится в разработке и будет доступен в ближайшее время
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Вкладка Яндекс Маркет */}
-        <TabsContent value="yandex" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Яндекс Маркет</CardTitle>
-              <CardDescription>
-                Интеграция с маркетплейсом Яндекс Маркет
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-col items-center justify-center py-8 text-center">
-                <Lock className="h-12 w-12 text-muted-foreground mb-4" />
-                <p className="text-muted-foreground">
-                  Функционал находится в разработке и будет доступен в ближайшее время
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
       </Tabs>
 
       {/* Диалог привязки Telegram */}
