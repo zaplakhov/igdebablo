@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import {
-  AlertTriangle,
   BellRing,
   CheckCheck,
   Clock3,
@@ -173,6 +172,8 @@ export function NotificationCenterContent({
 }: NotificationCenterContentProps) {
   const { t } = useLanguage()
   const [isConfirmingClear, setIsConfirmingClear] = React.useState(false)
+  const hasHistory = history.length > 0
+  const hasUnread = (summary?.unread_total ?? 0) > 0
 
   React.useEffect(() => {
     if (!isConfirmingClear) {
@@ -209,53 +210,61 @@ export function NotificationCenterContent({
             {t("notifications.refresh")}
           </Button>
         </div>
-        <div className="mt-4 grid grid-cols-3 gap-2">
-          <div className="rounded-xl border p-3">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <ShieldAlert className="h-4 w-4" />
-              <span className="text-[11px] uppercase tracking-wide">{t("notifications.unread")}</span>
+        {hasHistory ? (
+          <>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="rounded-xl border p-3">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <ShieldAlert className="h-4 w-4" />
+                  <span className="text-[11px] uppercase tracking-wide">{t("notifications.unread")}</span>
+                </div>
+                <p className="mt-2 text-xl font-semibold">{summary?.unread_total ?? 0}</p>
+              </div>
+              <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 dark:border-red-900/40 dark:bg-red-950/20">
+                <p className="text-[11px] uppercase tracking-wide text-red-700 dark:text-red-200">{t("notifications.critical")}</p>
+                <p className="mt-2 text-xl font-semibold text-red-900 dark:text-red-100">{summary?.unread_critical ?? 0}</p>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900/40 dark:bg-amber-950/20">
+                <p className="text-[11px] uppercase tracking-wide text-amber-700 dark:text-amber-200">{t("notifications.warning")}</p>
+                <p className="mt-2 text-xl font-semibold text-amber-900 dark:text-amber-100">{summary?.unread_warning ?? 0}</p>
+              </div>
             </div>
-            <p className="mt-2 text-xl font-semibold">{summary?.unread_total ?? 0}</p>
-          </div>
-          <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 dark:border-red-900/40 dark:bg-red-950/20">
-            <p className="text-[11px] uppercase tracking-wide text-red-700 dark:text-red-200">{t("notifications.critical")}</p>
-            <p className="mt-2 text-xl font-semibold text-red-900 dark:text-red-100">{summary?.unread_critical ?? 0}</p>
-          </div>
-          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900/40 dark:bg-amber-950/20">
-            <p className="text-[11px] uppercase tracking-wide text-amber-700 dark:text-amber-200">{t("notifications.warning")}</p>
-            <p className="mt-2 text-xl font-semibold text-amber-900 dark:text-amber-100">{summary?.unread_warning ?? 0}</p>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={onMarkAllRead} disabled={isMutating || !summary?.unread_total}>
-            <CheckCheck className="mr-2 h-4 w-4" />
-            {t("notifications.markAllRead")}
-          </Button>
-          {onClearHistory ? (
-            <Button size="sm" variant="outline" onClick={handleClearClick} disabled={isMutating || history.length === 0}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              {isConfirmingClear ? t("notifications.clearHistoryConfirm") : t("notifications.clearHistory")}
-            </Button>
-          ) : null}
-          {onOpenSettings ? (
-            <Button size="sm" variant="outline" onClick={onOpenSettings}>
-              {t("notifications.openInbox")}
-            </Button>
-          ) : null}
-        </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {hasUnread ? (
+                <Button size="sm" variant="secondary" onClick={onMarkAllRead} disabled={isMutating}>
+                  <CheckCheck className="mr-2 h-4 w-4" />
+                  {t("notifications.markAllRead")}
+                </Button>
+              ) : null}
+              {onClearHistory ? (
+                <Button size="sm" variant="outline" onClick={handleClearClick} disabled={isMutating}>
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  {isConfirmingClear ? t("notifications.clearHistoryConfirm") : t("notifications.clearHistory")}
+                </Button>
+              ) : null}
+              {onOpenSettings ? (
+                <Button size="sm" variant="outline" onClick={onOpenSettings}>
+                  {t("notifications.openInbox")}
+                </Button>
+              ) : null}
+            </div>
+          </>
+        ) : null}
       </div>
 
       <ScrollArea className={embedded ? "h-[calc(100vh-16rem)]" : "max-h-[26rem]"}>
         <div className="space-y-4 px-4 py-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{t("notifications.latest")}</span>
-            {summary?.latest_event_at ? (
-              <span className="inline-flex items-center gap-1">
-                <Clock3 className="h-3.5 w-3.5" />
-                {t("notifications.updatedRecently")}
-              </span>
-            ) : null}
-          </div>
+          {hasHistory ? (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>{t("notifications.latest")}</span>
+              {summary?.latest_event_at ? (
+                <span className="inline-flex items-center gap-1">
+                  <Clock3 className="h-3.5 w-3.5" />
+                  {t("notifications.updatedRecently")}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           {isLoading ? (
             <div className="space-y-3">
@@ -267,10 +276,16 @@ export function NotificationCenterContent({
                 </div>
               ))}
             </div>
-          ) : history.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
-              <AlertTriangle className="mx-auto mb-3 h-6 w-6" />
-              {t("notifications.noRecentEvents")}
+          ) : !hasHistory ? (
+            <div className="rounded-xl border border-dashed px-4 py-6 text-center">
+              <BellRing className="mx-auto h-7 w-7 text-muted-foreground" />
+              <p className="mt-3 text-sm font-medium">{t("notifications.emptyTitle")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t("notifications.emptyDescription")}</p>
+              {onOpenSettings ? (
+                <Button className="mt-4" size="sm" variant="outline" onClick={onOpenSettings}>
+                  {t("notifications.openInbox")}
+                </Button>
+              ) : null}
             </div>
           ) : (
             <NotificationEventList history={history} />

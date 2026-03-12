@@ -190,7 +190,7 @@ export function NotificationBell() {
 
   const handleOpenSettings = React.useCallback(() => {
     setOpen(false)
-    router.push("/dashboard#notification-history")
+    router.push("/settings#notification-control-center")
   }, [router])
 
   if (isDesktop) {
