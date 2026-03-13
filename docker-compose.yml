@@ -135,6 +135,41 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Telegram Bot
+  telegram_bot:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      sh -c "
+        if [ -z \"\$TELEGRAM_BOT_TOKEN\" ]; then
+          echo 'ERROR: TELEGRAM_BOT_TOKEN not set. Telegram Bot will not start.'
+          echo 'Set TELEGRAM_BOT_TOKEN environment variable to enable Telegram Bot.'
+          exit 1
+        fi
+        python run_telegram_bot.py
+      "
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-igdebablo}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - JWT_SECRET=${JWT_SECRET:-dev-secret-key-change-in-production}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    profiles:
+      - with-telegram-bot
+
   # Frontend (публичный через домен app.* в Coolify)
   frontend:
     build:

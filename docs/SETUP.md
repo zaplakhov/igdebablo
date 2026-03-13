@@ -51,6 +51,7 @@ cp backend/.env.example backend/.env
 - `JWT_SECRET`
 - `CORS_ORIGINS`
 - `ENCRYPTION_KEY`, если используется шифрование WB-токенов в текущем окружении
+- `TELEGRAM_BOT_TOKEN` — токен Telegram бота (опционально, для привязки аккаунта через Telegram)
 
 ## Локальный запуск через скрипты
 
@@ -71,8 +72,9 @@ make start
 1. Проверяет здоровье критичных сервисов
 2. Проверяет PostgreSQL и Redis
 3. Перезапускает зависшие backend/frontend процессы, если они найдены
-4. Запускает backend, Celery Worker, Celery Beat и frontend
+4. Запускает backend, Celery Worker, Celery Beat, Telegram Bot (если задан токен) и frontend
 5. Выполняет финальный health-check
+6. Telegram Bot запускается в фоне если задан `TELEGRAM_BOT_TOKEN`
 
 ### Проверка состояния
 
@@ -159,6 +161,11 @@ npm run dev
 - Celery Worker: `/tmp/celery_worker.log`
 - Celery Beat: `/tmp/celery_beat.log`
 - Frontend: `/tmp/frontend.log`
+- **Telegram Bot:** `tail -f /tmp/telegram_bot.log`
+  - Бот запускается автоматически только если переменная окружения `TELEGRAM_BOT_TOKEN` задана
+  - Если токен не задан, бот пропускается с сообщением "Telegram Bot пропущен (TELEGRAM_BOT_TOKEN не задан)"
+  - Использует polling для получения сообщений от Telegram
+  - PID процесса сохраняется в `/tmp/telegram_bot.pid` для корректной остановки
 
 ## Health-check и тесты
 
@@ -188,6 +195,20 @@ cd backend && python -m pytest tests/unit -v
 `docker-compose.yml` в текущей версии больше подходит для containerized/deployment-сценариев. Для локальной ежедневной разработки поддерживаемый путь — запуск через `make start` и локальные сервисы.
 
 Если нужен Docker-стек, см. `DOCKER.md`.
+
+### Запуск Telegram Bot в Docker
+
+Telegram Bot запускается через Docker Compose с профилем:
+
+```bash
+# Запуск всех сервисов включая Telegram Bot
+docker-compose --profile with-telegram-bot up -d
+
+# Запуск только Telegram Bot (другие сервисы уже работают)
+docker-compose --profile with-telegram-bot up -d telegram_bot
+```
+
+**Важно:** Сервис `telegram_bot` проверяет наличие переменной окружения `TELEGRAM_BOT_TOKEN`. Если токен не задан, контейнер завершится с ошибкой. Убедитесь, что токен задан в `.env` файле или передан как переменная окружения перед запуском.
 
 ## Частые проблемы
 
