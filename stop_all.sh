@@ -11,6 +11,23 @@ GREEN='\033[92m'
 YELLOW='\033[93m'
 NC='\033[0m'
 
+# Остановка Telegram Bot
+echo "📋 Остановка Telegram Bot..."
+if [ -f /tmp/telegram_bot.pid ]; then
+    TELEGRAM_BOT_PID=$(cat /tmp/telegram_bot.pid)
+    if ps -p $TELEGRAM_BOT_PID > /dev/null 2>&1; then
+        echo "🛑 Остановка Telegram Bot (PID: $TELEGRAM_BOT_PID)..."
+        kill $TELEGRAM_BOT_PID
+        rm /tmp/telegram_bot.pid
+        echo -e "${GREEN}✅ Telegram Bot остановлен${NC}"
+    else
+        echo -e "${YELLOW}⚠️  Telegram Bot: процесс с PID $TELEGRAM_BOT_PID не запущен${NC}"
+        rm /tmp/telegram_bot.pid
+    fi
+else
+    echo -e "${YELLOW}⚠️  Telegram Bot: PID файл не найден (уже остановлен?)${NC}"
+fi
+
 # Остановка Backend
 echo "📋 Остановка Backend..."
 if pgrep -f "python.*run.py" > /dev/null; then

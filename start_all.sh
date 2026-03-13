@@ -192,9 +192,40 @@ else
     echo "Логи: /tmp/celery_beat.log"
 fi
 
-# Шаг 7: Запуск Frontend
+# Шаг 7: Telegram Bot
 echo ""
-echo "📋 Шаг 7: Запуск Frontend..."
+echo "📋 Шаг 7: Запуск Telegram Bot..."
+if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+    if ! pgrep -f "run_telegram_bot.py" > /dev/null; then
+        echo "Запуск Telegram Bot..."
+        cd backend
+        activate_backend_venv
+
+        nohup python run_telegram_bot.py > /tmp/telegram_bot.log 2>&1 &
+        TELEGRAM_BOT_PID=$!
+        echo $TELEGRAM_BOT_PID > /tmp/telegram_bot.pid
+        echo "Telegram Bot запущен (PID: $TELEGRAM_BOT_PID)"
+        echo "Логи: /tmp/telegram_bot.log"
+
+        cd "$PROJECT_ROOT"
+        sleep 2
+    else
+        echo -e "${YELLOW}⚠️  Telegram Bot уже запущен${NC}"
+    fi
+
+    if pgrep -f "run_telegram_bot.py" > /dev/null; then
+        echo -e "${GREEN}✅ Telegram Bot работает${NC}"
+    else
+        echo -e "${RED}❌ Не удалось запустить Telegram Bot${NC}"
+        echo "Логи: /tmp/telegram_bot.log"
+    fi
+else
+    echo -e "${YELLOW}⚠️  Telegram Bot пропущен (TELEGRAM_BOT_TOKEN не задан)${NC}"
+fi
+
+# Шаг 8: Запуск Frontend
+echo ""
+echo "📋 Шаг 8: Запуск Frontend..."
 if ! check_http "http://localhost:9002"; then
     echo "Запуск Frontend..."
 
@@ -242,6 +273,7 @@ if [ $? -eq 0 ]; then
     echo "  - Backend:       /tmp/backend.log"
     echo "  - Celery Worker: /tmp/celery_worker.log"
     echo "  - Celery Beat:   /tmp/celery_beat.log"
+    echo "  - Telegram Bot:  /tmp/telegram_bot.log"
     echo ""
     echo "Для остановки сервисов:"
     echo "  ./stop_all.sh"
@@ -252,5 +284,6 @@ else
     echo "  - Backend:       /tmp/backend.log"
     echo "  - Celery Worker: /tmp/celery_worker.log"
     echo "  - Celery Beat:   /tmp/celery_beat.log"
+    echo "  - Telegram Bot:  /tmp/telegram_bot.log"
     exit 1
 fi
