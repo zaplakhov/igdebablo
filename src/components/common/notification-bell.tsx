@@ -9,7 +9,6 @@ import {
   NotificationCenterSheet,
 } from "@/components/common/notification-center-sheet"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useLanguage } from "@/contexts/LanguageContext"
 import { api } from "@/lib/api"
 import type {
@@ -100,6 +99,7 @@ export function NotificationBell() {
   const [history, setHistory] = React.useState<NotificationLogResponse[]>([])
   const [summary, setSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
   const isLoadingRef = React.useRef(false)
+  const desktopBellRef = React.useRef<HTMLDivElement | null>(null)
 
   const loadNotifications = React.useCallback(async (options?: { force?: boolean }) => {
     if (!options?.force && Date.now() < getNotificationBackoffUntil()) {
@@ -163,6 +163,32 @@ export function NotificationBell() {
     }
   }, [loadNotifications])
 
+  React.useEffect(() => {
+    if (!open || !isDesktop) {
+      return undefined
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!desktopBellRef.current?.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false)
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown)
+    document.addEventListener("keydown", handleEscape)
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown)
+      document.removeEventListener("keydown", handleEscape)
+    }
+  }, [isDesktop, open])
+
   const handleMarkAllRead = React.useCallback(async () => {
     setIsMutating(true)
 
@@ -210,19 +236,10 @@ export function NotificationBell() {
 
   if (isDesktop) {
     return (
-      <Popover
-        open={open}
-        onOpenChange={(nextOpen) => {
-          setOpen(nextOpen)
-          if (nextOpen) {
-            void loadNotifications({ force: true })
-          }
-        }}
-      >
-        <PopoverTrigger asChild>
+      <div ref={desktopBellRef} className="relative">
           <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={handleToggleDesktopPopover} />
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-[380px] p-0">
+        {open ? (
+          <div className="absolute right-0 top-full z-[80] mt-2 w-[380px] overflow-hidden rounded-md border bg-popover p-0 text-popover-foreground shadow-md">
           <NotificationCenterContent
             history={history}
             summary={summary}
@@ -233,8 +250,9 @@ export function NotificationBell() {
             onClearHistory={handleClearHistory}
             onOpenSettings={handleOpenSettings}
           />
-        </PopoverContent>
-      </Popover>
+          </div>
+        ) : null}
+      </div>
     )
   }
 
