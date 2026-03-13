@@ -69,12 +69,52 @@ docker-compose logs -f backend
 docker-compose exec backend alembic upgrade head
 ```
 
-4. **Создание администратора:**
-```bash
-docker-compose exec backend python create_admin.py
-```
+  4. **Создание администратора:**
+  ```bash
+  docker-compose exec backend python create_admin.py
+  ```
 
-### Настройка Nginx (Reverse Proxy)
+  ### Telegram Bot
+
+  Telegram бот запускается автоматически как часть стека, если задана переменная `TELEGRAM_BOT_TOKEN`.
+
+  #### Переменные окружения
+
+  - `TELEGRAM_BOT_TOKEN` — токен от BotFather (обязательно для работы бота)
+  - `TELEGRAM_WEBHOOK_SECRET` — секрет для webhook (опционально)
+  - `TELEGRAM_BOT_USERNAME` — имя бота (по умолчанию: `@igdebablo_bot`)
+
+  #### Проверка работы
+
+  После деплоя проверьте:
+
+  ```bash
+  # Проверка статуса сервиса
+  docker-compose ps | grep telegram_bot
+
+  # Проверка логов
+  docker-compose logs telegram_bot --tail 50
+  ```
+
+  Бот должен быть в статусе `Up` и в логах должно быть:
+
+  ```
+  Telegram бот запущен и ожидает сообщения
+  ```
+
+  Если бот не запускается, проверьте:
+  1. Задана ли переменная `TELEGRAM_BOT_TOKEN` в `.env`
+  2. Нет ли ошибок в логах: `docker-compose logs telegram_bot --tail 100`
+
+  #### Использование бота
+
+  1. Получите токен у @BotFather
+  2. Добавьте `TELEGRAM_BOT_TOKEN` в `.env`
+  3. Перезапустите стек: `docker-compose up -d telegram_bot`
+  4. Сгенерируйте код привязки через API
+  5. Отправьте код боту `@igdebablo_bot`
+
+  ### Настройка Nginx (Reverse Proxy)
 
 Пример конфигурации Nginx:
 
