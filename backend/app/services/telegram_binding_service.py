@@ -2,15 +2,20 @@
 Сервис для работы с Telegram
 """
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 from fastapi import HTTPException, status
 from datetime import datetime, timedelta, timezone
 import secrets
+import logging
 from typing import Any, cast
 
 from app.models.user import User
 from app.models.telegram_binding import TelegramBindingCode
 from app.config import settings
 from app.services.notification_service import NotificationService
+
+
+logger = logging.getLogger(__name__)
 
 
 class TelegramService:
@@ -121,9 +126,19 @@ class TelegramService:
             )
 
         user.telegram_id = telegram_id
-        NotificationService.ensure_user_settings(db, cast(int, user.id))
         db.delete(binding_code)  # Удаляем использованный код
         db.commit()
+
+        try:
+            NotificationService.ensure_user_settings(db, cast(int, user.id))
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.warning(
+                "Telegram привязан, но notification settings не инициализированы для user_id=%s: %s",
+                cast(int, user.id),
+                exc,
+            )
+
         db.refresh(user)
 
         return {

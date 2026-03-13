@@ -27,6 +27,10 @@ source "$VENV_DIR/bin/activate"
 echo "📦 Проверка зависимостей..."
 pip install -q -r requirements.txt
 
+# Применение миграций
+echo "🗄️  Применение миграций..."
+alembic upgrade head
+
 # Запуск backend
 echo "🎯 Запуск FastAPI сервера..."
 echo "Backend будет доступен на http://localhost:8000"

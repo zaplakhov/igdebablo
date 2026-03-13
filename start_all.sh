@@ -121,6 +121,8 @@ if ! check_http "http://localhost:8000/health"; then
     activate_backend_venv
 
     pip install -q -r requirements.txt
+    echo "Применение миграций Backend..."
+    alembic upgrade head
 
     nohup python run.py > /tmp/backend.log 2>&1 &
     BACKEND_PID=$!

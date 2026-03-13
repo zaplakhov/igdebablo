@@ -330,8 +330,8 @@ export default function SettingsPage() {
 
     return window.location.hash || null
   })
-  const isTelegramConnected = notificationSettings?.channel.telegram_connected ?? false
-  const telegramTarget = notificationSettings?.channel.telegram_target ?? null
+  const isTelegramConnected = notificationSettings?.channel.telegram_connected ?? Boolean(user?.telegram_id)
+  const telegramTarget = notificationSettings?.channel.telegram_target ?? user?.telegram_id ?? null
   const isNotificationRequestInFlightRef = React.useRef(false)
   const notificationRetryTimeoutRef = React.useRef<number | null>(null)
 
@@ -437,22 +437,22 @@ export default function SettingsPage() {
     setIsLoadingNotifications(true)
 
     try {
-      const [settings, summary, history] = await Promise.all([
+      const [settingsResult, summaryResult, historyResult] = await Promise.allSettled([
         api.notifications.getSettings(),
         api.notifications.getUnreadSummary(),
         api.notifications.getHistory(8),
       ])
 
-      setNotificationBackoffUntil(0)
-      setNotificationSettings(settings)
-      setNotificationSummary(summary)
-      setNotificationHistory(history)
-    } catch (error: any) {
-      setNotificationBackoffUntil(Date.now() + NOTIFICATION_BACKOFF_MS)
-      setNotificationSettings(null)
-      setNotificationSummary(null)
-      setNotificationHistory([])
-      if (options?.showErrorToast) {
+      const hadFailure = [settingsResult, summaryResult, historyResult].some((result) => result.status === 'rejected')
+
+      setNotificationBackoffUntil(hadFailure ? Date.now() + NOTIFICATION_BACKOFF_MS : 0)
+      setNotificationSettings(settingsResult.status === 'fulfilled' ? settingsResult.value : null)
+      setNotificationSummary(summaryResult.status === 'fulfilled' ? summaryResult.value : null)
+      setNotificationHistory(historyResult.status === 'fulfilled' ? historyResult.value : [])
+
+      if (hadFailure && options?.showErrorToast) {
+        const firstError = [settingsResult, summaryResult, historyResult].find((result) => result.status === 'rejected')
+        const error = firstError?.status === 'rejected' ? firstError.reason : null
         toast({
           title: t('common.error'),
           description: error.message || t('notifications.loadError'),
@@ -1196,9 +1196,9 @@ export default function SettingsPage() {
                       <p className="mt-1 text-xs text-muted-foreground">{t('notifications.channelDescription')}</p>
                     </div>
                     <Switch
-                      checked={notificationSettings?.is_active ?? false}
+                      checked={notificationSettings?.is_active ?? isTelegramConnected}
                       onCheckedChange={(checked) => setNotificationSettings((current) => current ? { ...current, is_active: checked } : current)}
-                      disabled={isLoadingNotifications}
+                      disabled={isLoadingNotifications || !notificationSettings}
                     />
                   </div>
                   <div className="mt-4 rounded-xl border px-3 py-3">

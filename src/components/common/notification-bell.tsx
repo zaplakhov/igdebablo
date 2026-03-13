@@ -193,6 +193,21 @@ export function NotificationBell() {
     router.push("/settings#notification-control-center")
   }, [router])
 
+  const handleToggleDesktopPopover = React.useCallback(() => {
+    setOpen((currentOpen) => {
+      const nextOpen = !currentOpen
+      if (nextOpen) {
+        void loadNotifications({ force: true })
+      }
+      return nextOpen
+    })
+  }, [loadNotifications])
+
+  const handleOpenMobileSheet = React.useCallback(() => {
+    setOpen(true)
+    void loadNotifications({ force: true })
+  }, [loadNotifications])
+
   if (isDesktop) {
     return (
       <Popover
@@ -205,7 +220,7 @@ export function NotificationBell() {
         }}
       >
         <PopoverTrigger asChild>
-          <BellButton unreadTotal={summary?.unread_total ?? 0} />
+          <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={handleToggleDesktopPopover} />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-[380px] p-0">
           <NotificationCenterContent
@@ -225,7 +240,7 @@ export function NotificationBell() {
 
   return (
     <>
-      <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={() => setOpen(true)} />
+      <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={handleOpenMobileSheet} />
        <NotificationCenterSheet
          open={open}
          onOpenChange={setOpen}
