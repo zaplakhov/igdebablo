@@ -399,12 +399,13 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
             return
 
         # Получаем distributed lock
-        lock_key = f"full_history:{wb_account_id}:{start_date}:{end_date}"
+        # Сериализуем все sync-задачи одного аккаунта, чтобы не создавать burst запросов к WB.
+        lock_key = f"wb_sync:{wb_account_id}"
         if lock:
             try:
                 lock_token = lock.acquire(
                     lock_key=lock_key,
-                    ttl=3600,  # 1 час
+                    ttl=86400,  # Полная синхронизация может идти долго
                     timeout=60,  # Ждем до 1 минуты
                     retry_delay=1
                 )

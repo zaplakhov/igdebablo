@@ -65,6 +65,19 @@ def retry_request(max_retries: int = 10, initial_delay: int = 1):
         def wrapper(*args, **kwargs):
             delay = initial_delay
             last_exception = None
+
+            def get_wait_time(response, attempt: int) -> int:
+                """Подбирает паузу по заголовкам WB rate limit."""
+                for header_name in ("X-Ratelimit-Retry", "Retry-After", "X-Ratelimit-Reset"):
+                    raw_value = response.headers.get(header_name) if response else None
+                    if not raw_value:
+                        continue
+                    try:
+                        return max(int(float(raw_value)), 1)
+                    except (TypeError, ValueError):
+                        continue
+
+                return max(delay * (2 ** attempt), 1)
             
             for attempt in range(max_retries):
                 try:
@@ -73,7 +86,13 @@ def retry_request(max_retries: int = 10, initial_delay: int = 1):
                     if e.response.status_code == 429:
                         # Rate limit exceeded - ждем с экспоненциальной задержкой
                         if attempt < max_retries - 1:
-                            wait_time = delay * (2 ** attempt)  # Экспоненциальная задержка
+                            wait_time = get_wait_time(e.response, attempt)
+                            logger.warning(
+                                "[WB API] 429 Too Many Requests. Ожидание %s сек. перед повтором (%s/%s)",
+                                wait_time,
+                                attempt + 1,
+                                max_retries,
+                            )
                             time.sleep(wait_time)
                             last_exception = e
                             continue
@@ -99,6 +118,7 @@ class WBStatsClient:
 
     BASE_URL = "https://statistics-api.wildberries.ru"
     BASE_URL_SANDBOX = "https://statistics-api-sandbox.wildberries.ru"
+    DEFAULT_INTERVAL_SECONDS = 2
 
     def __init__(self, api_key: str):
         """
@@ -115,6 +135,52 @@ class WBStatsClient:
         self.session = requests.Session()
         self.session.headers.update({"Authorization": api_key})
         self.session.verify = certifi.where()  # Используем сертификаты доверенного CA bundle
+        self.next_allowed_at = 0.0
+
+    @staticmethod
+    def _extract_wait_seconds(response) -> int | None:
+        """Извлекает задержку из заголовков rate limit WB."""
+        if not response:
+            return None
+
+        for header_name in ("X-Ratelimit-Retry", "Retry-After", "X-Ratelimit-Reset"):
+            raw_value = response.headers.get(header_name)
+            if not raw_value:
+                continue
+            try:
+                return max(int(float(raw_value)), 1)
+            except (TypeError, ValueError):
+                continue
+
+        return None
+
+    def _wait_for_rate_limit_slot(self) -> None:
+        """Соблюдает паузу между запросами, если WB попросил подождать."""
+        now = time.time()
+        wait_seconds = self.next_allowed_at - now
+        if wait_seconds > 0:
+            logger.info("[WB API] Ожидание %.2f сек. перед следующим запросом", wait_seconds)
+            time.sleep(wait_seconds)
+
+    def _remember_rate_limit(self, response) -> None:
+        """Запоминает, когда можно делать следующий запрос."""
+        wait_seconds = self._extract_wait_seconds(response)
+        now = time.time()
+
+        if response.status_code == 429 and wait_seconds:
+            self.next_allowed_at = max(self.next_allowed_at, now + wait_seconds)
+            return
+
+        remaining = response.headers.get("X-Ratelimit-Remaining")
+        if remaining is not None:
+            try:
+                if int(remaining) <= 0 and wait_seconds:
+                    self.next_allowed_at = max(self.next_allowed_at, now + wait_seconds)
+                    return
+            except (TypeError, ValueError):
+                pass
+
+        self.next_allowed_at = max(self.next_allowed_at, now + self.DEFAULT_INTERVAL_SECONDS)
 
     @retry_request(max_retries=10, initial_delay=1)
     def get_sales_report(
@@ -152,7 +218,9 @@ class WBStatsClient:
         logger.info(f"[WB API] Base URL: {self.base_url}")
         logger.info(f"[WB API] Токен (первые 10 символов): {self.api_key[:10]}...")
 
+        self._wait_for_rate_limit_slot()
         response = self.session.get(endpoint, params=params, timeout=30)
+        self._remember_rate_limit(response)
 
         logger.info(f"[WB API] Статус код: {response.status_code}")
         logger.info(f"[WB API] Размер ответа: {len(response.content)} байт")
@@ -211,7 +279,9 @@ class WBStatsClient:
             "dateTo": date_to,
         }
         
+        self._wait_for_rate_limit_slot()
         response = self.session.get(endpoint, params=params, timeout=30)
+        self._remember_rate_limit(response)
         
         if response.status_code == 429:
             raise requests.exceptions.HTTPError("429 Too Many Requests", response=response)
@@ -246,4 +316,3 @@ class WBStatsClient:
     def __exit__(self, exc_type, exc_val, exc_tb):
         """Контекстный менеджер - выход"""
         self.close()
-

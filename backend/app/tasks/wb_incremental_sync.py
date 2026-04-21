@@ -76,12 +76,15 @@ def sync_wb_incremental_for_all_accounts():
         logger.info(f"[sync_wb_incremental_for_all_accounts] Найдено {len(accounts)} активных аккаунтов")
 
         # Запускаем инкрементное обновление для каждого аккаунта
-        for account in accounts:
+        for index, account in enumerate(accounts):
             logger.info(f"[sync_wb_incremental_for_all_accounts] Запуск обновления для аккаунта {account.id}")
-            sync_wb_incremental.delay(
-                task_id=0,  # task_id не используется для автоматического обновления
-                wb_account_id=account.id,
-                date_from=None  # Автоматическое определение даты
+            sync_wb_incremental.apply_async(
+                kwargs={
+                    "task_id": 0,  # task_id не используется для автоматического обновления
+                    "wb_account_id": account.id,
+                    "date_from": None,  # Автоматическое определение даты
+                },
+                countdown=index * 15,
             )
 
         logger.info(f"[sync_wb_incremental_for_all_accounts] Запущено обновление для {len(accounts)} аккаунтов")
@@ -107,11 +110,14 @@ def check_corrections_for_all_accounts(days_back: int = 7):
         logger.info(f"[check_corrections_for_all_accounts] Найдено {len(accounts)} активных аккаунтов")
 
         # Запускаем проверку для каждого аккаунта
-        for account in accounts:
+        for index, account in enumerate(accounts):
             logger.info(f"[check_corrections_for_all_accounts] Запуск проверки для аккаунта {account.id}")
-            sync_wb_check_corrections.delay(
-                wb_account_id=account.id,
-                days_back=days_back
+            sync_wb_check_corrections.apply_async(
+                kwargs={
+                    "wb_account_id": account.id,
+                    "days_back": days_back,
+                },
+                countdown=index * 15,
             )
 
         logger.info(f"[check_corrections_for_all_accounts] Запущена проверка для {len(accounts)} аккаунтов")
@@ -192,12 +198,13 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             return
 
         # Получаем distributed lock
-        lock_key = f"incremental:{wb_account_id}:{date_from}:{date_to}"
+        # Не допускаем параллельных sync-задач одного аккаунта.
+        lock_key = f"wb_sync:{wb_account_id}"
         if lock:
             try:
                 lock_token = lock.acquire(
                     lock_key=lock_key,
-                    ttl=1800,  # 30 минут
+                    ttl=7200,
                     timeout=30,  # Ждем до 30 секунд
                     retry_delay=1
                 )

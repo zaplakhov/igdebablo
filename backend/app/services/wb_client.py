@@ -7,6 +7,8 @@ import certifi
 import warnings
 import base64
 import json
+import asyncio
+import time
 from typing import List, Dict, Optional
 from datetime import datetime, date
 from app.config import settings
@@ -69,6 +71,10 @@ class WildberriesClient:
     COMMON_API_URL = "https://common-api.wildberries.ru"
     # URL для рекламного API
     ADV_API_URL = "https://advert-api.wildberries.ru"
+    DEFAULT_SCOPE_INTERVALS = {
+        "stats": 2.0,
+        "adv": 2.0,
+    }
 
     def __init__(self, api_key: str):
         """
@@ -106,6 +112,63 @@ class WildberriesClient:
             follow_redirects=True,
             verify=tls_context,
         )
+        self._next_allowed_at = {
+            "stats": 0.0,
+            "adv": 0.0,
+        }
+
+    @staticmethod
+    def _extract_rate_limit_wait(response: httpx.Response) -> Optional[float]:
+        for header_name in ("X-Ratelimit-Retry", "Retry-After", "X-Ratelimit-Reset"):
+            raw_value = response.headers.get(header_name)
+            if not raw_value:
+                continue
+            try:
+                return max(float(raw_value), 1.0)
+            except (TypeError, ValueError):
+                continue
+
+        return None
+
+    async def _wait_for_rate_limit_slot(self, scope: str) -> None:
+        wait_seconds = self._next_allowed_at.get(scope, 0.0) - time.time()
+        if wait_seconds > 0:
+            await asyncio.sleep(wait_seconds)
+
+    def _remember_rate_limit(self, scope: str, response: httpx.Response) -> None:
+        now = time.time()
+        wait_seconds = self._extract_rate_limit_wait(response)
+
+        if response.status_code == 429 and wait_seconds:
+            self._next_allowed_at[scope] = max(self._next_allowed_at.get(scope, 0.0), now + wait_seconds)
+            return
+
+        remaining = response.headers.get("X-Ratelimit-Remaining")
+        if remaining is not None:
+            try:
+                if int(remaining) <= 0 and wait_seconds:
+                    self._next_allowed_at[scope] = max(self._next_allowed_at.get(scope, 0.0), now + wait_seconds)
+                    return
+            except (TypeError, ValueError):
+                pass
+
+        self._next_allowed_at[scope] = max(
+            self._next_allowed_at.get(scope, 0.0),
+            now + self.DEFAULT_SCOPE_INTERVALS.get(scope, 1.0),
+        )
+
+    async def _request_with_rate_limit(
+        self,
+        session: httpx.AsyncClient,
+        scope: str,
+        method: str,
+        endpoint: str,
+        **kwargs,
+    ) -> httpx.Response:
+        await self._wait_for_rate_limit_slot(scope)
+        response = await session.request(method, endpoint, **kwargs)
+        self._remember_rate_limit(scope, response)
+        return response
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
     async def _make_request(self, method: str, endpoint: str, **kwargs) -> Dict:
@@ -120,7 +183,7 @@ class WildberriesClient:
         Returns:
             Ответ от API в виде словаря
         """
-        response = await self.session.request(method, endpoint, **kwargs)
+        response = await self._request_with_rate_limit(self.session, "stats", method, endpoint, **kwargs)
         if response.status_code == 404:
             # Детальная информация об ошибке 404
             error_text = response.text
@@ -162,7 +225,7 @@ class WildberriesClient:
                     "limit": 1,
                     "rrdid": 0,
                 }
-                response = await self.session.request("GET", endpoint, params=params)
+                response = await self._request_with_rate_limit(self.session, "stats", "GET", endpoint, params=params)
                 # Если получили ответ (даже пустой), токен валиден
                 if response.status_code in (200, 404):
                     # 404 может означать что данных нет, но токен валиден
@@ -752,7 +815,7 @@ class WildberriesClient:
         # Пробуем API v5
         if params_v5:
             try:
-                response = await self.session.request("GET", endpoint_v5, params=params_v5)
+                response = await self._request_with_rate_limit(self.session, "stats", "GET", endpoint_v5, params=params_v5)
                 if response.status_code == 200:
                     data = response.json()
                     logger.info(f"WB API v5: Успешно получены данные, тип ответа: {type(data)}")
@@ -837,7 +900,7 @@ class WildberriesClient:
         # Для тестовых токенов делаем запрос напрямую к sandbox API
         if self.is_test:
             try:
-                response = await self.session.request("GET", endpoint_v1, params=params_v1)
+                response = await self._request_with_rate_limit(self.session, "stats", "GET", endpoint_v1, params=params_v1)
                 response.raise_for_status()
                 return response.json()
             except httpx.HTTPStatusError as e:
@@ -876,7 +939,7 @@ class WildberriesClient:
             Словарь с данными баланса: {"balance": float, "net": float}
         """
         try:
-            response = await self.adv_session.get("/adv/v1/balance")
+            response = await self._request_with_rate_limit(self.adv_session, "adv", "GET", "/adv/v1/balance")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as e:
@@ -916,7 +979,10 @@ class WildberriesClient:
                 "type": "4,5,6,7,8,9"  # Различные типы кампаний (Поиск, Карточка, Каталог, Авто и т.д.)
             }
             
-            response = await self.adv_session.post(
+            response = await self._request_with_rate_limit(
+                self.adv_session,
+                "adv",
+                "POST",
                 "/adv/v1/promotion/adverts",
                 params=params
             )
@@ -925,11 +991,7 @@ class WildberriesClient:
                 data = response.json()
                 logger.info(f"Adv API: Получено {len(data) if isinstance(data, list) else 'N/A'} кампаний")
                 return data if isinstance(data, list) else []
-            elif response.status_code == 429:
-                # Rate limit - пробрасываем исключение для обработки на верхнем уровне
-                raise Exception(f"429 Too Many Requests: {response.text[:200]}")
-            else:
-                response.raise_for_status()
+            response.raise_for_status()
                 
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 401:
@@ -938,8 +1000,7 @@ class WildberriesClient:
                     detail="Токен не имеет доступа к Adv API"
                 )
             elif e.response.status_code == 429:
-                # Rate limit - пробрасываем исключение для обработки на верхнем уровне
-                raise Exception(f"429 Too Many Requests: {e.response.text[:200]}")
+                raise
             logger.error(f"Adv API: Ошибка при получении списка кампаний: {e.response.status_code} - {e.response.text[:200]}")
             return []
         except Exception as e:
@@ -995,16 +1056,15 @@ class WildberriesClient:
                 if i > 0:
                     await asyncio.sleep(1)
                 
-                response = await self.adv_session.post(
+                response = await self._request_with_rate_limit(
+                    self.adv_session,
+                    "adv",
+                    "POST",
                     "/adv/v2/fullstats",
                     json=payload,
                     headers={"Content-Type": "application/json"}
                 )
-                
-                if response.status_code == 429:
-                    # Rate limit - пробрасываем исключение для обработки на верхнем уровне
-                    raise Exception(f"429 Too Many Requests: {response.text[:200]}")
-                
+
                 response.raise_for_status()
                 
                 data = response.json()
@@ -1021,8 +1081,7 @@ class WildberriesClient:
                         detail="Токен не имеет доступа к Adv API"
                     )
                 elif e.response.status_code == 429:
-                    # Rate limit - пробрасываем исключение для обработки на верхнем уровне
-                    raise Exception(f"429 Too Many Requests: {e.response.text[:200]}")
+                    raise
                 elif e.response.status_code == 400:
                     # Ошибка 400 может означать, что для кампаний нет данных за указанный период
                     error_text = e.response.text[:200] if e.response.text else ""

@@ -78,12 +78,13 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             return
 
         # Получаем distributed lock
-        lock_key = f"period:{wb_account_id}:{date_from}:{date_to}"
+        # Не допускаем параллельные sync-задачи одного аккаунта.
+        lock_key = f"wb_sync:{wb_account_id}"
         if lock:
             try:
                 lock_token = lock.acquire(
                     lock_key=lock_key,
-                    ttl=1800,  # 30 минут
+                    ttl=7200,
                     timeout=30,
                     retry_delay=1
                 )
