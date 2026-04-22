@@ -48,7 +48,7 @@
     "firebase": "^11.9.1",
     "genkit": "^1.20.0",
     "lucide-react": "^0.475.0",
-    "next": "^15.5.12",
+    "next": "^15.5.15",
     "next-themes": "^0.4.0",
     "patch-package": "^8.0.0",
     "react": "^19.2.1",
@@ -77,6 +77,14 @@
   },
   "overrides": {
     "glob": "^10.5.0",
-    "minimatch": "^9.0.7"
+    "minimatch": "^9.0.7",
+    "handlebars": "^4.7.9",
+    "node-forge": "^1.4.0",
+    "fast-xml-parser": "^5.5.7",
+    "lodash": "^4.17.24",
+    "protobufjs": "^7.5.5",
+    "path-to-regexp": "^8.4.0",
+    "picomatch": "^4.0.4",
+    "flatted": "^3.4.2"
   }
 }

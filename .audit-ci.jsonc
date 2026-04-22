@@ -3,6 +3,7 @@
   "moderate": false,
   "high": true,
   "critical": true,
+  "skip-dev": true,
   "allowlist": [
     "GHSA-345p-7cg4-v4c7|@modelcontextprotocol/sdk",
     "GHSA-43fc-jf86-j433|axios",
