@@ -11,9 +11,16 @@ from app.database import SessionLocal
 from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
+from app.models.sync_task import SyncTask
 from app.services.wb_service import WBService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
+from app.tasks.wb_incremental_sync import (
+    DEFAULT_COOLDOWN_SECONDS,
+    _get_seller_cooldown_seconds,
+    _mark_task_pending_with_cooldown,
+    _set_seller_cooldown_seconds,
+)
 from app.utils.cache import get_cache_client
 from app.utils.timezone import app_now
 from decimal import Decimal
@@ -52,8 +59,28 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
     lock = get_distributed_lock()
     lock_token = None
     idempotency_record = None
+    wb_account = None
 
     try:
+        wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
+        if not wb_account:
+            logger.error(f"[sync_wb_period] Аккаунт не найден: {wb_account_id}")
+            return
+
+        seller_cooldown_seconds = _get_seller_cooldown_seconds(wb_account)
+        if seller_cooldown_seconds:
+            logger.info(
+                "[sync_wb_period] Seller-level cooldown активен для account_id=%s: %s сек.",
+                wb_account_id,
+                seller_cooldown_seconds,
+            )
+            if task_id:
+                sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+                if sync_task:
+                    _mark_task_pending_with_cooldown(sync_task, seller_cooldown_seconds)
+                    db.commit()
+            return
+
         # Проверка идемпотентности
         task_type = "period"
         is_duplicate, existing_record = IdempotencyStore.check_duplicate_operation(
@@ -122,7 +149,6 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             logger.info(f"[sync_wb_period] Начало применения себестоимости к новым продажам за период {date_from} - {date_to}")
             
             # Получаем аккаунт для получения user_id
-            wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
             if wb_account:
                 # Получаем все себестоимости пользователя
                 cost_prices = db.query(CostPrice).filter(
@@ -190,6 +216,18 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
     except Exception as e:
         logger.error(f"[sync_wb_period] Ошибка при синхронизации: {e}", exc_info=True)
         db.rollback()
+
+        error_text = str(e)
+        if wb_account and ("429" in error_text or "Too Many Requests" in error_text):
+            retry_in_seconds = _set_seller_cooldown_seconds(wb_account, DEFAULT_COOLDOWN_SECONDS)
+        else:
+            retry_in_seconds = DEFAULT_COOLDOWN_SECONDS
+
+        if task_id and ("429" in error_text or "Too Many Requests" in error_text):
+            sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+            if sync_task:
+                _mark_task_pending_with_cooldown(sync_task, retry_in_seconds)
+                db.commit()
 
         # Обновляем запись идемпотентности при ошибке
         if idempotency_record:

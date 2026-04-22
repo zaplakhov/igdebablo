@@ -12,6 +12,7 @@ from app.database import SessionLocal
 from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
+from app.models.sync_task import SyncTask
 from app.services.wb_service import WBService
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.idempotency_store import IdempotencyStore
@@ -20,6 +21,60 @@ from app.utils.cache import get_cache_client
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
+
+SELLER_COOLDOWN_PREFIX = "wb_sync:seller_cooldown"
+DEFAULT_COOLDOWN_SECONDS = 300
+
+
+def _resolve_seller_cooldown_key(wb_account: WBAccount) -> str:
+    seller_marker = str(wb_account.seller_id).strip() if wb_account.seller_id else f"user:{wb_account.user_id}"
+    return f"{SELLER_COOLDOWN_PREFIX}:{seller_marker}"
+
+
+def _get_seller_cooldown_seconds(wb_account: WBAccount) -> int | None:
+    redis_client = get_cache_client()
+    if not redis_client:
+        return None
+    try:
+        ttl_value = redis_client.ttl(_resolve_seller_cooldown_key(wb_account))
+        ttl = int(ttl_value)
+        return ttl if ttl > 0 else None
+    except Exception as error:
+        logger.warning(
+            "[wb_sync_cooldown] Не удалось прочитать seller cooldown для account_id=%s: %s",
+            wb_account.id,
+            error,
+        )
+        return None
+
+
+def _set_seller_cooldown_seconds(wb_account: WBAccount, retry_in_seconds: int) -> int:
+    normalized_retry = max(int(retry_in_seconds), 1)
+    redis_client = get_cache_client()
+    if not redis_client:
+        return normalized_retry
+    try:
+        redis_client.setex(
+            _resolve_seller_cooldown_key(wb_account),
+            normalized_retry,
+            str(normalized_retry),
+        )
+    except Exception as error:
+        logger.warning(
+            "[wb_sync_cooldown] Не удалось установить seller cooldown для account_id=%s: %s",
+            wb_account.id,
+            error,
+        )
+    return normalized_retry
+
+
+def _mark_task_pending_with_cooldown(task: SyncTask, retry_in_seconds: int) -> None:
+    task.status = "pending"
+    task.message = (
+        "WB_COOLDOWN:"
+        f"{retry_in_seconds}:WB временно ограничил запросы. "
+        f"Следующая попытка через {retry_in_seconds} сек."
+    )
 
 
 def _trigger_seller_safety_post_sync(user_id: int, wb_account_id: int, enrichment_ready: bool) -> None:
@@ -147,12 +202,27 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
     lock_token = None
     idempotency_record = None
     enrichment_ready = True
+    wb_account = None
 
     try:
         # Получаем аккаунт
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
         if not wb_account:
             logger.error(f"[sync_wb_incremental] Аккаунт не найден: {wb_account_id}")
+            return
+
+        seller_cooldown_seconds = _get_seller_cooldown_seconds(wb_account)
+        if seller_cooldown_seconds:
+            logger.info(
+                "[sync_wb_incremental] Seller-level cooldown активен для account_id=%s: %s сек.",
+                wb_account_id,
+                seller_cooldown_seconds,
+            )
+            if task_id:
+                sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+                if sync_task:
+                    _mark_task_pending_with_cooldown(sync_task, seller_cooldown_seconds)
+                    db.commit()
             return
 
         # Определяем период обновления
@@ -412,6 +482,18 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
         logger.error(f"[sync_wb_incremental] Ошибка при инкрементном обновлении: {e}", exc_info=True)
         db.rollback()
 
+        error_text = str(e)
+        if wb_account and ("429" in error_text or "Too Many Requests" in error_text):
+            retry_in_seconds = _set_seller_cooldown_seconds(wb_account, DEFAULT_COOLDOWN_SECONDS)
+        else:
+            retry_in_seconds = DEFAULT_COOLDOWN_SECONDS
+
+        if task_id and ("429" in error_text or "Too Many Requests" in error_text):
+            sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+            if sync_task:
+                _mark_task_pending_with_cooldown(sync_task, retry_in_seconds)
+                db.commit()
+
         # Обновляем запись идемпотентности при ошибке
         if idempotency_record:
             IdempotencyStore.update_record_status(
@@ -453,6 +535,15 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
         if not wb_account:
             logger.error(f"[sync_wb_check_corrections] Аккаунт не найден: {wb_account_id}")
+            return
+
+        seller_cooldown_seconds = _get_seller_cooldown_seconds(wb_account)
+        if seller_cooldown_seconds:
+            logger.info(
+                "[sync_wb_check_corrections] Seller-level cooldown активен для account_id=%s: %s сек.",
+                wb_account_id,
+                seller_cooldown_seconds,
+            )
             return
 
         date_from = date.today() - timedelta(days=days_back)
@@ -621,6 +712,8 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
     except Exception as e:
         logger.error(f"[sync_wb_check_corrections] Ошибка при проверке корректировок: {e}", exc_info=True)
         db.rollback()
+        if 'wb_account' in locals() and wb_account and ("429" in str(e) or "Too Many Requests" in str(e)):
+            _set_seller_cooldown_seconds(wb_account, DEFAULT_COOLDOWN_SECONDS)
         raise
     finally:
         db.close()

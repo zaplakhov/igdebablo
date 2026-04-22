@@ -33,6 +33,12 @@ class AlertService:
         "returns_spike",
         "sku_bleeding",
         "silent_profit_erosion",
+        "thin_margin_alert",
+        "payout_gap_alert",
+        "unclassified_money_flow_alert",
+        "cpc_spike_alert",
+        "negative_days_cluster_alert",
+        "data_confidence_alert",
     }
 
     @classmethod
@@ -48,6 +54,7 @@ class AlertService:
         evaluations = cls._evaluate_rules(db, user_id, rules, wb_account_id=wb_account_id)
         results = []
         for event in evaluations["active"]:
+            event = cls._with_human_payload(event)
             latest = NotificationService.get_latest_log(db, user_id, event["fingerprint"])
             if cls._should_emit(latest, event):
                 if latest and cast(Any, latest).state == "open":
@@ -55,6 +62,7 @@ class AlertService:
                 result = await NotificationService.deliver_event(db, user, event, telegram_service=telegram_service)
                 results.append(result.model_dump())
         for recovery in cls._build_recoveries(db, user_id, evaluations["safe"]):
+            recovery = cls._with_human_payload(recovery)
             result = await NotificationService.deliver_event(db, user, recovery, telegram_service=telegram_service)
             results.append(result.model_dump())
         cast(Any, settings).last_check_at = NotificationService._utcnow()
@@ -126,6 +134,42 @@ class AlertService:
                 active.append(event)
             else:
                 safe.add(cls._fingerprint("silent_profit_erosion", "seller", str(user_id), rules["silent_profit_erosion"]))
+        if rules["thin_margin_alert"].get("is_enabled", True):
+            event = cls._thin_margin_alert(user_id, seller_sales, rules["thin_margin_alert"])
+            if event:
+                active.append(event)
+            else:
+                safe.add(cls._fingerprint("thin_margin_alert", "seller", str(user_id), rules["thin_margin_alert"]))
+        if rules["payout_gap_alert"].get("is_enabled", True):
+            event = cls._payout_gap_alert(user_id, seller_sales, rules["payout_gap_alert"])
+            if event:
+                active.append(event)
+            else:
+                safe.add(cls._fingerprint("payout_gap_alert", "seller", str(user_id), rules["payout_gap_alert"]))
+        if rules["unclassified_money_flow_alert"].get("is_enabled", True):
+            event = cls._unclassified_money_flow_alert(user_id, seller_sales, rules["unclassified_money_flow_alert"])
+            if event:
+                active.append(event)
+            else:
+                safe.add(cls._fingerprint("unclassified_money_flow_alert", "seller", str(user_id), rules["unclassified_money_flow_alert"]))
+        if rules["cpc_spike_alert"].get("is_enabled", True):
+            event = cls._cpc_spike_alert(user_id, seller_sales, rules["cpc_spike_alert"])
+            if event:
+                active.append(event)
+            else:
+                safe.add(cls._fingerprint("cpc_spike_alert", "seller", str(user_id), rules["cpc_spike_alert"]))
+        if rules["negative_days_cluster_alert"].get("is_enabled", True):
+            event = cls._negative_days_cluster_alert(user_id, seller_sales, rules["negative_days_cluster_alert"])
+            if event:
+                active.append(event)
+            else:
+                safe.add(cls._fingerprint("negative_days_cluster_alert", "seller", str(user_id), rules["negative_days_cluster_alert"]))
+        if rules["data_confidence_alert"].get("is_enabled", True):
+            event = cls._data_confidence_alert(user_id, seller_sales, rules["data_confidence_alert"])
+            if event:
+                active.append(event)
+            else:
+                safe.add(cls._fingerprint("data_confidence_alert", "seller", str(user_id), rules["data_confidence_alert"]))
         return {"active": active, "safe": safe}
 
     @classmethod
@@ -363,19 +407,161 @@ class AlertService:
     def _sku_bleeding(cls, sales: List[Any], rule: Dict[str, Any]) -> Dict[str, Any]:
         groups: Dict[str, List[Any]] = defaultdict(list)
         for row in sales:
-            groups[str(getattr(row, "sku", None) or getattr(row, "nm_id", "unknown"))].append(row)
+            sku = str(getattr(row, "sku", None) or getattr(row, "nm_id", "")).strip()
+            if not sku or sku.lower() in {"none", "null", "unknown", "nan", "0"}:
+                continue
+            groups[sku].append(row)
         active, safe = [], set()
+        bleeding_skus: List[Dict[str, Any]] = []
+        total_sample = 0
         for sku, items in groups.items():
             if len(items) < int(rule.get("sample_guard", 1)):
                 continue
             total_profit = sum(float(getattr(item, "profit", 0) or 0) for item in items)
             avg_roi = sum(float(getattr(item, "roi", 0) or 0) for item in items) / len(items)
-            fingerprint = cls._fingerprint("sku_bleeding", "sku", sku, rule)
+            total_sample += len(items)
+            if abs(total_profit) < 1 and abs(avg_roi) < 1:
+                continue
             if total_profit <= float(rule.get("threshold", -300)) or avg_roi <= 0:
-                active.append({"rule_code": "sku_bleeding", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": f"SKU {sku} дал {total_profit:.2f} прибыли и ROI {avg_roi:.1f}%.", "message": f"Seller-safety: SKU {sku} стабильно теряет деньги.", "fingerprint": fingerprint, "scope_type": "sku", "scope_key": sku, "scope_label": sku, "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"period": f"{rule['lookback_days']}d", "sku": sku, "gross_profit": round(total_profit, 2), "sample_count": len(items), "next_steps": ["Проверьте цену SKU", "Сверьте себестоимость", "Оцените рекламный трафик по SKU"]}})
-            elif total_profit >= float(rule.get("recovery_threshold", 0)):
-                safe.add(fingerprint)
+                bleeding_skus.append({"sku": sku, "gross_profit": round(total_profit, 2), "avg_roi": round(avg_roi, 1), "sample_count": len(items)})
+
+        fingerprint = cls._fingerprint("sku_bleeding", "seller", "aggregated", rule)
+        if bleeding_skus:
+            bleeding_skus = sorted(bleeding_skus, key=lambda item: (item["gross_profit"], item["avg_roi"]))
+            active.append({
+                "rule_code": "sku_bleeding",
+                "severity": rule["severity"],
+                "state": "open",
+                "title": rule["title"],
+                "summary": f"Найдено проблемных товаров: {len(bleeding_skus)}.",
+                "message": "Seller-safety: несколько SKU тянут прибыль вниз.",
+                "fingerprint": fingerprint,
+                "scope_type": "seller",
+                "scope_key": "aggregated",
+                "scope_label": "Проблемные товары",
+                "delivery_mode": rule["delivery_mode"],
+                "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])),
+                "payload": {
+                    "period": f"{rule['lookback_days']}d",
+                    "sample_count": total_sample,
+                    "affected_count": len(bleeding_skus),
+                    "top_skus": bleeding_skus[:10],
+                    "next_steps": ["Откройте список таких товаров", "Проверьте цену", "Проверьте себестоимость и рекламу"],
+                },
+            })
+        else:
+            safe.add(fingerprint)
         return {"active": active, "safe": safe}
+
+    @classmethod
+    def _thin_margin_alert(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if len(sales) < int(rule.get("sample_guard", 1)):
+            return None
+        kpis = cls._kpis(sales)
+        revenue = float(kpis["revenue"])
+        profit = float(kpis["gross_profit"])
+        if revenue <= 0 or profit <= 0:
+            return None
+        margin = profit / revenue
+        if margin >= float(rule.get("threshold", 0.05)):
+            return None
+        return {"rule_code": "thin_margin_alert", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": f"После расходов остается только {margin:.1%}.", "message": "Seller-safety: запас по прибыли почти закончился.", "fingerprint": cls._fingerprint("thin_margin_alert", "seller", str(user_id), rule), "scope_type": "seller", "scope_key": str(user_id), "scope_label": f"user:{user_id}", "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"margin_ratio": round(margin, 4)}}
+
+    @classmethod
+    def _payout_gap_alert(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if len(sales) < int(rule.get("sample_guard", 1)):
+            return None
+        revenue = sum(float(getattr(row, "price", 0) or 0) * abs(float(getattr(row, "quantity", 0) or 0)) for row in sales)
+        if revenue <= 0:
+            return None
+        payout = sum(float(getattr(row, "for_pay_amount", 0) or 0) for row in sales)
+        ratio = payout / revenue
+        if ratio >= float(rule.get("threshold", 0.55)):
+            return None
+        return {"rule_code": "payout_gap_alert", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": "По продажам все выглядит нормально, но к выплате приходит заметно меньше денег.", "message": "Seller-safety: обнаружен разрыв между продажами и выплатами.", "fingerprint": cls._fingerprint("payout_gap_alert", "seller", str(user_id), rule), "scope_type": "seller", "scope_key": str(user_id), "scope_label": f"user:{user_id}", "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"payout_ratio": round(ratio, 4), "revenue": round(revenue, 2), "for_pay_amount": round(payout, 2)}}
+
+    @classmethod
+    def _unclassified_money_flow_alert(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if len(sales) < int(rule.get("sample_guard", 1)):
+            return None
+        flagged = [row for row in sales if str(getattr(row, "operation_type", "") or "").lower() in {"", "other", "unknown"}]
+        ratio = len(flagged) / len(sales)
+        if ratio < float(rule.get("threshold", 0.2)):
+            return None
+        return {"rule_code": "unclassified_money_flow_alert", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": f"Неочевидных операций: {len(flagged)} из {len(sales)}.", "message": "Seller-safety: есть операции, которые пока нельзя однозначно объяснить.", "fingerprint": cls._fingerprint("unclassified_money_flow_alert", "seller", str(user_id), rule), "scope_type": "seller", "scope_key": str(user_id), "scope_label": f"user:{user_id}", "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"unclassified_ratio": round(ratio, 4), "unclassified_count": len(flagged), "sample_count": len(sales)}}
+
+    @classmethod
+    def _cpc_spike_alert(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        current_sales, baseline_sales = cls._split_current_and_baseline(sales, rule)
+        if len(current_sales) < int(rule.get("sample_guard", 1)):
+            return None
+        current_qty = sum(max(abs(float(getattr(row, "quantity", 0) or 0)), 0) for row in current_sales)
+        if current_qty <= 0:
+            return None
+        current_cpc = sum(float(getattr(row, "advertising", 0) or 0) for row in current_sales) / current_qty
+        baseline_cpc = None
+        if baseline_sales:
+            baseline_qty = sum(max(abs(float(getattr(row, "quantity", 0) or 0)), 0) for row in baseline_sales)
+            if baseline_qty > 0:
+                baseline_cpc = sum(float(getattr(row, "advertising", 0) or 0) for row in baseline_sales) / baseline_qty
+        is_above, effective = cls._effective_threshold_above(current_cpc, baseline_cpc, rule)
+        if not is_above:
+            return None
+        return {"rule_code": "cpc_spike_alert", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": "За привлечение покупателя вы платите заметно больше, чем раньше.", "message": "Seller-safety: стоимость рекламы резко выросла.", "fingerprint": cls._fingerprint("cpc_spike_alert", "seller", str(user_id), rule), "scope_type": "seller", "scope_key": str(user_id), "scope_label": f"user:{user_id}", "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"current_cpc": round(current_cpc, 2), "baseline_cpc": round(baseline_cpc, 2) if baseline_cpc is not None else None, "effective_threshold": round(effective, 2) if effective is not None else None}}
+
+    @classmethod
+    def _negative_days_cluster_alert(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if len(sales) < int(rule.get("sample_guard", 1)):
+            return None
+        day_profit: Dict[date, float] = defaultdict(float)
+        for row in sales:
+            sale_day = cast(date, getattr(row, "sale_dt", date.today()) or date.today())
+            day_profit[sale_day] += float(getattr(row, "profit", 0) or 0)
+        negative_days = [day for day, profit in day_profit.items() if profit < 0]
+        if len(negative_days) < int(rule.get("threshold", 2)):
+            return None
+        return {"rule_code": "negative_days_cluster_alert", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": f"Убыточных дней за период: {len(negative_days)}.", "message": "Seller-safety: в последние дни были продажи в минус.", "fingerprint": cls._fingerprint("negative_days_cluster_alert", "seller", str(user_id), rule), "scope_type": "seller", "scope_key": str(user_id), "scope_label": f"user:{user_id}", "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"negative_days": [day.isoformat() for day in sorted(negative_days)[-5:]], "negative_days_count": len(negative_days)}}
+
+    @classmethod
+    def _data_confidence_alert(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if len(sales) < int(rule.get("sample_guard", 1)):
+            return None
+        low_confidence = [row for row in sales if not getattr(row, "srid", None) or str(getattr(row, "operation_type", "") or "").lower() in {"", "other", "unknown"}]
+        ratio = len(low_confidence) / len(sales)
+        if ratio < float(rule.get("threshold", 0.15)):
+            return None
+        return {"rule_code": "data_confidence_alert", "severity": rule["severity"], "state": "open", "title": rule["title"], "summary": "Система видит не все детали по деньгам на уровне отдельных товаров.", "message": "Seller-safety: данные по выплатам пока неполные.", "fingerprint": cls._fingerprint("data_confidence_alert", "seller", str(user_id), rule), "scope_type": "seller", "scope_key": str(user_id), "scope_label": f"user:{user_id}", "delivery_mode": rule["delivery_mode"], "cooldown_until": NotificationService._utcnow() + timedelta(hours=int(rule["cooldown_hours"])), "payload": {"low_confidence_ratio": round(ratio, 4), "sample_count": len(sales)}}
+
+    @classmethod
+    def _with_human_payload(cls, event: Dict[str, Any]) -> Dict[str, Any]:
+        payload = cast(Dict[str, Any], event.get("payload") or {})
+        rule_code = str(event.get("rule_code") or "")
+        copy_map: Dict[str, Dict[str, Any]] = {
+            "critical_net_loss": {"what_happened": "За последние несколько дней расходы стали больше, чем прибыль.", "why_it_matters": "Если ничего не менять, убыток продолжит расти.", "actions": ["Откройте проблемные товары", "Проверьте, что сильнее всего выросло: реклама, логистика или возвраты", "Поставьте на паузу самые слабые товары или кампании"], "cta": {"label": "Показать проблемные товары", "route": "/unit-economics"}},
+            "thin_margin_alert": {"what_happened": "Вы еще не в минусе, но после всех расходов остается слишком мало.", "why_it_matters": "Любой новый рост расходов может быстро увести в убыток.", "actions": ["Проверьте самые дорогие расходы", "Посмотрите товары с самой слабой прибылью", "Сократите лишнюю рекламу"], "cta": {"label": "Показать, куда ушли деньги", "route": "/dashboard"}},
+            "silent_profit_erosion": {"what_happened": "Вы еще не в минусе, но после всех расходов остается слишком мало.", "why_it_matters": "Любой новый рост расходов может быстро увести в убыток.", "actions": ["Проверьте самые дорогие расходы", "Посмотрите товары с самой слабой прибылью", "Сократите лишнюю рекламу"], "cta": {"label": "Показать, куда ушли деньги", "route": "/dashboard"}},
+            "expense_spike": {"what_happened": "Комиссии, логистика или другие расходы выросли сильнее обычного.", "why_it_matters": "Даже при нормальных продажах прибыль будет быстро таять.", "actions": ["Проверьте, что выросло сильнее всего", "Откройте разбивку расходов", "Сверьте удержания WB"], "cta": {"label": "Показать, куда ушли деньги", "route": "/dashboard"}},
+            "payout_gap_alert": {"what_happened": "По продажам все выглядит нормально, но к выплате приходит заметно меньше денег, чем ожидалось.", "why_it_matters": "Так можно неожиданно попасть в нехватку денег на закупку и рекламу.", "actions": ["Откройте выплаты и удержания", "Проверьте, где образовался разрыв", "Сверьте последние списания WB"], "cta": {"label": "Показать выплаты и удержания", "route": "/dashboard"}},
+            "returns_spike": {"what_happened": "Покупатели стали чаще возвращать товар.", "why_it_matters": "Вы теряете не только продажу, но и деньги на логистике и обработке.", "actions": ["Проверьте проблемные товары", "Проверьте карточки и описание", "Сверьте, нет ли проблемы с качеством или размером"], "cta": {"label": "Показать проблемные товары", "route": "/unit-economics"}},
+            "ad_cost_overrun": {"what_happened": "За привлечение покупателя вы платите заметно больше, чем раньше.", "why_it_matters": "Если так продолжится, реклама начнет съедать остаток прибыли.", "actions": ["Проверьте слабые кампании", "Отключите рекламу на товарах с маленькой прибылью", "Сравните расходы на рекламу и результат"], "cta": {"label": "Показать, куда ушли деньги", "route": "/dashboard"}},
+            "cpc_spike_alert": {"what_happened": "За привлечение покупателя вы платите заметно больше, чем раньше.", "why_it_matters": "Если так продолжится, реклама начнет съедать остаток прибыли.", "actions": ["Проверьте слабые кампании", "Отключите рекламу на товарах с маленькой прибылью", "Сравните расходы на рекламу и результат"], "cta": {"label": "Показать, куда ушли деньги", "route": "/dashboard"}},
+            "unclassified_money_flow_alert": {"what_happened": "Есть операции, по которым пока нельзя ясно показать, откуда взялись списания или выплаты.", "why_it_matters": "По таким товарам и дням часть выводов может быть неточной.", "actions": ["Откройте список непонятных операций", "Проверьте выплаты и удержания", "Не принимайте решение по этим товарам только по одному отчету"], "cta": {"label": "Показать непонятные операции", "route": "/dashboard"}},
+            "negative_days_cluster_alert": {"what_happened": "В отдельные дни расходы оказались слишком высокими.", "why_it_matters": "Если это повторится, минус может закрепиться.", "actions": ["Откройте худшие дни", "Посмотрите, что именно выросло", "Сравните с обычным уровнем расходов"], "cta": {"label": "Показать убыточные дни", "route": "/dashboard"}},
+            "sku_bleeding": {"what_happened": "Несколько товаров продаются, но почти не оставляют денег или уже дают минус.", "why_it_matters": "Такие товары могут тянуть вниз весь результат магазина.", "actions": ["Откройте список таких товаров", "Проверьте цену", "Проверьте себестоимость и рекламу"], "cta": {"label": "Показать проблемные товары", "route": "/unit-economics"}},
+            "data_confidence_alert": {"what_happened": "Система видит не все детали по деньгам на уровне отдельных товаров.", "why_it_matters": "Некоторые выводы по товарам и дням могут быть неточными.", "actions": ["Смотрите выводы сначала на уровне магазина", "Дождитесь полной синхронизации", "Проверьте статус обновления данных"], "cta": {"label": "Проверить статус обновления", "route": "/settings"}},
+        }
+        selected = copy_map.get(rule_code)
+        if selected:
+            payload.setdefault("what_happened", selected["what_happened"])
+            payload.setdefault("why_it_matters", selected["why_it_matters"])
+            payload.setdefault("actions", selected["actions"])
+            payload.setdefault("cta", selected["cta"])
+        else:
+            payload.setdefault("what_happened", str(event.get("summary") or event.get("message") or ""))
+            payload.setdefault("why_it_matters", "Если ничего не делать, риск может усилиться.")
+            payload.setdefault("actions", cast(List[str], payload.get("next_steps") or ["Откройте детали и проверьте причину"]))
+        event["payload"] = payload
+        return event
 
     @classmethod
     def _silent_profit_erosion(cls, user_id: int, sales: List[Any], rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:

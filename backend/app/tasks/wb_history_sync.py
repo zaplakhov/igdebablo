@@ -12,6 +12,11 @@ from app.services.wb_stats_client import WBStatsClient
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
+from app.tasks.wb_incremental_sync import (
+    _get_seller_cooldown_seconds,
+    _mark_task_pending_with_cooldown,
+    _set_seller_cooldown_seconds,
+)
 from app.utils.encryption import decrypt_token
 from app.utils.wb_parser import normalize_sales_data, classify_operation
 from app.utils.timezone import app_now
@@ -327,6 +332,19 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
             return
         logger.info(f"[sync_wb_full_history_impl] wb_account найден: id={wb_account.id}, is_fully_synced={wb_account.is_fully_synced}")
 
+        seller_cooldown_seconds = _get_seller_cooldown_seconds(wb_account)
+        if seller_cooldown_seconds:
+            logger.info(
+                "[sync_wb_full_history_impl] Seller-level cooldown активен для account_id=%s: %s сек.",
+                wb_account.id,
+                seller_cooldown_seconds,
+            )
+            task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+            if task:
+                _mark_task_pending_with_cooldown(task, seller_cooldown_seconds)
+                db.commit()
+            return
+
         task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
         if not task:
             logger.error(f"SyncTask {task_id} not found")
@@ -508,9 +526,12 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
                 logger.error(f"Ошибка при синхронизации чанка {current_date} - {chunk_end}: {e}")
 
                 if "429" in str(e) or "Too Many Requests" in str(e):
-                    task.message = f"Rate limit exceeded. Повторная попытка через {backoff_delay} сек..."
+                    retry_in_seconds = _set_seller_cooldown_seconds(wb_account, backoff_delay)
+                    _mark_task_pending_with_cooldown(task, retry_in_seconds)
                     db.commit()
                     time.sleep(backoff_delay)
+                    task.status = "running"
+                    db.commit()
 
                     backoff_delay = min(backoff_delay * BACKOFF_MULTIPLIER, BACKOFF_MAX)
                     continue

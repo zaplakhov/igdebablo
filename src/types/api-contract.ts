@@ -126,6 +126,9 @@ export interface SyncTask {
   records_imported: number;
   total_records: number;
   error_message: string | null;
+  status_reason?: string | null;
+  retry_in_seconds?: number | null;
+  cooldown_until?: string | null;
 }
 
 export interface WBAccountCreateResponse {
@@ -225,6 +228,13 @@ export interface NotificationLogResponse {
   delivery_mode: NotificationDeliveryMode;
   channels: Record<string, unknown>;
   payload: Record<string, unknown>;
+  what_happened: string;
+  why_it_matters: string;
+  actions: string[];
+  cta: {
+    label: string;
+    route: string;
+  } | null;
   repeat_count: number;
   triggered_at: string;
   read_at: string | null;

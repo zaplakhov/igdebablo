@@ -184,6 +184,9 @@ class SyncTaskResponse(BaseModel):
     records_imported: int
     total_records: int
     error_message: Optional[str] = None
+    status_reason: Optional[str] = None
+    retry_in_seconds: Optional[int] = None
+    cooldown_until: Optional[datetime] = None
 
 
 class SalesAnalysisResponse(BaseModel):

@@ -13,12 +13,14 @@ from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional, cast
 
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 
 from app.models.notification import Notification, NotificationLog
 from app.models.user import User
 from app.schemas.notification import (
     DigestSettings,
     NotificationActionResponse,
+    NotificationCardCta,
     NotificationChannelStatus,
     NotificationCheckResult,
     NotificationLogResponse,
@@ -40,13 +42,19 @@ NOTIFICATION_RUNTIME_UNAVAILABLE_DETAIL = (
 class NotificationService:
     DEFAULT_SETTINGS: Dict[str, Any] = {"preset": "working_day", "critical_override": True, "quiet_hours": {"enabled": True, "start": "22:00", "end": "09:00", "timezone": "Europe/Moscow"}, "digest": {"enabled": True, "time": "09:00", "slots": ["09:00"], "timezone": "Europe/Moscow"}}
     DEFAULT_RULES: Dict[str, Dict[str, Any]] = {
-        "critical_net_loss": {"title": "Продавец уходит в минус", "description": "Валовая прибыль становится отрицательной.", "severity": "critical", "delivery_mode": "instant", "is_enabled": True, "threshold": 0.0, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 300.0, "cooldown_hours": 12, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
-        "profit_drop": {"title": "Прибыль падает ниже безопасного уровня", "description": "Валовая прибыль остается положительной, но уже близка к опасной зоне.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 250.0, "threshold_mode": "baseline_relative", "baseline_window_days": 14, "baseline_ratio": 0.6, "recovery_threshold": 600.0, "cooldown_hours": 24, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
-        "ad_cost_overrun": {"title": "Реклама съедает выручку", "description": "Доля рекламы вышла за безопасный порог.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.25, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 0.18, "cooldown_hours": 24, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
-        "expense_spike": {"title": "Прочие расходы резко выросли", "description": "Логистика, комиссии и штрафы начали съедать выручку быстрее обычного.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.45, "threshold_mode": "baseline_relative", "baseline_window_days": 14, "baseline_ratio": 1.4, "recovery_threshold": 0.30, "cooldown_hours": 24, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
-        "returns_spike": {"title": "Возвраты выходят из безопасной зоны", "description": "Доля возвратов заметно выросла и требует проверки карточек или логистики.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.20, "threshold_mode": "baseline_relative", "baseline_window_days": 21, "baseline_ratio": 1.5, "recovery_threshold": 0.12, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 3, "scope_type": "seller"},
-        "sku_bleeding": {"title": "SKU стабильно убыточен", "description": "SKU теряет деньги или держится в опасном ROI.", "severity": "warning", "delivery_mode": "digest", "is_enabled": True, "threshold": -300.0, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 150.0, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 3, "scope_type": "sku"},
-        "silent_profit_erosion": {"title": "Маржа снижается без явной аварии", "description": "Прибыль еще положительная, но запас по марже уже близок к убыточности.", "severity": "warning", "delivery_mode": "digest", "is_enabled": True, "threshold": 0.08, "threshold_mode": "baseline_relative", "baseline_window_days": 21, "baseline_ratio": 0.75, "recovery_threshold": 0.15, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 3, "scope_type": "seller"},
+        "critical_net_loss": {"title": "Вы начали терять деньги", "description": "За последние несколько дней расходы стали больше, чем прибыль.", "severity": "critical", "delivery_mode": "instant", "is_enabled": True, "threshold": 0.0, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 300.0, "cooldown_hours": 12, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
+        "profit_drop": {"title": "Запас по прибыли почти закончился", "description": "Прибыль заметно просела и может быстро уйти в минус.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 250.0, "threshold_mode": "baseline_relative", "baseline_window_days": 14, "baseline_ratio": 0.6, "recovery_threshold": 600.0, "cooldown_hours": 24, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
+        "ad_cost_overrun": {"title": "Реклама стала слишком дорогой", "description": "За привлечение покупателя вы платите заметно больше, чем раньше.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.25, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 0.18, "cooldown_hours": 24, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
+        "expense_spike": {"title": "На продажи стало уходить слишком много денег", "description": "Комиссии, логистика или другие расходы выросли сильнее обычного.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.45, "threshold_mode": "baseline_relative", "baseline_window_days": 14, "baseline_ratio": 1.4, "recovery_threshold": 0.30, "cooldown_hours": 24, "lookback_days": 3, "sample_guard": 2, "scope_type": "seller"},
+        "returns_spike": {"title": "Возвраты начали съедать прибыль", "description": "Покупатели стали чаще возвращать товар.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.20, "threshold_mode": "baseline_relative", "baseline_window_days": 21, "baseline_ratio": 1.5, "recovery_threshold": 0.12, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 3, "scope_type": "seller"},
+        "sku_bleeding": {"title": "Нашли товары, которые мешают зарабатывать", "description": "Несколько товаров продаются, но почти не оставляют денег или уже дают минус.", "severity": "warning", "delivery_mode": "digest", "is_enabled": True, "threshold": -300.0, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 150.0, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 3, "scope_type": "seller"},
+        "silent_profit_erosion": {"title": "Запас по прибыли почти закончился", "description": "Вы еще не в минусе, но после всех расходов остается слишком мало.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.08, "threshold_mode": "baseline_relative", "baseline_window_days": 21, "baseline_ratio": 0.75, "recovery_threshold": 0.15, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 3, "scope_type": "seller"},
+        "thin_margin_alert": {"title": "Запас по прибыли почти закончился", "description": "Вы еще в плюсе, но запаса почти не осталось.", "severity": "critical", "delivery_mode": "instant", "is_enabled": True, "threshold": 0.05, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 0.10, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 4, "scope_type": "seller"},
+        "payout_gap_alert": {"title": "Продажи есть, а денег приходит слишком мало", "description": "К выплате приходит заметно меньше денег, чем ожидается по продажам.", "severity": "critical", "delivery_mode": "instant", "is_enabled": True, "threshold": 0.55, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 0.75, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 4, "scope_type": "seller"},
+        "unclassified_money_flow_alert": {"title": "Часть денег списывается неочевидно", "description": "Есть операции, по которым пока нельзя ясно показать источник списаний или выплат.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 0.20, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 0.10, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 8, "scope_type": "seller"},
+        "cpc_spike_alert": {"title": "Реклама стала слишком дорогой", "description": "Стоимость привлечения покупателя резко выросла.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 1.5, "threshold_mode": "baseline_relative", "baseline_window_days": 21, "baseline_ratio": 1.35, "recovery_threshold": 1.1, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 6, "scope_type": "seller"},
+        "negative_days_cluster_alert": {"title": "В последние дни были продажи в минус", "description": "В отдельные дни расходы оказались слишком высокими.", "severity": "warning", "delivery_mode": "business_hours", "is_enabled": True, "threshold": 2.0, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 1.0, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 5, "scope_type": "seller"},
+        "data_confidence_alert": {"title": "Часть данных по выплатам пока неполная", "description": "По части операций не хватает данных для точных выводов.", "severity": "warning", "delivery_mode": "digest", "is_enabled": True, "threshold": 0.15, "threshold_mode": "static", "baseline_window_days": None, "baseline_ratio": None, "recovery_threshold": 0.08, "cooldown_hours": 24, "lookback_days": 7, "sample_guard": 10, "scope_type": "seller"},
     }
 
     @staticmethod
@@ -176,14 +184,45 @@ class NotificationService:
 
     @classmethod
     def _visible_query(cls, db: Session, user_id: int):
-        return db.query(NotificationLog).filter(NotificationLog.user_id == user_id, NotificationLog.cleared_at.is_(None))
+        return db.query(NotificationLog).filter(
+            NotificationLog.user_id == user_id,
+            NotificationLog.cleared_at.is_(None),
+            or_(NotificationLog.rule_code.is_(None), NotificationLog.rule_code != "daily_digest"),
+            NotificationLog.type != "daily_digest",
+        )
 
     @classmethod
     def serialize_log(cls, log: NotificationLog) -> NotificationLogResponse:
         row = cast(Any, log)
         channels = cast(Optional[Dict[str, Any]], row.channels_json) or {}
+        payload = cast(Optional[Dict[str, Any]], row.payload_json) or {}
+        cta_payload = cast(Optional[Dict[str, Any]], payload.get("cta")) if isinstance(payload, dict) else None
         triggered_at = cast(datetime, row.triggered_at)
-        return NotificationLogResponse(id=cast(int, row.id), rule_code=cast(str, row.rule_code or row.type), severity=cast(str, row.severity), state=cast(str, row.state), title=cast(str, row.title or row.rule_code or row.type), summary=cast(str, row.summary or row.message), message=cast(str, row.message), fingerprint=cast(Optional[str], row.fingerprint), scope_type=cast(Optional[str], row.scope_type), scope_key=cast(Optional[str], row.scope_key), scope_label=cast(Optional[str], row.scope_label), delivery_mode=cast(str, row.delivery_mode), channels=channels, payload=cast(Optional[Dict[str, Any]], row.payload_json) or {}, repeat_count=int(row.repeat_count or 0), triggered_at=triggered_at, read_at=cast(Optional[datetime], row.read_at), cleared_at=cast(Optional[datetime], row.cleared_at), recovered_at=cast(Optional[datetime], row.recovered_at))
+        return NotificationLogResponse(
+            id=cast(int, row.id),
+            rule_code=cast(str, row.rule_code or row.type),
+            severity=cast(str, row.severity),
+            state=cast(str, row.state),
+            title=cast(str, row.title or row.rule_code or row.type),
+            summary=cast(str, row.summary or row.message),
+            message=cast(str, row.message),
+            fingerprint=cast(Optional[str], row.fingerprint),
+            scope_type=cast(Optional[str], row.scope_type),
+            scope_key=cast(Optional[str], row.scope_key),
+            scope_label=cast(Optional[str], row.scope_label),
+            delivery_mode=cast(str, row.delivery_mode),
+            channels=channels,
+            payload=payload,
+            what_happened=cast(str, payload.get("what_happened") or row.summary or row.message),
+            why_it_matters=cast(str, payload.get("why_it_matters") or ""),
+            actions=[str(item) for item in cast(List[Any], payload.get("actions") or payload.get("next_steps") or [])][:3],
+            cta=NotificationCardCta(**cta_payload) if isinstance(cta_payload, dict) and cta_payload.get("label") and cta_payload.get("route") else None,
+            repeat_count=int(row.repeat_count or 0),
+            triggered_at=triggered_at,
+            read_at=cast(Optional[datetime], row.read_at),
+            cleared_at=cast(Optional[datetime], row.cleared_at),
+            recovered_at=cast(Optional[datetime], row.recovered_at),
+        )
 
     @classmethod
     def get_history(cls, db: Session, user_id: int, limit: int = 50) -> List[NotificationLogResponse]:
@@ -412,18 +451,42 @@ class NotificationService:
         pending = [cast(NotificationLog, log) for log in logs]
         if not pending:
             return None
-        event = {"rule_code": "daily_digest", "severity": "info", "state": "digest", "title": "Daily digest seller-safety", "summary": f"Сводка содержит {len(pending)} событий.", "message": f"Сводка seller-safety содержит {len(pending)} событий.", "fingerprint": f"daily_digest:{user_row.id}:{datetime.now().date().isoformat()}", "scope_type": "seller", "scope_key": str(user_row.id), "scope_label": cast(str, user_row.email), "delivery_mode": "instant", "payload": {"kind": "digest", "items": [cls.serialize_log(log).model_dump(mode="json") for log in pending]}}
-        result, now = await cls.deliver_event(db, user, event, force_telegram=True), cls._utcnow()
+        event = {
+            "rule_code": "daily_digest",
+            "severity": "info",
+            "state": "digest",
+            "title": "Сводка seller-safety за день",
+            "summary": f"Собрали {len(pending)} сигналов в один отчет.",
+            "message": f"Собрали {len(pending)} сигналов в один отчет.",
+            "fingerprint": f"daily_digest:{user_row.id}:{datetime.now().date().isoformat()}",
+            "scope_type": "seller",
+            "scope_key": str(user_row.id),
+            "scope_label": cast(str, user_row.email),
+            "delivery_mode": "instant",
+            "payload": {"kind": "digest", "items": [cls.serialize_log(log).model_dump(mode="json") for log in pending]},
+        }
+        now = cls._utcnow()
+        service = TelegramService()
+        sent = bool(user_row.telegram_id) and await service.send_event(cast(str, user_row.telegram_id), event)
+        result = NotificationCheckResult(
+            rule_code="daily_digest",
+            fingerprint=event["fingerprint"],
+            severity="info",
+            state="digest",
+            delivery_mode="instant",
+            summary=event["summary"],
+            telegram_status="sent" if sent else ("unbound" if not user_row.telegram_id else "failed"),
+        )
         for log in pending:
             row = cast(Any, log)
-            if result.telegram_status == "sent" and user_row.telegram_id:
+            if sent and user_row.telegram_id:
                 row.telegram_sent_at = now
                 row.channels_json = {"telegram": {"status": "sent_via_digest", "target": user_row.telegram_id}}
             elif not user_row.telegram_id:
                 row.channels_json = {"telegram": {"status": "unbound_digest", "target": None}}
             else:
                 row.channels_json = {"telegram": {"status": "failed_digest", "target": user_row.telegram_id}}
-        if result.telegram_status == "sent":
+        if sent:
             settings.last_digest_at = now
         db.commit()
         return result

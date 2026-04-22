@@ -13,11 +13,59 @@ from app.models.wb_account import WBAccount
 from app.api.dependencies import get_current_active_user
 from app.schemas.wb import SyncTaskResponse
 from app.services.idempotency_store import IdempotencyStore
+from app.tasks.wb_incremental_sync import _get_seller_cooldown_seconds
 import logging
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _to_sync_task_response(task: SyncTask, db: Session) -> SyncTaskResponse:
+    message = task.message or ""
+    retry_in_seconds: int | None = None
+    status_reason: str | None = None
+    cooldown_until = None
+
+    if "WB_COOLDOWN:" in message:
+        try:
+            marker = message.split("WB_COOLDOWN:", 1)[1].split(":", 1)[0]
+            retry_in_seconds = max(int(marker), 1)
+        except (ValueError, TypeError):
+            retry_in_seconds = None
+        if retry_in_seconds is not None:
+            from datetime import datetime, timedelta
+
+            cooldown_until = datetime.utcnow() + timedelta(seconds=retry_in_seconds)
+            status_reason = "WB временно ограничил запросы. Повторим автоматически после cooldown."
+    elif task.status == "pending":
+        status_reason = "Задача ожидает свободный слот синхронизации."
+
+    if retry_in_seconds is None:
+        wb_account = db.query(WBAccount).filter(WBAccount.id == task.wb_account_id).first()
+        if wb_account:
+            seller_cooldown_seconds = _get_seller_cooldown_seconds(wb_account)
+            if seller_cooldown_seconds:
+                retry_in_seconds = seller_cooldown_seconds
+                from datetime import datetime, timedelta
+
+                cooldown_until = datetime.utcnow() + timedelta(seconds=retry_in_seconds)
+                status_reason = "WB временно ограничил запросы. Повторим автоматически после cooldown."
+
+    return SyncTaskResponse(
+        id=task.id,
+        status=task.status,
+        progress=task.progress,
+        message=task.message,
+        date_from=task.date_from,
+        date_to=task.date_to,
+        records_imported=task.records_imported,
+        total_records=task.total_records,
+        error_message=task.error_message,
+        status_reason=status_reason,
+        retry_in_seconds=retry_in_seconds,
+        cooldown_until=cooldown_until,
+    )
 
 
 @router.get("/sync-tasks/{task_id}", response_model=SyncTaskResponse)
@@ -39,7 +87,7 @@ async def get_sync_task_status(
             detail="Задача не найдена"
         )
 
-    return task
+    return _to_sync_task_response(task, db)
 
 
 @router.get("/sync-tasks", response_model=list[SyncTaskResponse])
@@ -52,7 +100,7 @@ async def get_sync_tasks(
         SyncTask.user_id == current_user.id
     ).order_by(SyncTask.created_at.desc()).limit(10).all()
 
-    return tasks
+    return [_to_sync_task_response(task, db) for task in tasks]
 
 
 @router.post("/sync/incremental")

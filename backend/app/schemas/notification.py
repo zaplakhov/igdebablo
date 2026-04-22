@@ -94,6 +94,11 @@ class NotificationSettingsResponse(BaseModel):
     last_digest_at: Optional[datetime] = None
 
 
+class NotificationCardCta(BaseModel):
+    label: str
+    route: str
+
+
 class NotificationLogResponse(BaseModel):
     id: int
     rule_code: str
@@ -109,6 +114,10 @@ class NotificationLogResponse(BaseModel):
     delivery_mode: str
     channels: Dict[str, Any] = Field(default_factory=dict)
     payload: Dict[str, Any] = Field(default_factory=dict)
+    what_happened: str = ""
+    why_it_matters: str = ""
+    actions: List[str] = Field(default_factory=list)
+    cta: Optional[NotificationCardCta] = None
     repeat_count: int = 0
     triggered_at: datetime
     read_at: Optional[datetime] = None

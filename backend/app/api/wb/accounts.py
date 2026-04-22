@@ -4,7 +4,7 @@ API роуты для управления аккаунтами Wildberries
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import Optional
-from datetime import date
+from datetime import date, timedelta
 
 from app.database import get_db
 from app.models.user import User
@@ -27,21 +27,29 @@ async def create_wb_account_with_sync(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Создание аккаунта Wildberries с автоматической полной синхронизацией"""
+    """Создание аккаунта WB с bootstrap-срезом и фоновым full-history."""
     from app.tasks.wb_history_sync import sync_wb_full_history
+    from app.tasks.wb_incremental_sync import sync_wb_incremental
     from app.repositories.wb_repository import WBRepository
 
     wb_account = await WBService.create_account(
         db, current_user.id, account_data.api_key, account_data.seller_id
     )
 
-    sync_task = WBRepository.create_sync_task(
+    bootstrap_task = WBRepository.create_sync_task(
+        db, current_user.id, wb_account.id, "bootstrap"
+    )
+
+    full_history_task = WBRepository.create_sync_task(
         db, current_user.id, wb_account.id, "full_history"
     )
 
     try:
+        bootstrap_from = account_data.date_from or (date.today() - timedelta(days=60))
+        sync_wb_incremental.delay(bootstrap_task.id, wb_account.id, bootstrap_from)
+
         date_from_str = account_data.date_from.isoformat() if account_data.date_from else None
-        sync_wb_full_history.delay(sync_task.id, wb_account.id, date_from_str)
+        sync_wb_full_history.apply_async(args=[full_history_task.id, wb_account.id, date_from_str], countdown=900)
     except Exception as e:
         import logging
         logger = logging.getLogger(__name__)
@@ -49,7 +57,7 @@ async def create_wb_account_with_sync(
 
     return WBAccountCreateResponse(
         account=wb_account,
-        sync_task_id=sync_task.id
+        sync_task_id=bootstrap_task.id
     )
 
 

@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import {
   BellRing,
   CheckCheck,
@@ -49,23 +50,11 @@ export function formatNotificationDate(value: string | null, language: "ru" | "e
 }
 
 export function getNotificationLifecycleKey(item: NotificationLogResponse): string {
-  const telegramChannel = typeof item.channels?.telegram === "object" && item.channels.telegram !== null
-    ? (item.channels.telegram as { status?: string })
-    : null
-
-  if (telegramChannel?.status?.startsWith("failed")) {
-    return "delivery_failed"
-  }
-
   if (item.state === "recovered") {
     return "recovered"
   }
 
-  if (telegramChannel?.status === "sent_via_digest" || item.state === "digest") {
-    return "digest"
-  }
-
-  if (item.repeat_count > 0) {
+  if (!item.read_at && item.repeat_count > 0) {
     return "repeat"
   }
 
@@ -108,41 +97,62 @@ function NotificationEventList({ history }: { history: NotificationLogResponse[]
     )
   }
 
-  return (
-    <div className="space-y-3">
-      {prioritized.map((item) => {
-        const unread = !item.read_at
-        const lifecycleKey = getNotificationLifecycleKey(item)
+  const urgent = prioritized.filter((item) => item.state !== "recovered" && item.severity === "critical" && !item.read_at)
+  const check = prioritized.filter((item) => item.state !== "recovered" && item.severity !== "critical" && !item.read_at)
+  const archive = prioritized.filter((item) => item.read_at || item.state === "recovered")
 
-        return (
-          <div
-            key={item.id}
-            className={`rounded-xl border p-3 transition-colors ${getSeverityClasses(item.severity, unread)}`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="truncate text-sm font-semibold">{item.title}</p>
-                  {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-current" /> : null}
-                </div>
-                <p className="mt-1 text-xs opacity-90">{item.summary}</p>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
-                  {t(`notifications.state.${lifecycleKey}`)}
-                </Badge>
-                <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
-                  {t(`notifications.delivery.${item.delivery_mode}`)}
-                </Badge>
-              </div>
+  const renderCard = (item: NotificationLogResponse) => {
+    const unread = !item.read_at
+    const lifecycleKey = getNotificationLifecycleKey(item)
+    const actions = Array.isArray(item.actions) ? item.actions.slice(0, 3) : []
+    return (
+      <div key={item.id} className={`rounded-xl border p-3 transition-colors ${getSeverityClasses(item.severity, unread)}`}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p className="truncate text-sm font-semibold">{item.title}</p>
+              {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-current" /> : null}
             </div>
-            <div className="mt-3 flex items-center justify-between gap-3 text-[11px] opacity-80">
-              <span>{item.scope_label || item.scope_key || item.rule_code}</span>
-              <span>{formatNotificationDate(item.triggered_at, language)}</span>
-            </div>
+            <p className="mt-2 text-xs font-medium opacity-95">{item.what_happened || item.summary}</p>
+            {item.why_it_matters ? <p className="mt-1 text-xs opacity-85">{item.why_it_matters}</p> : null}
+            {actions.length > 0 ? (
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs opacity-90">
+                {actions.map((action, index) => <li key={`${item.id}-${index}`}>{action}</li>)}
+              </ul>
+            ) : null}
+            {item.cta?.label && item.cta?.route ? (
+              <Button asChild className="mt-2 h-auto px-0 text-xs" size="sm" variant="link">
+                <Link href={item.cta.route}>{item.cta.label}</Link>
+              </Button>
+            ) : null}
           </div>
-        )
-      })}
+          <Badge variant="outline" className="bg-background/70 text-[10px] uppercase tracking-wide">
+            {t(`notifications.state.${lifecycleKey}`)}
+          </Badge>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 text-[11px] opacity-80">
+          <span>{item.scope_label || item.scope_key || item.rule_code}</span>
+          <span>{formatNotificationDate(item.triggered_at, language)}</span>
+        </div>
+      </div>
+    )
+  }
+
+  const renderSection = (title: string, items: NotificationLogResponse[]) => {
+    if (items.length === 0) return null
+    return (
+      <section className="space-y-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
+        {items.map(renderCard)}
+      </section>
+    )
+  }
+
+  return (
+    <div className="space-y-5">
+      {renderSection("Что требует внимания сейчас", urgent)}
+      {renderSection("Что стоит проверить", check)}
+      {renderSection("История", archive)}
     </div>
   )
 }

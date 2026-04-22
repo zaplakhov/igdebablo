@@ -13,7 +13,12 @@ from app.models.user import User, UserGroup
 from app.models.wb_account import WBAccount
 from app.services.alert_service import AlertService
 from app.services.notification_service import NotificationService
-from app.tasks.wb_incremental_sync import _trigger_seller_safety_post_sync
+from app.tasks.wb_incremental_sync import (
+    _get_seller_cooldown_seconds,
+    _resolve_seller_cooldown_key,
+    _set_seller_cooldown_seconds,
+    _trigger_seller_safety_post_sync,
+)
 from app.utils.auth import get_password_hash
 
 
@@ -68,6 +73,7 @@ async def test_dedupe_cooldown_and_recovery_lifecycle(session) -> None:
     first = await AlertService.check_thresholds(session, user.id)
     second = await AlertService.check_thresholds(session, user.id)
     assert {item["rule_code"] for item in first} >= {"critical_net_loss", "ad_cost_overrun", "sku_bleeding"}
+    assert len([item for item in first if item["rule_code"] == "sku_bleeding"]) == 1
     assert second == []
 
     latest = NotificationService.get_latest_log(session, user.id, "critical_net_loss:seller:1:rolling_3d")
@@ -101,6 +107,7 @@ async def test_digest_routing_keeps_warning_in_inbox_until_digest(session) -> No
     digest = await NotificationService.send_pending_digest(session, user)
     assert digest is not None
     assert digest.rule_code == "daily_digest"
+    assert all(item.rule_code != "daily_digest" for item in NotificationService.get_history(session, user.id, limit=20))
 
 
 @pytest.mark.asyncio
@@ -243,3 +250,32 @@ def test_baseline_relative_rule_fields_are_exposed_in_settings(session) -> None:
     assert profit_rule.threshold_mode == "baseline_relative"
     assert profit_rule.baseline_window_days == 14
     assert profit_rule.baseline_ratio == 0.6
+
+
+def test_seller_level_cooldown_state_is_shared_across_sync_tasks(monkeypatch) -> None:
+    class DummyRedis:
+        def __init__(self) -> None:
+            self.storage: dict[str, str] = {}
+            self.ttls: dict[str, int] = {}
+
+        def setex(self, key: str, seconds: int, value: str) -> None:
+            self.storage[key] = value
+            self.ttls[key] = seconds
+
+        def ttl(self, key: str) -> int:
+            return self.ttls.get(key, -2)
+
+    redis = DummyRedis()
+    monkeypatch.setattr("app.tasks.wb_incremental_sync.get_cache_client", lambda: redis)
+
+    account_first = WBAccount(id=10, user_id=1, seller_id="seller-shared", api_key="a")
+    account_second = WBAccount(id=11, user_id=1, seller_id="seller-shared", api_key="b")
+
+    key_first = _resolve_seller_cooldown_key(account_first)
+    key_second = _resolve_seller_cooldown_key(account_second)
+    assert key_first == key_second
+
+    _set_seller_cooldown_seconds(account_first, 240)
+
+    assert _get_seller_cooldown_seconds(account_first) == 240
+    assert _get_seller_cooldown_seconds(account_second) == 240

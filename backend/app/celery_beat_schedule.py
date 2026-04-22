@@ -28,6 +28,6 @@ beat_schedule = {
 
     'seller-safety-daily-digest': {
         'task': 'app.tasks.seller_safety_alerts.seller_safety_daily_digest',
-        'schedule': crontab(minute='*/15'),
+        'schedule': crontab(minute='*/30'),
     },
 }
