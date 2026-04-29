@@ -960,7 +960,10 @@ class WildberriesClient:
     )
     async def get_advertising_campaigns(self) -> List[Dict]:
         """
-        Получает список всех рекламных кампаний через POST /adv/v1/promotion/adverts
+        Получает список всех рекламных кампаний.
+
+        Основной путь: GET /adv/v1/promotion/count (актуальный метод списка кампаний).
+        Fallback: POST /adv/v1/promotion/adverts (legacy).
         
         Статусы: 9 - идут показы, 11 - пауза, 7 - завершена (архив).
         Берем 7, 9, 11, чтобы не потерять исторические расходы.
@@ -972,27 +975,75 @@ class WildberriesClient:
         logger = logging.getLogger(__name__)
         
         try:
-            # Используем правильный эндпоинт POST /adv/v1/promotion/adverts
-            # API ожидает параметры в query string, а не в body
-            params = {
-                "status": "7,9,11",  # 7 - завершена, 9 - активна, 11 - на паузе (строка через запятую)
-                "type": "4,5,6,7,8,9"  # Различные типы кампаний (Поиск, Карточка, Каталог, Авто и т.д.)
-            }
-            
             response = await self._request_with_rate_limit(
                 self.adv_session,
                 "adv",
-                "POST",
-                "/adv/v1/promotion/adverts",
-                params=params
+                "GET",
+                "/adv/v1/promotion/count",
             )
-            
-            if response.status_code == 200:
-                data = response.json()
-                logger.info(f"Adv API: Получено {len(data) if isinstance(data, list) else 'N/A'} кампаний")
-                return data if isinstance(data, list) else []
             response.raise_for_status()
-                
+
+            data = response.json()
+            campaigns: List[Dict] = []
+
+            if isinstance(data, dict):
+                # Актуальный формат: {"adverts": [{"type":..., "status":..., "advert_list": [...]}, ...]}
+                adverts_groups = data.get("adverts")
+                if isinstance(adverts_groups, list):
+                    for group in adverts_groups:
+                        if not isinstance(group, dict):
+                            continue
+                        items = group.get("advert_list") or group.get("advertList") or []
+                        if not isinstance(items, list):
+                            continue
+
+                        for item in items:
+                            if not isinstance(item, dict):
+                                continue
+                            advert_id = (
+                                item.get("advertId")
+                                or item.get("advert_id")
+                                or item.get("id")
+                                or item.get("campaignId")
+                                or item.get("campaign_id")
+                            )
+                            if advert_id is None:
+                                continue
+
+                            merged = {
+                                **item,
+                                "type": group.get("type"),
+                                "status": group.get("status"),
+                            }
+                            campaigns.append(merged)
+
+                # Legacy/альтернативный формат: словарь {type_or_status: [кампании]}
+                else:
+                    for _campaign_type, by_status in data.items():
+                        if not isinstance(by_status, dict):
+                            continue
+
+                        for _status_name, items in by_status.items():
+                            if not isinstance(items, list):
+                                continue
+
+                            for item in items:
+                                if not isinstance(item, dict):
+                                    continue
+                                advert_id = (
+                                    item.get("advertId")
+                                    or item.get("advert_id")
+                                    or item.get("id")
+                                    or item.get("campaignId")
+                                    or item.get("campaign_id")
+                                )
+                                if advert_id is None:
+                                    continue
+                                campaigns.append(item)
+
+            logger.info(f"Adv API: Получено {len(campaigns)} кампаний через /adv/v1/promotion/count")
+            return campaigns
+
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 401:
                 raise HTTPException(
@@ -1001,21 +1052,55 @@ class WildberriesClient:
                 )
             elif e.response.status_code == 429:
                 raise
-            logger.error(f"Adv API: Ошибка при получении списка кампаний: {e.response.status_code} - {e.response.text[:200]}")
-            return []
+            elif e.response.status_code != 404:
+                logger.error(
+                    f"Adv API: Ошибка /adv/v1/promotion/count: {e.response.status_code} - {e.response.text[:200]}"
+                )
+
+            logger.warning("Adv API: fallback на legacy endpoint /adv/v1/promotion/adverts")
+
+            try:
+                params = {
+                    "status": "7,9,11",
+                    "type": "4,5,6,7,8,9",
+                }
+                fallback_response = await self._request_with_rate_limit(
+                    self.adv_session,
+                    "adv",
+                    "POST",
+                    "/adv/v1/promotion/adverts",
+                    params=params,
+                )
+                fallback_response.raise_for_status()
+                fallback_data = fallback_response.json()
+                if isinstance(fallback_data, list):
+                    logger.info(f"Adv API: Получено {len(fallback_data)} кампаний через legacy endpoint")
+                    return fallback_data
+                return []
+            except httpx.HTTPStatusError as fallback_error:
+                if fallback_error.response.status_code == 401:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Токен не имеет доступа к Adv API"
+                    )
+                if fallback_error.response.status_code == 429:
+                    raise
+                logger.error(
+                    "Adv API: Ошибка при получении списка кампаний (primary + fallback): "
+                    f"{fallback_error.response.status_code} - {fallback_error.response.text[:200]}"
+                )
+                return []
         except Exception as e:
             logger.error(f"Adv API: Неожиданная ошибка при получении списка кампаний: {e}")
             return []
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
-    @retry(
-        stop=stop_after_attempt(5),
-        wait=wait_exponential(multiplier=2, min=60, max=300),
-        retry=retry_if_exception(lambda e: isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429)
-    )
     async def get_advertising_stats(self, campaign_ids: List[int], date_from: str, date_to: str) -> List[Dict]:
         """
-        Запрашивает статистику по списку ID через POST /adv/v2/fullstats
+        Запрашивает статистику по списку ID.
+
+        Основной путь: GET /adv/v3/fullstats (актуальный).
+        Fallback: POST /adv/v2/fullstats (legacy).
         
         Args:
             campaign_ids: Список ID кампаний (максимум 100 за запрос, разбивается на батчи)
@@ -1033,8 +1118,8 @@ class WildberriesClient:
             logger.info("Adv API: Список ID кампаний пуст, возвращаем пустой список")
             return []
         
-        # Разбиваем на батчи по 50-100 кампаний (лимит API)
-        batch_size = 50
+        # Разбиваем на батчи умеренного размера, чтобы снизить риск 429
+        batch_size = 25
         all_stats = []
         
         for i in range(0, len(campaign_ids), batch_size):
@@ -1051,59 +1136,145 @@ class WildberriesClient:
                 } for advert_id in batch
             ]
             
-            try:
-                # Задержка между запросами для избежания rate limit
-                if i > 0:
-                    await asyncio.sleep(1)
-                
-                response = await self._request_with_rate_limit(
-                    self.adv_session,
-                    "adv",
-                    "POST",
-                    "/adv/v2/fullstats",
-                    json=payload,
-                    headers={"Content-Type": "application/json"}
-                )
+            # Перебираем батчи с локальным ретраем, чтобы 429 не перезапускал весь метод
+            max_batch_attempts = 6
+            attempt = 0
+            while attempt < max_batch_attempts:
+                attempt += 1
+                try:
+                    # Задержка между батчами/повторами
+                    if i > 0 or attempt > 1:
+                        await asyncio.sleep(1)
 
-                response.raise_for_status()
-                
-                data = response.json()
-                if isinstance(data, list):
-                    all_stats.extend(data)
-                    logger.info(f"Adv API: Получено статистики по {len(data)} кампаниям (батч {i // batch_size + 1})")
-                else:
-                    logger.warning(f"Adv API: Неожиданный формат ответа для батча {i // batch_size + 1}: {type(data)}")
-                    
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 401:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Токен не имеет доступа к Adv API"
+                    ids_param = ",".join(str(item["id"]) for item in payload)
+                    response = await self._request_with_rate_limit(
+                        self.adv_session,
+                        "adv",
+                        "GET",
+                        "/adv/v3/fullstats",
+                        params={
+                            "ids": ids_param,
+                            "beginDate": date_from,
+                            "endDate": date_to,
+                        },
                     )
-                elif e.response.status_code == 429:
-                    raise
-                elif e.response.status_code == 400:
-                    # Ошибка 400 может означать, что для кампаний нет данных за указанный период
-                    error_text = e.response.text[:200] if e.response.text else ""
-                    if "no companies with correct intervals" in error_text.lower() or "invalid params" in error_text.lower():
+                    response.raise_for_status()
+
+                    data = response.json()
+                    if isinstance(data, list):
+                        all_stats.extend(data)
                         logger.info(
-                            f"Adv API: Нет данных для батча {i // batch_size + 1} за период {date_from} - {date_to}. "
-                            f"Это нормально, если кампании не были активны в этот период."
+                            f"Adv API: Получено статистики по {len(data)} кампаниям "
+                            f"через /adv/v3/fullstats (батч {i // batch_size + 1}, попытка {attempt})"
                         )
-                        # Продолжаем с следующим батчем - это не критичная ошибка
-                        continue
                     else:
-                        logger.warning(f"Adv API: Ошибка 400 при получении статистики для батча {i // batch_size + 1}: {error_text}")
-                        # Продолжаем с следующим батчем
+                        logger.warning(
+                            f"Adv API: Неожиданный формат ответа для батча {i // batch_size + 1}: {type(data)}"
+                        )
+                    break
+
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code == 401:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Токен не имеет доступа к Adv API"
+                        )
+
+                    if e.response.status_code == 429:
+                        wait_seconds = self._extract_rate_limit_wait(e.response) or min(60 * attempt, 300)
+                        logger.warning(
+                            "Adv API: 429 на /adv/v3/fullstats (батч %s, попытка %s/%s). Ожидание %.0f сек.",
+                            i // batch_size + 1,
+                            attempt,
+                            max_batch_attempts,
+                            wait_seconds,
+                        )
+                        if attempt >= max_batch_attempts:
+                            logger.error(
+                                "Adv API: Превышено число попыток для батча %s из-за 429",
+                                i // batch_size + 1,
+                            )
+                            break
+                        await asyncio.sleep(wait_seconds)
                         continue
-                logger.error(f"Adv API: Ошибка при получении статистики для батча {i // batch_size + 1}: {e.response.status_code} - {e.response.text[:200]}")
-                # Продолжаем с следующим батчем
-                continue
-            except Exception as e:
-                logger.error(f"Adv API: Неожиданная ошибка при получении статистики для батча {i // batch_size + 1}: {e}")
-                # Продолжаем с следующим батчем
-                continue
-        
+
+                    if e.response.status_code == 404:
+                        logger.warning(
+                            f"Adv API: /adv/v3/fullstats не найден, fallback на /adv/v2/fullstats "
+                            f"для батча {i // batch_size + 1}"
+                        )
+                        try:
+                            fallback_response = await self._request_with_rate_limit(
+                                self.adv_session,
+                                "adv",
+                                "POST",
+                                "/adv/v2/fullstats",
+                                json=payload,
+                                headers={"Content-Type": "application/json"}
+                            )
+                            fallback_response.raise_for_status()
+                            fallback_data = fallback_response.json()
+                            if isinstance(fallback_data, list):
+                                all_stats.extend(fallback_data)
+                                logger.info(
+                                    f"Adv API: Получено статистики по {len(fallback_data)} кампаниям "
+                                    f"через legacy /adv/v2/fullstats (батч {i // batch_size + 1})"
+                                )
+                            else:
+                                logger.warning(
+                                    f"Adv API: Неожиданный формат legacy ответа для батча {i // batch_size + 1}: "
+                                    f"{type(fallback_data)}"
+                                )
+                            break
+                        except httpx.HTTPStatusError as fallback_e:
+                            if fallback_e.response.status_code == 401:
+                                raise HTTPException(
+                                    status_code=status.HTTP_401_UNAUTHORIZED,
+                                    detail="Токен не имеет доступа к Adv API"
+                                )
+                            if fallback_e.response.status_code == 429:
+                                wait_seconds = self._extract_rate_limit_wait(fallback_e.response) or min(60 * attempt, 300)
+                                logger.warning(
+                                    "Adv API: 429 на fallback /adv/v2/fullstats (батч %s, попытка %s/%s). Ожидание %.0f сек.",
+                                    i // batch_size + 1,
+                                    attempt,
+                                    max_batch_attempts,
+                                    wait_seconds,
+                                )
+                                if attempt >= max_batch_attempts:
+                                    logger.error(
+                                        "Adv API: Превышено число попыток fallback для батча %s из-за 429",
+                                        i // batch_size + 1,
+                                    )
+                                    break
+                                await asyncio.sleep(wait_seconds)
+                                continue
+                            logger.error(
+                                "Adv API: Ошибка получения статистики (v3 + v2 fallback) "
+                                f"для батча {i // batch_size + 1}: {fallback_e.response.status_code} - "
+                                f"{fallback_e.response.text[:200]}"
+                            )
+                            break
+
+                    if e.response.status_code == 400:
+                        error_text = e.response.text[:200] if e.response.text else ""
+                        if "no companies with correct intervals" in error_text.lower() or "invalid params" in error_text.lower():
+                            logger.info(
+                                f"Adv API: Нет данных для батча {i // batch_size + 1} за период {date_from} - {date_to}. "
+                                f"Это нормально, если кампании не были активны в этот период."
+                            )
+                            break
+                        logger.warning(
+                            f"Adv API: Ошибка 400 при получении статистики для батча {i // batch_size + 1}: {error_text}"
+                        )
+                        break
+
+                    logger.error(
+                        f"Adv API: Ошибка при получении статистики для батча {i // batch_size + 1}: "
+                        f"{e.response.status_code} - {e.response.text[:200]}"
+                    )
+                    break
+
         logger.info(f"Adv API: Всего получено статистики по {len(all_stats)} кампаниям")
         return all_stats
 

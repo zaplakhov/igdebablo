@@ -639,9 +639,6 @@ export default function DashboardPage() {
     // Используем operation_type для определения типа операции
     const uniqueSalesDataForChart = new Map<string, SalesData>()
     salesData.forEach(sale => {
-      // Пропускаем записи с пустым nm_id
-      if (!sale.nm_id || sale.nm_id.trim() === "") return
-
       // Определяем тип операции на основе классификации
       const opType = sale.operation_type || 'sale'
       const isSale = opType === 'sale'
@@ -649,6 +646,10 @@ export default function DashboardPage() {
       const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
+
+      // Для продаж/возвратов nm_id обязателен, но для расходных операций
+      // (хранение, логистика, штрафы и т.п.) WB может не присылать nm_id.
+      if ((!sale.nm_id || sale.nm_id.trim() === "") && (isSale || isReturn)) return
 
       // Используем srid как самый надежный ключ, если он есть
       let recordKey = ''
@@ -987,9 +988,6 @@ export default function DashboardPage() {
     // Используем operation_type для правильной фильтрации
     const uniqueSalesData = new Map<string, SalesData>()
     salesData.forEach(sale => {
-      // Пропускаем записи с пустым nm_id
-      if (!sale.nm_id || sale.nm_id.trim() === "") return
-
       // Определяем тип операции на основе классификации
       const opType = sale.operation_type || 'sale'
       const isSale = opType === 'sale'
@@ -998,8 +996,9 @@ export default function DashboardPage() {
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
 
-      // Пропускаем возвраты (только для структуры расходов)
-      if (isReturn) return
+      // Для структуры расходов нельзя отбрасывать записи без nm_id:
+      // хранение/штрафы/логистика часто приходят без привязки к товару.
+      if ((!sale.nm_id || sale.nm_id.trim() === "") && (isSale || isReturn)) return
 
       // Для разных типов операций используем разные ключи дедупликации
       // Если есть srid, используем его как самый надежный идентификатор
@@ -1120,6 +1119,9 @@ export default function DashboardPage() {
       advertising = Number(sale.advertising) || 0
       acquiring = Number(sale.acquiring_fee) || 0
       penalty = Math.abs(Number(sale.penalty) || 0)
+      // KPI учитывает cashback_commission_change в комиссии, поэтому
+      // включаем его и в структуру расходов для консистентности сумм.
+      commission += Number(sale.cashback_commission_change) || 0
 
       // Дополнительная обработка для специфических типов, если поля пустые
       if (isStorage && storage === 0) {
@@ -1129,11 +1131,11 @@ export default function DashboardPage() {
         penalty = Math.abs(Number(sale.price)) || 0
       }
 
-      // Себестоимость
+      // Себестоимость: для структуры расходов считаем как абсолютный расход,
+      // чтобы совпадать с KPI (backend MetricsService использует abs(quantity)).
       if (sale.cost_price) {
         const cpTotal = Number(sale.cost_price) * quantity
-        if (isReturn) costPrice = -cpTotal
-        else costPrice = cpTotal
+        costPrice = cpTotal
       }
 
       // Если это компенсация от WB, она может уменьшать расходы или увеличивать выручку
@@ -1185,15 +1187,15 @@ export default function DashboardPage() {
       // Преобразуем в массив для графика структуры расходов
       let expensesData = Array.from(expensesGroupedData.entries())
         .map(([key, data]) => {
-          const costPrice = Math.round(data.costPrice)
-          const logistics = Math.round(data.logistics)
-          const commission = Math.round(data.commission)
-          const storage = Math.round(data.storage)
-          const acquiring = Math.round(data.acquiring)
-          const penalty = Math.round(data.penalty)
+          const costPrice = Number(data.costPrice) || 0
+          const logistics = Number(data.logistics) || 0
+          const commission = Number(data.commission) || 0
+          const storage = Number(data.storage) || 0
+          const acquiring = Number(data.acquiring) || 0
+          const penalty = Number(data.penalty) || 0
 
           // Добавляем расходы на рекламу из WBAdvertStats пропорционально выручке периода
-          const advertisingFromSales = Math.round(data.advertising) // Из SalesData (старые данные)
+          const advertisingFromSales = Number(data.advertising) || 0 // Из SalesData (старые данные)
           let advertisingFromStats = 0
 
           if (totalAdvertisingFromStats > 0) {
@@ -1201,10 +1203,10 @@ export default function DashboardPage() {
               // Используем выручку из revenueByPeriod если доступна, иначе вычисляем из данных
               const periodRevenue = revenueByPeriod.get(key) || (costPrice + commission + logistics + storage + acquiring + penalty)
               // Распределяем пропорционально выручке периода
-              advertisingFromStats = Math.round((totalAdvertisingFromStats * periodRevenue) / totalRevenueByPeriod)
+              advertisingFromStats = (totalAdvertisingFromStats * periodRevenue) / totalRevenueByPeriod
             } else {
               // Распределяем равномерно по всем периодам
-              advertisingFromStats = Math.round(totalAdvertisingFromStats / expensesGroupedData.size)
+              advertisingFromStats = totalAdvertisingFromStats / expensesGroupedData.size
             }
           }
 

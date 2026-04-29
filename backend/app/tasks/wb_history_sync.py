@@ -8,7 +8,8 @@ from app.models.wb_account import WBAccount
 from app.models.sync_task import SyncTask
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
-from app.services.wb_stats_client import WBStatsClient
+from app.services.wb_service import WBService
+from app.services.wb_stats_client import WBRateLimitError, WBStatsClient
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
@@ -65,7 +66,7 @@ def update_task_progress(db: Session, task_id: int, progress: int, message: str,
 
 
 def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
-               chunk_start: date, chunk_end: date, task_id: int) -> int:
+               chunk_start: date, chunk_end: date, task_id: int, on_rate_limit=None) -> int:
     """
     Синхронизация одного чанка данных с использованием bulk операций
 
@@ -85,7 +86,8 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
             sales_data = client.get_sales_report(
                 date_from=chunk_start.isoformat(),
                 date_to=chunk_end.isoformat(),
-                rrdid=rrdid
+                rrdid=rrdid,
+                on_rate_limit=on_rate_limit,
             )
 
             logger.info(f"[sync_chunk] Получено данных: {len(sales_data) if sales_data else 0} записей")
@@ -110,23 +112,10 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
             logger.info(f"[DEBUG] Уникальные doc_type_name: {sorted(doc_types)}")
             logger.info(f"[DEBUG] Уникальные supplier_oper_name: {sorted(oper_names)}")
 
-            # Фильтруем только продажи: doc_type_name="Продажа" И supplier_oper_name="Продажа"
-            # Это соответствует фильтру в Excel: "Тип документа = Продажа" И "Обоснование для оплаты = Продажа"
-            sales_only = []
-            filtered_out_not_sale = 0
-            
-            for item in sales_data:
-                doc_type = item.get("doc_type_name", "") or item.get("docTypeName", "")
-                oper_name = item.get("supplier_oper_name", "") or item.get("supplierOperName", "")
-                
-                # Только продажи
-                if doc_type == "Продажа" and oper_name == "Продажа":
-                    sales_only.append(item)
-                else:
-                    filtered_out_not_sale += 1
-            
-            logger.info(f"После фильтрации продаж: {len(sales_only)} записей (из {len(sales_data)} всего)")
-            logger.info(f"Отфильтровано: {filtered_out_not_sale} не продажи")
+            logger.info(
+                "Обрабатываем все операции WB без фильтра только продаж: %s записей",
+                len(sales_data),
+            )
 
             # Подготавливаем данные для bulk вставки
             bulk_insert_data = []
@@ -141,7 +130,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
             )
             existing_srids = {s[0] for s in existing_srids if s[0]}
 
-            for item in sales_only:
+            for item in sales_data:
                 # Получаем srid для уникальной идентификации записи
                 srid = str(item.get("odid", "") or item.get("rrd_id", "") or "")
                 
@@ -276,10 +265,10 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                     existing.commission = abs(total_sale_amount - ppvz_for_pay) if total_sale_amount > 0 else Decimal(0)
                     existing.logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
                     existing.delivery_rub = delivery_rub
-                    existing.storage_fee = Decimal(str(item.get("storage_fee", 0) or 0))
+                    existing.storage_fee = Decimal(str(item.get("storage_fee", 0) or item.get("storageFee", 0) or 0))
                     existing.penalty = Decimal(str(item.get("penalty", 0) or 0))
-                    existing.acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or 0))
-                    existing.advertising = Decimal(str(item.get("supplier_promo", 0) or 0))
+                    existing.acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or item.get("acquiringFee", 0) or 0))
+                    existing.advertising = Decimal(str(item.get("supplier_promo", 0) or item.get("supplierPromo", 0) or 0))
                     existing.document_type = item.get("doc_type_name", "")
                     existing.payment_reason = item.get("supplier_oper_name", "")
                     existing.operation_type = operation_type  # Обновляем классификацию!
@@ -324,11 +313,27 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
     client = None
     lock = get_distributed_lock()
     lock_token = None
+    lock_key = f"wb_sync:{wb_account_id}"
+    task = None
+    wb_account = None
+    idempotency_record = None
 
     try:
+        task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+        if not task:
+            logger.error(f"SyncTask {task_id} not found")
+            return
+
+        logger.info(f"[sync_wb_full_history_impl] task найден: id={task.id}, status={task.status}")
+
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
         if not wb_account:
             logger.error(f"WBAccount {wb_account_id} not found")
+            task.status = "failed"
+            task.error_message = f"WBAccount {wb_account_id} not found"
+            task.message = "Аккаунт Wildberries не найден"
+            task.completed_at = datetime.now()
+            db.commit()
             return
         logger.info(f"[sync_wb_full_history_impl] wb_account найден: id={wb_account.id}, is_fully_synced={wb_account.is_fully_synced}")
 
@@ -339,17 +344,9 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
                 wb_account.id,
                 seller_cooldown_seconds,
             )
-            task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
-            if task:
-                _mark_task_pending_with_cooldown(task, seller_cooldown_seconds)
-                db.commit()
+            _mark_task_pending_with_cooldown(task, seller_cooldown_seconds)
+            db.commit()
             return
-
-        task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
-        if not task:
-            logger.error(f"SyncTask {task_id} not found")
-            return
-        logger.info(f"[sync_wb_full_history_impl] task найден: id={task.id}, status={task.status}")
 
         if not wb_account.is_fully_synced:
             logger.info(f"[sync_wb_full_history_impl] Запуск полной синхронизации")
@@ -418,7 +415,6 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
         # Получаем distributed lock
         # Сериализуем все sync-задачи одного аккаунта, чтобы не создавать burst запросов к WB.
-        lock_key = f"wb_sync:{wb_account_id}"
         if lock:
             try:
                 lock_token = lock.acquire(
@@ -458,6 +454,7 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
         total_chunks = (total_days // CHUNK_SIZE_DAYS) + (1 if total_days % CHUNK_SIZE_DAYS > 0 else 0)
 
         task.status = "running"
+        task.error_message = None
         task.started_at = datetime.now()
         task.task_type = task_type
         task.date_from = start_date
@@ -482,6 +479,16 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
         backoff_delay = BACKOFF_INITIAL
 
+        def handle_rate_limit(wait_seconds: int, attempt: int, max_retries: int, response=None) -> None:
+            retry_in_seconds = _set_seller_cooldown_seconds(wb_account, wait_seconds)
+            task.status = "running"
+            task.message = (
+                f"WB_COOLDOWN:{retry_in_seconds}:WB временно ограничил запросы. "
+                f"Следующая попытка через {retry_in_seconds} сек. "
+                f"Повтор {attempt}/{max_retries}."
+            )
+            db.commit()
+
         while current_date < end_date:
             chunk_end = min(current_date + timedelta(days=CHUNK_SIZE_DAYS), end_date)
 
@@ -492,7 +499,7 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
             try:
                 chunk_imported = sync_chunk(
-                    db, client, wb_account, current_date, chunk_end, task_id
+                    db, client, wb_account, current_date, chunk_end, task_id, on_rate_limit=handle_rate_limit
                 )
                 records_imported += chunk_imported
 
@@ -525,12 +532,29 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
             except Exception as e:
                 logger.error(f"Ошибка при синхронизации чанка {current_date} - {chunk_end}: {e}")
 
+                if isinstance(e, WBRateLimitError):
+                    retry_in_seconds = e.retry_in_seconds
+                    logger.warning(
+                        "[sync_wb_full_history_impl] WB rate limit для account_id=%s. Ожидание %s сек. по заголовкам WB.",
+                        wb_account.id,
+                        retry_in_seconds,
+                    )
+                    retry_in_seconds = _set_seller_cooldown_seconds(wb_account, retry_in_seconds)
+                    _mark_task_pending_with_cooldown(task, retry_in_seconds)
+                    db.commit()
+                    time.sleep(retry_in_seconds)
+                    task.status = "running"
+                    task.message = f"Продолжаем загрузку после cooldown WB..."
+                    db.commit()
+                    continue
+
                 if "429" in str(e) or "Too Many Requests" in str(e):
                     retry_in_seconds = _set_seller_cooldown_seconds(wb_account, backoff_delay)
                     _mark_task_pending_with_cooldown(task, retry_in_seconds)
                     db.commit()
-                    time.sleep(backoff_delay)
+                    time.sleep(retry_in_seconds)
                     task.status = "running"
+                    task.message = "Продолжаем загрузку после cooldown WB..."
                     db.commit()
 
                     backoff_delay = min(backoff_delay * BACKOFF_MULTIPLIER, BACKOFF_MAX)
@@ -731,9 +755,11 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
 
     except Exception as e:
         logger.error(f"Критическая ошибка при синхронизации аккаунта {wb_account_id}: {e}", exc_info=True)
-        if task:
+        db.rollback()
+        if task is not None:
             task.status = "failed"
             task.error_message = str(e)
+            task.message = "Синхронизация завершилась с ошибкой"
             task.completed_at = datetime.now()
             db.commit()
 

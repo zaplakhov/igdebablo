@@ -3,7 +3,7 @@
 """
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import List, Dict, Optional
 from decimal import Decimal
 import logging
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 class AdvertisingSyncService:
     """Сервис для синхронизации рекламных расходов"""
+
+    ADV_MAX_RANGE_DAYS = 30
 
     @staticmethod
     async def sync_advertising_expenses(
@@ -43,6 +45,72 @@ class AdvertisingSyncService:
                 "total_advertising": Decimal
             }
         """
+        if date_from > date_to:
+            logger.warning(
+                "Adv Sync: Некорректный диапазон дат: %s - %s",
+                date_from,
+                date_to,
+            )
+            return {
+                "campaigns_found": 0,
+                "stats_records": 0,
+                "records_saved": 0,
+                "total_advertising": Decimal(0),
+            }
+
+        # В Adv API есть ограничение на диапазон fullstats (до ~31 дня).
+        # Чтобы не получать 400 "max date range 31 days", автоматически делим период на чанки.
+        total_days = (date_to - date_from).days
+        if total_days > AdvertisingSyncService.ADV_MAX_RANGE_DAYS:
+            logger.info(
+                "Adv Sync: Период %s - %s превышает лимит Adv API, запускаем чанки по %s дней",
+                date_from,
+                date_to,
+                AdvertisingSyncService.ADV_MAX_RANGE_DAYS,
+            )
+
+            total_stats = {
+                "campaigns_found": 0,
+                "stats_records": 0,
+                "records_saved": 0,
+                "total_advertising": Decimal(0),
+            }
+
+            current_date = date_from
+            chunk_index = 1
+
+            while current_date <= date_to:
+                chunk_end = min(
+                    current_date + timedelta(days=AdvertisingSyncService.ADV_MAX_RANGE_DAYS),
+                    date_to,
+                )
+                logger.info(
+                    "Adv Sync: Чанк %s: %s - %s",
+                    chunk_index,
+                    current_date,
+                    chunk_end,
+                )
+
+                chunk_stats = await AdvertisingSyncService.sync_advertising_expenses(
+                    db=db,
+                    wb_account=wb_account,
+                    date_from=current_date,
+                    date_to=chunk_end,
+                )
+
+                total_stats["campaigns_found"] = max(
+                    total_stats["campaigns_found"],
+                    int(chunk_stats.get("campaigns_found") or 0),
+                )
+                total_stats["stats_records"] += int(chunk_stats.get("stats_records") or 0)
+                total_stats["records_saved"] += int(chunk_stats.get("records_saved") or 0)
+                total_stats["total_advertising"] += Decimal(str(chunk_stats.get("total_advertising") or 0))
+
+                current_date = chunk_end + timedelta(days=1)
+                chunk_index += 1
+
+            return total_stats
+
         # Расшифровываем API ключ
         decrypted_api_key = decrypt_token(wb_account.api_key)
         
@@ -366,4 +434,3 @@ class AdvertisingSyncService:
             logger.info(f"Adv Sync: Сохранено {saved_count} записей рекламной статистики")
         
         return saved_count
-
