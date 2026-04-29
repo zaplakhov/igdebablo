@@ -126,8 +126,11 @@ def sync_wb_incremental_for_all_accounts():
 
     db = SessionLocal()
     try:
-        # Получаем все активные аккаунты WB
-        accounts = db.query(WBAccount).all()
+        # Получаем только активные аккаунты, завершившие полную синхронизацию
+        accounts = db.query(WBAccount).filter(
+            WBAccount.is_active.is_(True),
+            WBAccount.is_fully_synced.is_(True),
+        ).all()
         logger.info(f"[sync_wb_incremental_for_all_accounts] Найдено {len(accounts)} активных аккаунтов")
 
         # Запускаем инкрементное обновление для каждого аккаунта
@@ -160,8 +163,11 @@ def check_corrections_for_all_accounts(days_back: int = 7):
 
     db = SessionLocal()
     try:
-        # Получаем все активные аккаунты WB
-        accounts = db.query(WBAccount).all()
+        # Получаем только активные аккаунты, завершившие полную синхронизацию
+        accounts = db.query(WBAccount).filter(
+            WBAccount.is_active.is_(True),
+            WBAccount.is_fully_synced.is_(True),
+        ).all()
         logger.info(f"[check_corrections_for_all_accounts] Найдено {len(accounts)} активных аккаунтов")
 
         # Запускаем проверку для каждого аккаунта

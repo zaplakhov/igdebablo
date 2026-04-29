@@ -14,7 +14,7 @@ import base64
 import json
 import logging
 import certifi
-from typing import List, Dict, Optional
+from typing import Callable, List, Dict, Optional
 from functools import wraps
 from datetime import date, datetime
 
@@ -22,6 +22,15 @@ logger = logging.getLogger(__name__)
 
 # Подавляем предупреждения о небезопасных SSL запросах
 warnings.filterwarnings('ignore', message='Unverified HTTPS request')
+
+
+class WBRateLimitError(Exception):
+    """Ошибка rate limit WB с точным временем ожидания."""
+
+    def __init__(self, retry_in_seconds: int, response=None):
+        self.retry_in_seconds = max(int(retry_in_seconds), 1)
+        self.response = response
+        super().__init__(f"429 Too Many Requests (retry in {self.retry_in_seconds}s)")
 
 
 def is_test_token(api_key: str) -> bool:
@@ -65,6 +74,7 @@ def retry_request(max_retries: int = 10, initial_delay: int = 1):
         def wrapper(*args, **kwargs):
             delay = initial_delay
             last_exception = None
+            on_rate_limit = kwargs.get("on_rate_limit")
 
             def get_wait_time(response, attempt: int) -> int:
                 """Подбирает паузу по заголовкам WB rate limit."""
@@ -85,8 +95,13 @@ def retry_request(max_retries: int = 10, initial_delay: int = 1):
                 except requests.exceptions.HTTPError as e:
                     if e.response.status_code == 429:
                         # Rate limit exceeded - ждем с экспоненциальной задержкой
+                        wait_time = get_wait_time(e.response, attempt)
                         if attempt < max_retries - 1:
-                            wait_time = get_wait_time(e.response, attempt)
+                            if callable(on_rate_limit):
+                                try:
+                                    on_rate_limit(wait_time, attempt + 1, max_retries, e.response)
+                                except Exception:
+                                    logger.warning("[WB API] Ошибка callback on_rate_limit", exc_info=True)
                             logger.warning(
                                 "[WB API] 429 Too Many Requests. Ожидание %s сек. перед повтором (%s/%s)",
                                 wait_time,
@@ -97,10 +112,12 @@ def retry_request(max_retries: int = 10, initial_delay: int = 1):
                             last_exception = e
                             continue
                         else:
-                            raise Exception(f"Rate limit exceeded after {max_retries} attempts")
+                            raise WBRateLimitError(wait_time, response=e.response) from e
                     else:
                         # Другая HTTP ошибка - пробрасываем дальше
                         raise
+                except WBRateLimitError:
+                    raise
                 except Exception as e:
                     # Другие ошибки - пробрасываем дальше
                     raise
@@ -188,7 +205,8 @@ class WBStatsClient:
         date_from: str,
         date_to: str,
         limit: int = 100000,
-        rrdid: int = 0
+        rrdid: int = 0,
+        on_rate_limit: Optional[Callable[[int, int, int, Optional[requests.Response]], None]] = None,
     ) -> List[Dict]:
         """
         Получение детального отчета о продажах за период

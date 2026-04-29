@@ -71,8 +71,8 @@ services:
       "
     restart: unless-stopped
 
-  # Celery Worker
-  celery_worker:
+  # Celery Worker для полной загрузки истории
+  celery_worker_full_history:
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -93,8 +93,40 @@ services:
       sh -c "
         echo 'Ожидание готовности PostgreSQL и Redis...' &&
         sleep 10 &&
-        echo 'Запуск Celery Worker...' &&
-        celery -A app.celery_app worker --loglevel=info --concurrency=2
+        echo 'Запуск Celery Worker (full_history)...' &&
+        celery -A app.celery_app worker --loglevel=info --concurrency=1 -Q wb_full_history
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Celery Worker для регулярных обновлений
+  celery_worker_regular:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-igdebablo}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    volumes:
+      - backend_logs:/app/logs
+    healthcheck:
+      test: ["CMD", "celery", "-A", "app.celery_app", "inspect", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    command: >
+      sh -c "
+        echo 'Ожидание готовности PostgreSQL и Redis...' &&
+        sleep 10 &&
+        echo 'Запуск Celery Worker (regular)...' &&
+        celery -A app.celery_app worker --loglevel=info --concurrency=4 -Q wb_incremental,wb_corrections,seller_safety,default
       "
     depends_on:
       postgres:

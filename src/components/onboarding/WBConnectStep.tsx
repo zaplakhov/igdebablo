@@ -38,6 +38,36 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
 
     const [syncError, setSyncError] = React.useState<string | null>(null)
 
+    const formatRetryLabel = React.useCallback((retryInSeconds?: number | null) => {
+        if (!retryInSeconds || retryInSeconds <= 0) {
+            return null
+        }
+
+        if (retryInSeconds < 60) {
+            return `${retryInSeconds} сек.`
+        }
+
+        const minutes = Math.floor(retryInSeconds / 60)
+        const seconds = retryInSeconds % 60
+        return seconds > 0 ? `${minutes} мин. ${seconds} сек.` : `${minutes} мин.`
+    }, [])
+
+    const getBottomStatusMessage = React.useCallback((task: SyncTask) => {
+        const rawMessage = task.message || ""
+        const rawStatusReason = task.status_reason || ""
+
+        const isWbDelay = Boolean(task.retry_in_seconds)
+            || rawMessage.startsWith("WB_COOLDOWN:")
+            || /ограничил запросы|cooldown|429|Too Many Requests/i.test(rawMessage)
+            || /ограничил запросы|cooldown|429|Too Many Requests/i.test(rawStatusReason)
+
+        if (isWbDelay) {
+            return "Задержка загрузки: WB API временно не отвечает. Повторим автоматически"
+        }
+
+        return "Идет загрузка данных"
+    }, [])
+
     const pollSyncTask = React.useCallback((taskId: number) => {
         const pollInterval = setInterval(async () => {
             try {
@@ -136,11 +166,15 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
                 </div>
 
                 <div className="space-y-2">
-                    <div className="flex justify-between text-sm">
-                        <span>{syncTask.message || 'Загрузка...'}</span>
-                        <span>{syncTask.progress}%</span>
-                    </div>
+                    <p className="text-sm text-center">Загрузка данных.. {syncTask.progress}%</p>
                     <Progress value={syncTask.progress} className="h-2" />
+
+                    {(getBottomStatusMessage(syncTask) || syncTask.retry_in_seconds) && (
+                        <p className="text-xs text-muted-foreground text-center">
+                            {getBottomStatusMessage(syncTask) || 'Wildberries временно ограничил запросы.'}
+                            {syncTask.retry_in_seconds ? ` Следующая попытка через ${formatRetryLabel(syncTask.retry_in_seconds)}.` : ''}
+                        </p>
+                    )}
                     {syncTask.records_imported > 0 && (
                         <p className="text-xs text-muted-foreground text-center">
                             Загружено: {syncTask.records_imported.toLocaleString()} записей

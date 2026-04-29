@@ -144,29 +144,51 @@ else
     exit 1
 fi
 
-# Шаг 5: Запуск Celery Worker
+# Шаг 5: Запуск Celery Worker'ов
 echo ""
-echo "📋 Шаг 5: Запуск Celery Worker..."
-if ! pgrep -f "celery.*worker" > /dev/null; then
-    echo "Запуск Celery Worker..."
+echo "📋 Шаг 5: Запуск Celery Worker'ов..."
+if ! pgrep -f "celery.*worker.*-Q wb_full_history" > /dev/null; then
+    echo "Запуск Celery Worker для full_history..."
     activate_backend_venv
     
-    nohup celery -A app.celery_app worker --loglevel=info > /tmp/celery_worker.log 2>&1 &
-    CELERY_WORKER_PID=$!
-    echo "Celery Worker запущен (PID: $CELERY_WORKER_PID)"
-    echo "Логи: /tmp/celery_worker.log"
+    nohup celery -A app.celery_app worker --loglevel=info --concurrency=1 -Q wb_full_history > /tmp/celery_full_history.log 2>&1 &
+    CELERY_FULL_HISTORY_PID=$!
+    echo "Celery Worker full_history запущен (PID: $CELERY_FULL_HISTORY_PID)"
+    echo "Логи: /tmp/celery_full_history.log"
     
     cd "$PROJECT_ROOT"
     sleep 3
 else
-    echo -e "${YELLOW}⚠️  Celery Worker уже запущен${NC}"
+    echo -e "${YELLOW}⚠️  Celery Worker full_history уже запущен${NC}"
 fi
 
-if pgrep -f "celery.*worker" > /dev/null; then
-    echo -e "${GREEN}✅ Celery Worker работает${NC}"
+if ! pgrep -f "celery.*worker.*-Q wb_incremental,wb_corrections,seller_safety,default" > /dev/null; then
+    echo "Запуск Celery Worker для regular задач..."
+    activate_backend_venv
+
+    nohup celery -A app.celery_app worker --loglevel=info --concurrency=4 -Q wb_incremental,wb_corrections,seller_safety,default > /tmp/celery_regular.log 2>&1 &
+    CELERY_REGULAR_PID=$!
+    echo "Celery Worker regular запущен (PID: $CELERY_REGULAR_PID)"
+    echo "Логи: /tmp/celery_regular.log"
+
+    cd "$PROJECT_ROOT"
+    sleep 3
 else
-    echo -e "${RED}❌ Не удалось запустить Celery Worker${NC}"
-    echo "Логи: /tmp/celery_worker.log"
+    echo -e "${YELLOW}⚠️  Celery Worker regular уже запущен${NC}"
+fi
+
+if pgrep -f "celery.*worker.*-Q wb_full_history" > /dev/null; then
+    echo -e "${GREEN}✅ Celery Worker full_history работает${NC}"
+else
+    echo -e "${RED}❌ Не удалось запустить Celery Worker full_history${NC}"
+    echo "Логи: /tmp/celery_full_history.log"
+fi
+
+if pgrep -f "celery.*worker.*-Q wb_incremental,wb_corrections,seller_safety,default" > /dev/null; then
+    echo -e "${GREEN}✅ Celery Worker regular работает${NC}"
+else
+    echo -e "${RED}❌ Не удалось запустить Celery Worker regular${NC}"
+    echo "Логи: /tmp/celery_regular.log"
 fi
 
 # Шаг 6: Запуск Celery Beat

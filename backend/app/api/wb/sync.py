@@ -38,6 +38,12 @@ def _to_sync_task_response(task: SyncTask, db: Session) -> SyncTaskResponse:
 
             cooldown_until = datetime.utcnow() + timedelta(seconds=retry_in_seconds)
             status_reason = "WB временно ограничил запросы. Повторим автоматически после cooldown."
+            logger.info(
+                "[sync_task_status] task_id=%s wb_account_id=%s retry_in_seconds=%s source=task_message_marker",
+                task.id,
+                task.wb_account_id,
+                retry_in_seconds,
+            )
     elif task.status == "pending":
         status_reason = "Задача ожидает свободный слот синхронизации."
 
@@ -51,6 +57,12 @@ def _to_sync_task_response(task: SyncTask, db: Session) -> SyncTaskResponse:
 
                 cooldown_until = datetime.utcnow() + timedelta(seconds=retry_in_seconds)
                 status_reason = "WB временно ограничил запросы. Повторим автоматически после cooldown."
+                logger.info(
+                    "[sync_task_status] task_id=%s wb_account_id=%s retry_in_seconds=%s source=redis_seller_cooldown_ttl",
+                    task.id,
+                    task.wb_account_id,
+                    retry_in_seconds,
+                )
 
     return SyncTaskResponse(
         id=task.id,
