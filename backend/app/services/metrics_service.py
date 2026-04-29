@@ -192,7 +192,6 @@ class MetricsService:
             "advertising": advertising_total,  # Реклама
             "acquiring": Decimal(0),      # Эквайринг
             "penalty": Decimal(0),        # Штрафы
-            "paid_acceptance": Decimal(0), # Платная приёмка
         }
         
         for sale in sales_data:
@@ -219,9 +218,13 @@ class MetricsService:
             
             # Логистика: суммируем logistics
             # delivery_rub уже включен в sale.logistics при нормализации (wb_parser.py),
-            # поэтому отдельно его добавлять не нужно, чтобы избежать двойного счета
+            # поэтому отдельно его добавлять не нужно, чтобы избежать двойного счета.
+            # Принятая бизнес-логика: платная приемка учитывается как часть логистики.
             if hasattr(sale, 'logistics') and sale.logistics:
                 expenses["logistics"] += Decimal(str(sale.logistics))
+            elif sale.operation_type in MetricsService.LOGISTICS_TYPES or sale.operation_type in MetricsService.PAID_ACCEPTANCE_TYPES:
+                if sale.price:
+                    expenses["logistics"] += abs(Decimal(str(sale.price)))
             
             # Хранение: используем поле storage_fee ИЛИ operation_type == storage
             if hasattr(sale, 'storage_fee') and sale.storage_fee:
@@ -244,13 +247,6 @@ class MetricsService:
                 if sale.price:
                     expenses["penalty"] += abs(Decimal(str(sale.price)))
             
-            # Платная приёмка
-            if sale.operation_type in MetricsService.PAID_ACCEPTANCE_TYPES:
-                if sale.price:
-                    expenses["paid_acceptance"] += abs(Decimal(str(sale.price)))
-                elif hasattr(sale, 'additional_payment') and sale.additional_payment:
-                    expenses["paid_acceptance"] += abs(Decimal(str(sale.additional_payment)))
-            
             # Реклама (если она есть в самой записи SalesData)
             if hasattr(sale, 'advertising') and sale.advertising:
                 expenses["advertising"] += Decimal(str(sale.advertising))
@@ -271,7 +267,6 @@ class MetricsService:
             expenses["advertising"],
             expenses["acquiring"],
             expenses["penalty"],
-            expenses["paid_acceptance"],
         ])
         
         return expenses
@@ -398,4 +393,3 @@ class MetricsService:
             "advertising": advertising_total,
             "sold_quantity": sold_quantity,
         }
-

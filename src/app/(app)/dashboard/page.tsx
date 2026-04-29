@@ -646,6 +646,7 @@ export default function DashboardPage() {
       const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
+      const isAcceptance = opType === 'acceptance' || opType === 'acceptance_recalc'
 
       // Для продаж/возвратов nm_id обязателен, но для расходных операций
       // (хранение, логистика, штрафы и т.п.) WB может не присылать nm_id.
@@ -656,7 +657,7 @@ export default function DashboardPage() {
       if (sale.srid) {
         recordKey = `${sale.srid}_${opType}`
       } else {
-        recordKey = isSale || isReturn || isLogisticsDelivery || isStorage || isPenalty
+        recordKey = isSale || isReturn || isLogisticsDelivery || isStorage || isPenalty || isAcceptance
           ? `${sale.nm_id || '0'}_${sale.sale_dt}_${opType}_${sale.id}`
           : `${sale.nm_id || '0'}_${sale.sale_dt}_${sale.quantity}_${sale.id}`
       }
@@ -995,6 +996,7 @@ export default function DashboardPage() {
       const isLogisticsDelivery = opType === 'logistics_delivery'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
+      const isAcceptance = opType === 'acceptance' || opType === 'acceptance_recalc'
 
       // Для структуры расходов нельзя отбрасывать записи без nm_id:
       // хранение/штрафы/логистика часто приходят без привязки к товару.
@@ -1007,7 +1009,7 @@ export default function DashboardPage() {
         recordKey = `${sale.srid}_${opType}`
       } else {
         // Если srid нет, используем комбинацию полей
-        recordKey = isSale || isLogisticsDelivery || isStorage || isPenalty
+        recordKey = isSale || isLogisticsDelivery || isStorage || isPenalty || isAcceptance
           ? `${sale.nm_id || '0'}_${sale.sale_dt}_${opType}_${sale.id}`
           : `${sale.nm_id || '0'}_${sale.sale_dt}_${sale.quantity}_${sale.id}`
       }
@@ -1105,6 +1107,7 @@ export default function DashboardPage() {
       const isReturn = opType === 'return'
       const isStorage = opType === 'storage'
       const isPenalty = opType === 'penalty'
+      const isAcceptance = opType === 'acceptance' || opType === 'acceptance_recalc'
       const isReimbursement = opType === 'reimbursement' || opType === 'pvz_reimbursement'
 
       let costPrice = 0, logistics = 0, commission = 0, storage = 0, advertising = 0, acquiring = 0, penalty = 0
@@ -1124,6 +1127,9 @@ export default function DashboardPage() {
       commission += Number(sale.cashback_commission_change) || 0
 
       // Дополнительная обработка для специфических типов, если поля пустые
+      if (isAcceptance && logistics === 0) {
+        logistics = Math.abs(Number(sale.price)) || 0
+      }
       if (isStorage && storage === 0) {
         storage = Math.abs(Number(sale.price)) || 0
       }
