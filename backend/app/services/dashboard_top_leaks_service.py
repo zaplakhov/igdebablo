@@ -196,10 +196,19 @@ class DashboardTopLeaksService:
                 reason = "рост логистики"
             elif returns_status == "critical":
                 reason = "рост возвратов"
-            elif status == "warn":
-                reason = "метрика требует внимания"
+            elif margin_status == "warn":
+                reason = "маржа ниже цели"
+            elif drr_status == "warn":
+                reason = "DRR выше цели"
+            elif logistics_status == "warn":
+                reason = "логистика выше цели"
+            elif returns_status == "warn":
+                reason = "возвраты выше цели"
             else:
                 reason = "стабильный показатель"
+
+            if status == "ok" and bucket.gross_profit >= Decimal("0"):
+                continue
 
             trend_values: list[str] = []
             cursor = period_from

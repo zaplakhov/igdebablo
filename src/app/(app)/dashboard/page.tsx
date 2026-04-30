@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { format } from "date-fns"
-import { Calendar as CalendarIcon, RefreshCw } from "lucide-react"
+import { AlertTriangle, Calendar as CalendarIcon, CheckCircle2, RefreshCw, Search } from "lucide-react"
 import type { DateRange } from "react-day-picker"
 import {
   Area,
@@ -99,6 +99,7 @@ const invalidSkuKeys = new Set(["", "none", "null", "unknown", "nan", "0", "unkn
 function isVisibleTopLeakItem(item: DashboardTopLeaksItem) {
   const skuKey = String(item.name || item.id || "").trim().toLowerCase()
   if (invalidSkuKeys.has(skuKey)) return false
+  if (item.status === "ok" && parseAmount(item.gross_profit) >= 0) return false
 
   return [
     item.revenue,
@@ -138,6 +139,11 @@ function formatKpiCurrent(item: DashboardKpiV2Card) {
 function formatKpiDeltaAbs(item: DashboardKpiV2Card) {
   if (isPercentMetric(item.key, item.label)) return formatPercentPoints(item.delta_abs)
   return formatMoney(item.delta_abs, { signed: true })
+}
+
+function formatChangeDelta(item: DashboardChangeItem) {
+  if (isPercentMetric(item.key, item.label)) return formatPercentPoints(item.value)
+  return formatMoney(item.value, { signed: true })
 }
 
 function formatNullablePercent(value: string | null | undefined, options: { signed?: boolean } = {}) {
@@ -222,6 +228,18 @@ function StatusBadge({ status, children }: { status: string; children?: React.Re
   )
 }
 
+function KpiStatusBadge({ item }: { item: DashboardKpiV2Card }) {
+  if (item.status === "ok" && item.meaning === "worsened") {
+    return <StatusBadge status="warn">хуже периода</StatusBadge>
+  }
+
+  if (item.status === "ok" && item.meaning === "improved") {
+    return <StatusBadge status="ok">лучше периода</StatusBadge>
+  }
+
+  return <StatusBadge status={item.status} />
+}
+
 function KpiCard({ item }: { item: DashboardKpiV2Card }) {
   const worsened = item.meaning === "worsened"
   const improved = item.meaning === "improved"
@@ -237,7 +255,7 @@ function KpiCard({ item }: { item: DashboardKpiV2Card }) {
             <div className="text-sm text-slate-500 dark:text-muted-foreground">{item.label}</div>
             <div className="mt-1 text-2xl font-semibold tracking-tight">{current}</div>
           </div>
-          <StatusBadge status={item.status} />
+          <KpiStatusBadge item={item} />
         </div>
         <div
           className={cn(
@@ -702,34 +720,88 @@ function TopLeaksTable({ items }: { items: DashboardTopLeaksItem[] }) {
   )
 }
 
-function WhatChanged({ improved, worsened }: { improved: DashboardChangeItem[]; worsened: DashboardChangeItem[] }) {
+function PeriodReview({
+  improved,
+  worsened,
+  topLeaks,
+}: {
+  improved: DashboardChangeItem[]
+  worsened: DashboardChangeItem[]
+  topLeaks: DashboardTopLeaksItem[]
+}) {
   const visible = [...worsened.slice(0, 3), ...improved.slice(0, 2)]
   if (visible.length === 0) return null
+
+  const primaryRisk = worsened[0] ?? null
+  const primarySupport = improved[0] ?? null
+  const visibleLeaks = topLeaks.filter(isVisibleTopLeakItem)
+  const hasWorsening = worsened.length > 0
+  const reviewText = hasWorsening
+    ? primarySupport
+      ? `${primarySupport.label} улучшилась, но эффективность периода просела: показатель ${primaryRisk?.label ?? "части метрик"} ухудшился.`
+      : `В периоде есть просадка: показатель ${primaryRisk?.label ?? "части метрик"} ухудшился относительно прошлого периода.`
+    : "Ключевые показатели улучшились относительно прошлого периода, критичных просадок в динамике не видно."
 
   return (
     <Card className="rounded-lg border-slate-200 bg-white shadow-sm dark:border-border dark:bg-card">
       <div className="p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-semibold">Почему изменилась прибыль</h2>
-            <p className="mt-1 text-sm text-slate-500">Главные изменения к прошлому периоду</p>
+            <h2 className="text-xl font-semibold">Разбор периода</h2>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-500">{reviewText}</p>
           </div>
           <StatusBadge status={worsened.length > 0 ? "critical" : "ok"}>
-            {worsened.length > 0 ? "есть просадка" : "улучшение"}
+            {worsened.length > 0 ? "есть точки внимания" : "период лучше"}
           </StatusBadge>
         </div>
-        <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {visible.map((item) => (
-            <div key={item.key} className="rounded-lg border border-slate-200 p-4 dark:border-border">
-              <div className="text-sm text-slate-500">{item.label}</div>
-              <div className="mt-1 text-lg font-semibold">
-                {isPercentMetric(item.key, item.label) ? formatPercent(item.value) : formatMoney(item.value)}
+        <div className="mt-5 grid gap-3 lg:grid-cols-3">
+          <div className="rounded-lg border border-slate-200 p-4 dark:border-border">
+            <div className="flex items-center gap-2 text-sm font-medium text-rose-600">
+              <AlertTriangle className="h-4 w-4" />
+              Главный риск
+            </div>
+            {primaryRisk ? (
+              <div className="mt-3">
+                <div className="text-sm text-slate-500">{primaryRisk.label}</div>
+                <div className="mt-1 text-xl font-semibold">{formatChangeDelta(primaryRisk)}</div>
+                <div className="mt-2 text-sm text-rose-600">↓ {formatNullablePercent(primaryRisk.pct, { signed: true })}</div>
               </div>
-              <div className={cn("mt-2 text-sm", item.meaning === "worsened" ? "text-rose-600" : "text-emerald-600")}>
-                {item.meaning === "worsened" ? "↓" : "↑"} {formatNullablePercent(item.pct, { signed: true })}
+            ) : (
+              <div className="mt-3 text-sm leading-6 text-slate-500">Выраженной просадки к прошлому периоду нет.</div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-200 p-4 dark:border-border">
+            <div className="flex items-center gap-2 text-sm font-medium text-emerald-600">
+              <CheckCircle2 className="h-4 w-4" />
+              Что поддержало период
+            </div>
+            {primarySupport ? (
+              <div className="mt-3">
+                <div className="text-sm text-slate-500">{primarySupport.label}</div>
+                <div className="mt-1 text-xl font-semibold">{formatChangeDelta(primarySupport)}</div>
+                <div className="mt-2 text-sm text-emerald-600">↑ {formatNullablePercent(primarySupport.pct, { signed: true })}</div>
+              </div>
+            ) : (
+              <div className="mt-3 text-sm leading-6 text-slate-500">Сильного компенсирующего фактора не найдено.</div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-200 p-4 dark:border-border">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-muted-foreground">
+              <Search className="h-4 w-4" />
+              Где искать причину
+            </div>
+            <div className="mt-3">
+              <div className="text-sm text-slate-500">Проблемные SKU</div>
+              <div className="mt-1 text-xl font-semibold">{visibleLeaks.length} товаров</div>
+              <div className="mt-2 text-sm leading-6 text-slate-500">
+                {visibleLeaks.length > 0
+                  ? "Смотрите таблицу ниже: там товары с минусовой прибылью или проблемными метриками."
+                  : "Явных SKU-потерь за период не найдено."}
               </div>
             </div>
-          ))}
+          </div>
         </div>
       </div>
     </Card>
@@ -919,7 +991,11 @@ export default function DashboardPage() {
       <AccrualsChart data={accrualData} aggregation={aggregation} />
 
       {dashboardV2.summary ? (
-        <WhatChanged improved={dashboardV2.summary.what_changed.improved} worsened={dashboardV2.summary.what_changed.worsened} />
+        <PeriodReview
+          improved={dashboardV2.summary.what_changed.improved}
+          worsened={dashboardV2.summary.what_changed.worsened}
+          topLeaks={dashboardV2.topLeaks?.items ?? []}
+        />
       ) : null}
 
       {dashboardV2.waterfall ? (

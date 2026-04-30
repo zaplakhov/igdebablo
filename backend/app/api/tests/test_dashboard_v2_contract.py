@@ -478,6 +478,101 @@ def test_dashboard_top_leaks_ignores_unattributed_and_zero_sku_rows(client, db_s
     assert item_names == ["LOSS-SKU"]
 
 
+def test_dashboard_top_leaks_excludes_stable_profitable_sku(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-leaks-only", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7007",
+                sku="LOSS-SKU",
+                sale_dt=date(2026, 3, 14),
+                price=1000,
+                quantity=1,
+                commission=250,
+                logistics=180,
+                storage_fee=40,
+                penalty=0,
+                acquiring_fee=20,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=700,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="8008",
+                sku="STABLE-SKU",
+                sale_dt=date(2026, 3, 15),
+                price=1000,
+                quantity=1,
+                commission=100,
+                logistics=80,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=10,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=300,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="9009",
+                sku="WARN-SKU",
+                sale_dt=date(2026, 3, 16),
+                price=1000,
+                quantity=1,
+                commission=100,
+                logistics=80,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=10,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=650,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/top-leaks",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "dimension": "sku",
+            "limit": 5,
+            "offset": 0,
+            "sort": {"field": "gross_profit", "direction": "asc"},
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    item_names = [item["name"] for item in payload["items"]]
+    assert item_names == ["LOSS-SKU", "WARN-SKU"]
+    assert payload["items"][1]["reason"] == "маржа ниже цели"
+    assert payload["total"] == 2
+
+
 def test_dashboard_sales_dynamics_uses_backend_ssot_and_returns_empty_days(client, db_session) -> None:
     user = _create_user(db_session)
     wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-dynamics", is_active=True)
