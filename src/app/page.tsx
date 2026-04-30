@@ -15,6 +15,7 @@ import Link from "next/link"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
+import { checkAuth } from "@/lib/auth"
 import { useToast } from "@/hooks/use-toast"
 import { useLanguage } from "@/contexts/LanguageContext"
 
@@ -29,10 +30,18 @@ const getErrorMessage = (error: unknown, fallback: string) => {
 export default function LoginPage() {
   const router = useRouter()
   const { toast } = useToast()
-  const { t, mounted } = useLanguage()
+  const { t } = useLanguage()
   const [isLoading, setIsLoading] = React.useState(false)
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
+
+  React.useEffect(() => {
+    checkAuth().then((isAuth) => {
+      if (isAuth) {
+        router.replace("/dashboard")
+      }
+    })
+  }, [router])
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -54,21 +63,6 @@ export default function LoginPage() {
     } finally {
       setIsLoading(false)
     }
-  }
-
-  if (!mounted) {
-    return (
-      <main className="flex items-center justify-center min-h-screen bg-background p-4">
-        <Card className="w-full max-w-sm">
-          <CardHeader>
-            <div className="flex flex-col items-center text-center space-y-2">
-              <BotMessageSquare className="w-10 h-10 text-primary" />
-              <CardTitle className="text-3xl font-bold">И где бабло?</CardTitle>
-            </div>
-          </CardHeader>
-        </Card>
-      </main>
-    )
   }
 
   return (

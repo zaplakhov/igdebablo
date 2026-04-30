@@ -114,25 +114,6 @@ class WBService:
             db, user_id, date_from, date_to, category, sku, wb_account_id, delivery_type
         )
 
-    @staticmethod
-    def get_unit_economics(
-        db: Session,
-        user_id: int,
-        date_from: Optional[date] = None,
-        date_to: Optional[date] = None,
-        group_by: str = "sku",
-        category: Optional[str] = None,
-        sku: Optional[str] = None,
-    ) -> List[Dict]:
-        """
-        Получение unit economics данных
-
-        Перенаправляется в WBQueryService.get_unit_economics
-        """
-        return WBQueryService.get_unit_economics(
-            db, user_id, date_from, date_to, group_by, category, sku
-        )
-
     # ========== KPIs ==========
     # Перенаправление в WBKPIsService
 

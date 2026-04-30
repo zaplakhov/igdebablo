@@ -5,10 +5,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import date
 from typing import List, Optional, Dict, Any
-from decimal import Decimal
 
 from app.models.sales_data import SalesData
-from app.utils.wb_parser import calculate_unit_economics
 import logging
 
 logger = logging.getLogger(__name__)
@@ -157,83 +155,5 @@ class WBQueryService:
                        f"диапазон дат в БД: {min_date} - {max_date}")
         else:
             logger.warning(f"WB get_sales_data: В БД нет данных для пользователя {user_id}")
-
-        return result
-
-    @staticmethod
-    def get_unit_economics(
-        db: Session,
-        user_id: int,
-        date_from: Optional[date] = None,
-        date_to: Optional[date] = None,
-        group_by: str = "sku",  # "sku" или "category"
-        category: Optional[str] = None,
-        sku: Optional[str] = None,
-    ) -> List[Dict]:
-        """
-        Получение unit economics данных
-
-        Args:
-            db: Сессия БД
-            user_id: ID пользователя
-            date_from: Дата начала (опционально)
-            date_to: Дата окончания (опционально)
-            group_by: Группировка ("sku" или "category")
-            category: Фильтр по категории (опционально)
-            sku: Фильтр по SKU (опционально)
-
-        Returns:
-            Список агрегированных данных
-        """
-        sales_data = WBQueryService.get_sales_data(
-            db, user_id, date_from, date_to, category, sku
-        )
-
-        # Группируем данные
-        grouped = {}
-        for sale in sales_data:
-            key = getattr(sale, group_by) or "unknown"
-
-            if group_by == "sku":
-                # Для SKU сохраняем больше метаданных
-                key = (sale.sku, sale.category, sale.nm_id)
-
-            if key not in grouped:
-                grouped[key] = []
-
-            # Собираем данные для расчета экономики
-            sale_dict = {
-                "price": sale.price,
-                "quantity": sale.quantity,
-                "cost_price": sale.cost_price or Decimal(0),
-                "commission": sale.commission or Decimal(0),
-                "logistics": sale.logistics or Decimal(0),
-                "storage_fee": sale.storage_fee or Decimal(0),
-                "penalty": sale.penalty or Decimal(0),
-                "acquiring_fee": sale.acquiring_fee or Decimal(0),
-                "advertising": sale.advertising or Decimal(0),
-                "profit": sale.profit or Decimal(0),
-                "cashback_commission_change": sale.cashback_commission_change or Decimal(0)
-            }
-            grouped[key].append(sale_dict)
-
-        # Рассчитываем показатели для каждой группы
-        result = []
-        for key, items in grouped.items():
-            economics = calculate_unit_economics(items)
-
-            if group_by == "sku":
-                sku_val, cat_val, nm_id_val = key
-                result.append({
-                    "sku": sku_val,
-                    "category": cat_val,
-                    "nm_id": nm_id_val,
-                    **economics
-                })
-            else:
-                result.append({
-                    "category": key,
-                    **economics
-                })
 
         return result

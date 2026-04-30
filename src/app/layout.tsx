@@ -10,7 +10,7 @@ const inter = Inter({ subsets: ["latin", "cyrillic"] });
 
 export const metadata: Metadata = {
   title: "И где бабло? - Аналитика для продавцов Wildberries",
-  description: "Приложение для анализа unit economics и управления продажами на Wildberries",
+  description: "Приложение для анализа прибыли и управления продажами на Wildberries",
 };
 
 export default function RootLayout({

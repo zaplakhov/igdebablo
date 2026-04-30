@@ -1,0 +1,443 @@
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.database import get_db
+from app.main import app
+from app.models.kpi_thresholds import KPIThresholds
+from app.models.sales_data import SalesData
+from app.models.user import User, UserGroup
+from app.models.wb_account import WBAccount
+from app.models.wb_advert_stats import WBAdvertStats
+from app.services.auth_service import AuthService
+from app.utils.auth import get_password_hash
+
+
+@pytest.fixture()
+def db_session(tmp_path):
+    database_path = tmp_path / "dashboard-v2-contract.db"
+    engine = create_engine(f"sqlite:///{database_path}", connect_args={"check_same_thread": False})
+    session_local = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    User.__table__.create(bind=engine, checkfirst=True)
+    WBAccount.__table__.create(bind=engine, checkfirst=True)
+    SalesData.__table__.create(bind=engine, checkfirst=True)
+    WBAdvertStats.__table__.create(bind=engine, checkfirst=True)
+    KPIThresholds.__table__.create(bind=engine, checkfirst=True)
+    session = session_local()
+    try:
+        yield session
+    finally:
+        session.close()
+        KPIThresholds.__table__.drop(bind=engine, checkfirst=True)
+        WBAdvertStats.__table__.drop(bind=engine, checkfirst=True)
+        SalesData.__table__.drop(bind=engine, checkfirst=True)
+        WBAccount.__table__.drop(bind=engine, checkfirst=True)
+        User.__table__.drop(bind=engine, checkfirst=True)
+
+
+@pytest.fixture()
+def client(db_session):
+    def override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def _auth_headers(user: User) -> dict[str, str]:
+    token = AuthService.create_token_for_user(user)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _create_user(db_session) -> User:
+    user = User(
+        email="dashboard@example.com",
+        password_hash=get_password_hash("test-password-123"),
+        is_admin=False,
+        user_group=UserGroup.FREE,
+        is_superadmin=False,
+        is_active=True,
+        onboarding_completed=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def test_dashboard_kpi_summary_requires_authentication(client) -> None:
+    response = client.post(
+        "/api/v1/dashboard/kpi-summary",
+        json={"period": {"from": "2026-03-01", "to": "2026-03-30"}, "compare": "previous_period"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_dashboard_kpi_summary_returns_expected_contract(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-1", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="1001",
+                sku="SKU-1001",
+                sale_dt=date(2026, 3, 10),
+                price=1000,
+                quantity=1,
+                commission=100,
+                logistics=80,
+                storage_fee=20,
+                penalty=0,
+                acquiring_fee=10,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=500,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="1001",
+                sku="SKU-1001",
+                sale_dt=date(2026, 2, 10),
+                price=800,
+                quantity=1,
+                commission=90,
+                logistics=70,
+                storage_fee=15,
+                penalty=0,
+                acquiring_fee=8,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=400,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=1,
+                campaign_name="Campaign",
+                date=date(2026, 3, 10),
+                nm_id=1001,
+                spend=60,
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=2,
+                campaign_name="Campaign prev",
+                date=date(2026, 2, 10),
+                nm_id=1001,
+                spend=40,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/kpi-summary",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "compare": "previous_period",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {
+        "currency",
+        "period",
+        "previous_period",
+        "hero_summary",
+        "what_changed",
+        "priority_actions",
+        "cards",
+        "ssot_version",
+    }
+    assert payload["hero_summary"]["gross_profit"] == "230.00"
+    assert payload["hero_summary"]["status"] in {"ok", "warn", "critical"}
+    assert len(payload["cards"]) == 6
+    assert {card["key"] for card in payload["cards"]} == {
+        "gross_profit",
+        "margin_pct",
+        "roi_pct",
+        "drr_pct",
+        "logistics_pct",
+        "returns_pct",
+    }
+    assert set(payload["what_changed"].keys()) == {"improved", "worsened"}
+
+
+def test_dashboard_profit_waterfall_returns_balanced_response(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-2", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="2002",
+                sku="SKU-2002",
+                sale_dt=date(2026, 3, 11),
+                price=1200,
+                quantity=1,
+                commission=120,
+                logistics=90,
+                storage_fee=20,
+                penalty=0,
+                acquiring_fee=10,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=600,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="2002",
+                sku="SKU-2002",
+                sale_dt=date(2026, 2, 11),
+                price=1000,
+                quantity=1,
+                commission=100,
+                logistics=80,
+                storage_fee=15,
+                penalty=0,
+                acquiring_fee=8,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=550,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/profit-waterfall",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "compare": "previous_period",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"delta_profit_total", "factors", "balance_check"}
+    assert len(payload["factors"]) == 9
+    assert payload["balance_check"]["is_balanced"] is True
+
+
+def test_dashboard_expense_structure_returns_totals_and_rows(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-3", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="3003",
+                sku="SKU-3003",
+                sale_dt=date(2026, 3, 12),
+                price=1500,
+                quantity=1,
+                commission=150,
+                logistics=120,
+                storage_fee=25,
+                penalty=5,
+                acquiring_fee=15,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=700,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=33,
+                campaign_name="Campaign structure",
+                date=date(2026, 3, 12),
+                nm_id=3003,
+                spend=70,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/expense-structure",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "compare": "previous_period",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"currency", "totals", "rows"}
+    assert payload["currency"] == "RUB"
+    assert len(payload["rows"]) == 7
+    assert payload["totals"]["matches_kpi_expenses"] is True
+
+
+def test_dashboard_top_leaks_returns_items(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-4", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="4004",
+                sku="SKU-4004",
+                sale_dt=date(2026, 3, 12),
+                price=1000,
+                quantity=1,
+                commission=200,
+                logistics=180,
+                storage_fee=40,
+                penalty=0,
+                acquiring_fee=20,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=700,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=44,
+                campaign_name="Campaign top leaks",
+                date=date(2026, 3, 12),
+                nm_id=4004,
+                spend=120,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/top-leaks",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "dimension": "sku",
+            "limit": 5,
+            "offset": 0,
+            "sort": {"field": "gross_profit", "direction": "asc"},
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"dimension", "total", "not_enough_data", "items"}
+    assert payload["dimension"] == "sku"
+    assert len(payload["items"]) >= 1
+
+
+def test_dashboard_ads_mini_pnl_returns_totals_and_series(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-5", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="5005",
+                sku="SKU-5005",
+                sale_dt=date(2026, 3, 10),
+                price=1800,
+                quantity=1,
+                commission=200,
+                logistics=120,
+                storage_fee=30,
+                penalty=0,
+                acquiring_fee=15,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=900,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=55,
+                campaign_name="Campaign ads",
+                date=date(2026, 3, 10),
+                nm_id=5005,
+                spend=200,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/ads-mini-pnl",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "bucket": "week",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"source", "has_data", "totals", "series"}
+    assert payload["source"] == "WBAdvertStats"
+    assert isinstance(payload["series"], list)

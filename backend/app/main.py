@@ -286,7 +286,7 @@ async def system_status():
 
 
 # Импорт роутов
-from app.api import admin_dashboard, auth, wb, users, cost_prices, notifications, subscriptions, cron, telegram, analytics, features
+from app.api import admin_dashboard, auth, wb, users, cost_prices, notifications, subscriptions, cron, telegram, analytics, features, dashboard, settings as settings_api
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(wb.router, prefix="/api/wb", tags=["wildberries"])
@@ -297,5 +297,7 @@ app.include_router(subscriptions.router, prefix="/api/subscriptions", tags=["sub
 app.include_router(cron.router, prefix="/api/cron", tags=["cron"])
 app.include_router(telegram.router, prefix="/api/telegram", tags=["telegram"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
+app.include_router(dashboard.router, prefix="/api/v1/dashboard", tags=["dashboard"])
+app.include_router(settings_api.router, prefix="/api/settings", tags=["settings"])
 app.include_router(features.router, prefix="/api/admin/features", tags=["Feature Flags (Admin)"])
 app.include_router(admin_dashboard.router, prefix="/api/admin/dashboard", tags=["admin-dashboard"])

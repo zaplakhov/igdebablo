@@ -198,9 +198,9 @@ def get_cached_kpi(
 def invalidate_kpi_cache(user_id: int, wb_account_id: Optional[int] = None):
     """Инвалидация кэша KPI для пользователя"""
     if wb_account_id:
-        pattern = f"kpi_v2:user_id:{user_id}:wb_account_id:{wb_account_id}:*"
+        pattern = f"kpi_v2:*user_id:{user_id}:wb_account_id:{wb_account_id}*"
     else:
-        pattern = f"kpi_v2:user_id:{user_id}:*"
+        pattern = f"kpi_v2:*user_id:{user_id}*"
     delete_cached(pattern)
 
 

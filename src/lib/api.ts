@@ -5,6 +5,13 @@
 import type {
   AuthLogoutResponse,
   DashboardKPIs,
+  DashboardExpenseStructureV2,
+  DashboardAdsMiniPnlV2,
+  DashboardKpiSummaryV2,
+  DashboardProfitWaterfallV2,
+  DashboardTopLeaksV2,
+  KPIThresholds,
+  KPIThresholdsUpdate,
   NotificationActionResponse,
   NotificationCheckResponse,
   NotificationLogResponse,
@@ -15,7 +22,6 @@ import type {
   SalesData,
   SyncTask,
   UserGroup,
-  UnitEconomics,
   User,
   WBAccount,
   WBAccountCreateResponse,
@@ -23,6 +29,13 @@ import type {
 export type {
   AuthLogoutResponse,
   DashboardKPIs,
+  DashboardExpenseStructureV2,
+  DashboardAdsMiniPnlV2,
+  DashboardKpiSummaryV2,
+  DashboardProfitWaterfallV2,
+  DashboardTopLeaksV2,
+  KPIThresholds,
+  KPIThresholdsUpdate,
   NotificationActionResponse,
   NotificationCheckResponse,
   NotificationLogResponse,
@@ -33,7 +46,6 @@ export type {
   SalesData,
   SyncTask,
   UserGroup,
-  UnitEconomics,
   User,
   WBAccount,
   WBAccountCreateResponse,
@@ -300,32 +312,6 @@ export const api = {
       return request<SalesData[]>(`/api/wb/sales?${queryParams.toString()}`);
     },
 
-    async getUnitEconomics(params: {
-      date_from?: string;
-      date_to?: string;
-      group_by?: 'sku' | 'category';
-      category?: string;
-      sku?: string;
-      dateFrom?: string;
-      dateTo?: string;
-      groupBy?: 'sku' | 'category';
-      accountId?: number;
-    }): Promise<UnitEconomics[]> {
-      const queryParams = new URLSearchParams();
-      const dateFrom = params.date_from || params.dateFrom;
-      const dateTo = params.date_to || params.dateTo;
-      const groupBy = params.group_by || params.groupBy;
-
-      if (dateFrom) queryParams.append('date_from', dateFrom);
-      if (dateTo) queryParams.append('date_to', dateTo);
-      if (groupBy) queryParams.append('group_by', groupBy);
-      if (params.category) queryParams.append('category', params.category);
-      if (params.sku) queryParams.append('sku', params.sku);
-      if (params.accountId) queryParams.append('wb_account_id', params.accountId.toString());
-
-      return request<UnitEconomics[]>(`/api/wb/unit-economics?${queryParams.toString()}`);
-    },
-
     async getDashboardKPIs(
       dateFrom: string,
       dateTo: string,
@@ -347,6 +333,71 @@ export const api = {
 
     async getSyncTask(taskId: number): Promise<SyncTask> {
       return request<SyncTask>(`/api/wb/sync-tasks/${taskId}`);
+    },
+  },
+
+  dashboard: {
+    async getKpiSummary(data: {
+      period: { from: string; to: string };
+      compare?: 'previous_period';
+      account_id?: number;
+      delivery_type?: string;
+    }): Promise<DashboardKpiSummaryV2> {
+      return request<DashboardKpiSummaryV2>('/api/v1/dashboard/kpi-summary', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getProfitWaterfall(data: {
+      period: { from: string; to: string };
+      compare?: 'previous_period';
+      account_id?: number;
+      delivery_type?: string;
+    }): Promise<DashboardProfitWaterfallV2> {
+      return request<DashboardProfitWaterfallV2>('/api/v1/dashboard/profit-waterfall', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getExpenseStructure(data: {
+      period: { from: string; to: string };
+      compare?: 'previous_period';
+      account_id?: number;
+      delivery_type?: string;
+    }): Promise<DashboardExpenseStructureV2> {
+      return request<DashboardExpenseStructureV2>('/api/v1/dashboard/expense-structure', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getTopLeaks(data: {
+      period: { from: string; to: string };
+      account_id?: number;
+      delivery_type?: string;
+      dimension?: 'sku' | 'category';
+      limit?: number;
+      offset?: number;
+      sort?: { field: 'gross_profit' | 'margin_pct' | 'drr_pct' | 'logistics_pct' | 'returns_pct' | 'revenue'; direction: 'asc' | 'desc' };
+    }): Promise<DashboardTopLeaksV2> {
+      return request<DashboardTopLeaksV2>('/api/v1/dashboard/top-leaks', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getAdsMiniPnl(data: {
+      period: { from: string; to: string };
+      account_id?: number;
+      delivery_type?: string;
+      bucket?: 'day' | 'week' | 'month';
+    }): Promise<DashboardAdsMiniPnlV2> {
+      return request<DashboardAdsMiniPnlV2>('/api/v1/dashboard/ads-mini-pnl', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
     },
   },
 
@@ -509,6 +560,19 @@ export const api = {
   adminDashboard: {
     async getSummary(): Promise<AdminDashboardResponse> {
       return request<AdminDashboardResponse>('/api/admin/dashboard/summary');
+    },
+  },
+
+  settings: {
+    async getKPIThresholds(): Promise<KPIThresholds> {
+      return request<KPIThresholds>('/api/settings/kpi-thresholds');
+    },
+
+    async updateKPIThresholds(data: KPIThresholdsUpdate): Promise<KPIThresholds> {
+      return request<KPIThresholds>('/api/settings/kpi-thresholds', {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      });
     },
   },
 };

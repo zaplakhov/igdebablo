@@ -9,7 +9,7 @@ from typing import Optional
 from app.database import get_db
 from app.models.user import User
 from app.api.dependencies import get_current_active_user
-from app.schemas.wb import SalesDataResponse, UnitEconomicsResponse, DashboardKPIs
+from app.schemas.wb import SalesDataResponse, DashboardKPIs
 from app.services.wb_service import WBService
 
 router = APIRouter()
@@ -31,23 +31,6 @@ async def get_sales(
         db, current_user.id, date_from, date_to, category, sku, wb_account_id, delivery_type
     )
     return sales
-
-
-@router.get("/unit-economics", response_model=list[UnitEconomicsResponse])
-async def get_unit_economics(
-    date_from: Optional[date] = Query(None),
-    date_to: Optional[date] = Query(None),
-    group_by: str = Query("sku", regex="^(sku|category)$"),
-    category: Optional[str] = Query(None),
-    sku: Optional[str] = Query(None),
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
-):
-    """Получение unit economics данных"""
-    economics = WBService.get_unit_economics(
-        db, current_user.id, date_from, date_to, group_by, category, sku
-    )
-    return economics
 
 
 @router.get("/dashboard", response_model=DashboardKPIs)

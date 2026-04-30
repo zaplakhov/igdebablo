@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from app.models.sales_data import SalesData
 from app.models.order_data import OrderData
+from app.models.kpi_thresholds import KPIThresholds
 from app.repositories.wb_repository import WBRepository
 from app.services.metrics_service import MetricsService
 from app.services.wb_query_service import WBQueryService
@@ -20,6 +21,67 @@ logger = logging.getLogger(__name__)
 
 class WBKPIsService:
     """Сервис для расчета KPI WB"""
+
+    @staticmethod
+    def _resolve_kpi_statuses(db: Session, user_id: int, kpis: Dict) -> Dict[str, str]:
+        thresholds = db.query(KPIThresholds).filter(KPIThresholds.user_id == user_id).first()
+        if thresholds is None:
+            thresholds = KPIThresholds(user_id=user_id)
+            db.add(thresholds)
+            db.commit()
+            db.refresh(thresholds)
+
+        revenue = Decimal(str(kpis.get("revenue", 0) or 0))
+        gross_profit = Decimal(str(kpis.get("gross_profit", 0) or 0))
+        returns_percent = Decimal(str(kpis.get("returns_percent", 0) or 0))
+        advertising = Decimal(str(kpis.get("advertising", 0) or 0))
+        expenses_breakdown = kpis.get("expenses_breakdown", {}) or {}
+        logistics_expense = Decimal(str(expenses_breakdown.get("logistics", 0) or 0))
+
+        margin_percent = Decimal(0)
+        drr_percent = Decimal(0)
+        logistics_percent = Decimal(0)
+        if revenue > 0:
+            margin_percent = (gross_profit / revenue) * Decimal(100)
+            drr_percent = (advertising / revenue) * Decimal(100)
+            logistics_percent = (logistics_expense / revenue) * Decimal(100)
+
+        def classify_desc(value: Decimal, warn: Decimal, critical: Decimal) -> str:
+            if value <= critical:
+                return "critical"
+            if value <= warn:
+                return "warn"
+            return "ok"
+
+        def classify_asc(value: Decimal, warn: Decimal, critical: Decimal) -> str:
+            if value >= critical:
+                return "critical"
+            if value >= warn:
+                return "warn"
+            return "ok"
+
+        return {
+            "margin": classify_desc(
+                margin_percent,
+                Decimal(str(thresholds.margin_warn)),
+                Decimal(str(thresholds.margin_critical)),
+            ),
+            "drr": classify_asc(
+                drr_percent,
+                Decimal(str(thresholds.drr_warn)),
+                Decimal(str(thresholds.drr_critical)),
+            ),
+            "returns": classify_asc(
+                returns_percent,
+                Decimal(str(thresholds.returns_warn)),
+                Decimal(str(thresholds.returns_critical)),
+            ),
+            "logistics": classify_asc(
+                logistics_percent,
+                Decimal(str(thresholds.logistics_warn)),
+                Decimal(str(thresholds.logistics_critical)),
+            ),
+        }
 
     @staticmethod
     def get_dashboard_kpis_v2(
@@ -98,6 +160,12 @@ class WBKPIsService:
                 "advertising": Decimal(0),
                 "ordered": Decimal(0),
                 "ordered_quantity": 0,
+                "kpi_statuses": {
+                    "margin": "ok",
+                    "drr": "ok",
+                    "returns": "ok",
+                    "logistics": "ok",
+                },
                 "segmentation": segmentation_metadata,
             }
 
@@ -155,6 +223,7 @@ class WBKPIsService:
             "returns_percent": kpis["returns_percent"],
             "returns_quantity": kpis["returns_quantity"],
             "advertising": kpis["advertising"],
+            "kpi_statuses": WBKPIsService._resolve_kpi_statuses(db, user_id, kpis),
             "segmentation": {
                 **segmentation_metadata,
                 "applied_segment": effective_delivery_type,

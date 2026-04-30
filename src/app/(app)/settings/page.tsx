@@ -39,7 +39,7 @@ import {
   NOTIFICATION_BACKOFF_MS,
   setNotificationBackoffUntil,
 } from "@/components/common/notification-bell"
-import { api, WBAccount, User, SyncTask } from "@/lib/api"
+import { api, KPIThresholdsUpdate, WBAccount, User, SyncTask } from "@/lib/api"
 import {
   formatNotificationDate,
   getNotificationLifecycleKey,
@@ -103,6 +103,9 @@ const NOTIFICATION_RULE_GROUPS: Record<string, "health" | "marketing" | "catalog
 type SettingsTabValue = "profile" | "wildberries" | "notifications"
 
 const NOTIFICATION_HASH_TABS: Record<string, SettingsTabValue> = {
+  '#profile': 'profile',
+  '#wildberries': 'wildberries',
+  '#notifications': 'notifications',
   '#notification-control-center': 'notifications',
   '#notification-history': 'notifications',
 }
@@ -299,6 +302,8 @@ export default function SettingsPage() {
   const [telegramId, setTelegramId] = React.useState("")
   const [taxAccounting, setTaxAccounting] = React.useState<string>("none")
   const [isSavingProfile, setIsSavingProfile] = React.useState(false)
+  const [kpiThresholdsDraft, setKpiThresholdsDraft] = React.useState<KPIThresholdsUpdate | null>(null)
+  const [isSavingKpiThresholds, setIsSavingKpiThresholds] = React.useState(false)
 
   // Telegram привязка
   const [isTelegramDialogOpen, setIsTelegramDialogOpen] = React.useState(false)
@@ -408,6 +413,34 @@ export default function SettingsPage() {
     }
     loadData()
   }, [router])
+
+  React.useEffect(() => {
+    const loadKpiThresholds = async () => {
+      if (!user) return
+
+      try {
+        const result = await api.settings.getKPIThresholds()
+        setKpiThresholdsDraft({
+          margin_warn: result.margin_warn,
+          margin_critical: result.margin_critical,
+          drr_warn: result.drr_warn,
+          drr_critical: result.drr_critical,
+          returns_warn: result.returns_warn,
+          returns_critical: result.returns_critical,
+          logistics_warn: result.logistics_warn,
+          logistics_critical: result.logistics_critical,
+        })
+      } catch (error: any) {
+        toast({
+          title: t('common.error'),
+          description: error.message || 'Не удалось загрузить пороги KPI',
+          variant: 'destructive',
+        })
+      }
+    }
+
+    void loadKpiThresholds()
+  }, [user, t, toast])
 
   const loadNotifications = React.useCallback(async (options?: { force?: boolean; showErrorToast?: boolean }) => {
     if (!options?.force) {
@@ -1045,6 +1078,62 @@ export default function SettingsPage() {
     }
   }
 
+  const handleKpiThresholdChange = (field: keyof KPIThresholdsUpdate, value: string) => {
+    const nextValue = Number(value)
+    setKpiThresholdsDraft((current) => {
+      if (!current) return current
+      return {
+        ...current,
+        [field]: Number.isFinite(nextValue) ? nextValue : 0,
+      }
+    })
+  }
+
+  const handleResetKpiThresholds = () => {
+    setKpiThresholdsDraft({
+      margin_warn: 20,
+      margin_critical: 10,
+      drr_warn: 30,
+      drr_critical: 40,
+      returns_warn: 8,
+      returns_critical: 12,
+      logistics_warn: 20,
+      logistics_critical: 28,
+    })
+  }
+
+  const handleSaveKpiThresholds = async () => {
+    if (!kpiThresholdsDraft) return
+
+    setIsSavingKpiThresholds(true)
+    try {
+      const updated = await api.settings.updateKPIThresholds(kpiThresholdsDraft)
+      setKpiThresholdsDraft({
+        margin_warn: updated.margin_warn,
+        margin_critical: updated.margin_critical,
+        drr_warn: updated.drr_warn,
+        drr_critical: updated.drr_critical,
+        returns_warn: updated.returns_warn,
+        returns_critical: updated.returns_critical,
+        logistics_warn: updated.logistics_warn,
+        logistics_critical: updated.logistics_critical,
+      })
+
+      toast({
+        title: t('common.success'),
+        description: 'Пороги KPI сохранены',
+      })
+    } catch (error: any) {
+      toast({
+        title: t('common.error'),
+        description: error.message || 'Не удалось сохранить пороги KPI',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsSavingKpiThresholds(false)
+    }
+  }
+
   const prioritizedNotificationHistory = React.useMemo(
     () => prioritizeNotificationHistory(notificationHistory),
     [notificationHistory]
@@ -1172,6 +1261,64 @@ export default function SettingsPage() {
             <CardFooter className="border-t px-6 py-4">
               <Button onClick={handleSaveProfile} disabled={isSavingProfile}>
                 {isSavingProfile ? t('common.loading') : t('settings.save')}
+              </Button>
+            </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Пороги KPI</CardTitle>
+              <CardDescription>Пороги для статусов карточек: ok, warn, critical.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!kpiThresholdsDraft ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Загрузка порогов...
+                </div>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="margin-warn">Margin warn (%)</Label>
+                    <Input id="margin-warn" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.margin_warn} onChange={(e) => handleKpiThresholdChange('margin_warn', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="margin-critical">Margin critical (%)</Label>
+                    <Input id="margin-critical" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.margin_critical} onChange={(e) => handleKpiThresholdChange('margin_critical', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="drr-warn">DRR warn (%)</Label>
+                    <Input id="drr-warn" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.drr_warn} onChange={(e) => handleKpiThresholdChange('drr_warn', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="drr-critical">DRR critical (%)</Label>
+                    <Input id="drr-critical" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.drr_critical} onChange={(e) => handleKpiThresholdChange('drr_critical', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="returns-warn">Returns warn (%)</Label>
+                    <Input id="returns-warn" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.returns_warn} onChange={(e) => handleKpiThresholdChange('returns_warn', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="returns-critical">Returns critical (%)</Label>
+                    <Input id="returns-critical" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.returns_critical} onChange={(e) => handleKpiThresholdChange('returns_critical', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="logistics-warn">Logistics warn (%)</Label>
+                    <Input id="logistics-warn" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.logistics_warn} onChange={(e) => handleKpiThresholdChange('logistics_warn', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="logistics-critical">Logistics critical (%)</Label>
+                    <Input id="logistics-critical" type="number" min={0} max={100} step="0.1" value={kpiThresholdsDraft.logistics_critical} onChange={(e) => handleKpiThresholdChange('logistics_critical', e.target.value)} disabled={isSavingKpiThresholds} />
+                  </div>
+                </div>
+              )}
+            </CardContent>
+            <CardFooter className="border-t px-6 py-4 gap-2">
+              <Button variant="outline" onClick={handleResetKpiThresholds} disabled={!kpiThresholdsDraft || isSavingKpiThresholds}>
+                Сбросить к дефолтам
+              </Button>
+              <Button onClick={handleSaveKpiThresholds} disabled={!kpiThresholdsDraft || isSavingKpiThresholds}>
+                {isSavingKpiThresholds ? t('common.loading') : 'Сохранить пороги KPI'}
               </Button>
             </CardFooter>
           </Card>

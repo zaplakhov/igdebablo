@@ -1,122 +1,38 @@
 "use client"
 
-import { SidebarNav } from '@/components/common/SidebarNav'
+import * as React from "react"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
 import {
-  SidebarProvider,
-  Sidebar,
-  SidebarInset,
-  SidebarTrigger,
-  SidebarHeader,
-  SidebarFooter,
-  SidebarRail,
-  useSidebar,
-} from "@/components/ui/sidebar"
+  BarChart3,
+  Bell,
+  BotMessageSquare,
+  LogOut,
+  Settings,
+  Shield,
+  User as UserIcon,
+} from "lucide-react"
+
+import { NotificationBell } from "@/components/common/notification-bell"
+import { ThemeToggle } from "@/components/common/theme-toggle"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
-import { BotMessageSquare, LogOut, User as UserIcon } from "lucide-react"
-import { ThemeToggle } from '@/components/common/theme-toggle';
-import { NotificationBell } from '@/components/common/notification-bell';
-import * as React from "react"
-import { api, User } from "@/lib/api"
-import { useRouter, usePathname } from "next/navigation"
-import { checkAuth } from "@/lib/auth"
-import { useLanguage } from "@/contexts/LanguageContext"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { api, User } from "@/lib/api"
+import { checkAuth } from "@/lib/auth"
+import { cn } from "@/lib/utils"
+import { useLanguage } from "@/contexts/LanguageContext"
 
-function SidebarContent({ user, userInitials, isLoading, t, router, handleLogout }: {
-  user: User | null
-  userInitials: string
-  isLoading: boolean
-  t: (key: string) => string
-  router: ReturnType<typeof useRouter>
-  handleLogout: () => void
-}) {
-  const { state, toggleSidebar } = useSidebar()
-  const isCollapsed = state === "collapsed"
-  const canReturnToAdmin = Boolean(user?.is_impersonating && user.can_return_to_impersonator)
-  const isImpersonating = Boolean(user?.is_impersonating)
-
-  return (
-    <div className="flex flex-col h-full">
-      <SidebarHeader>
-        <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} gap-2`}>
-          <button
-            onClick={toggleSidebar}
-            className={`flex items-center gap-2 min-w-0 ${isCollapsed ? 'flex-none justify-center cursor-pointer hover:opacity-80 transition-opacity' : 'flex-1'} ${!isCollapsed ? '' : 'w-full justify-center'}`}
-            aria-label="Toggle Sidebar"
-          >
-            <BotMessageSquare className={`text-primary shrink-0 ${isCollapsed ? 'w-6 h-6' : 'w-8 h-8'}`} />
-            {!isCollapsed && (
-              <span className="text-xl font-semibold truncate">И где бабло?</span>
-            )}
-          </button>
-          {!isCollapsed && (
-            <div className="flex items-center gap-2 shrink-0">
-              <ThemeToggle />
-              <SidebarTrigger className="hidden md:flex" />
-            </div>
-          )}
-        </div>
-        {isCollapsed ? (
-          <div className="mt-2 flex items-center justify-center gap-2">
-            <ThemeToggle />
-          </div>
-        ) : null}
-      </SidebarHeader>
-      <SidebarNav user={user} />
-      <SidebarFooter className="mt-auto">
-        {isLoading ? (
-          <div className={`flex items-center gap-3 p-2 rounded-lg bg-secondary ${isCollapsed ? 'justify-center' : ''}`}>
-            <div className={`rounded-full bg-muted animate-pulse shrink-0 ${isCollapsed ? 'h-8 w-8' : 'h-10 w-10'}`} />
-            {!isCollapsed && (
-              <div className="flex-1 space-y-2 min-w-0">
-                <div className="h-4 w-24 bg-muted rounded animate-pulse" />
-                <div className="h-3 w-32 bg-muted rounded animate-pulse" />
-              </div>
-            )}
-          </div>
-        ) : user ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-              <button type="button" className={`flex w-full items-center gap-3 rounded-lg bg-secondary p-2 text-left transition-colors hover:bg-secondary/80 ${isCollapsed ? 'justify-center gap-0' : ''}`}>
-                <Avatar className={`shrink-0 ${isCollapsed ? 'h-8 w-8' : ''}`}>
-                  <AvatarFallback className={isCollapsed ? 'text-xs' : ''}>{userInitials}</AvatarFallback>
-                </Avatar>
-                {!isCollapsed && (
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-sm truncate">{user.email}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {user.is_admin ? t('common.admin') : t('common.user')}
-                    </p>
-                    {isImpersonating ? (
-                      <Badge variant="outline" className="mt-2 max-w-full truncate border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700">
-                        {canReturnToAdmin && user.impersonator_email ? `${t('auth.impersonationBadge')} ${user.impersonator_email}` : t('auth.impersonationBadgeMissingReturn')}
-                      </Badge>
-                    ) : null}
-                  </div>
-                )}
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onClick={() => router.push('/settings')}>
-                <UserIcon className="mr-2 h-4 w-4" />
-                {t('settings.profile')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={handleLogout}>
-                <LogOut className="mr-2 h-4 w-4" />
-                {isImpersonating ? (canReturnToAdmin ? t('auth.returnToAdmin') : t('auth.endImpersonationSession')) : t('common.logout')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </SidebarFooter>
-    </div>
-  )
+function getUserInitials(user: User | null) {
+  if (!user?.email) return "U"
+  return user.email.substring(0, 2).toUpperCase()
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -140,16 +56,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         const shouldBypassOnboarding = userData.is_admin && !userData.is_impersonating
 
-        // Редирект на онбординг, если он не завершен (и мы не на странице онбординга)
-        if (!shouldBypassOnboarding && !userData.onboarding_completed && pathname !== '/onboarding') {
+        if (!shouldBypassOnboarding && !userData.onboarding_completed && pathname !== "/onboarding") {
           router.push("/onboarding")
           return
         }
 
-        // Редирект с онбординга на dashboard, если онбординг уже завершён или пользователь администратор
-        if ((shouldBypassOnboarding || userData.onboarding_completed) && pathname === '/onboarding') {
+        if ((shouldBypassOnboarding || userData.onboarding_completed) && pathname === "/onboarding") {
           router.push("/dashboard")
-          return
         }
       } catch {
         router.push("/")
@@ -157,6 +70,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         setIsLoading(false)
       }
     }
+
     loadUser()
   }, [router, pathname])
 
@@ -164,9 +78,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     try {
       const payload = await api.auth.logout()
 
-      if (payload.mode === 'restored_admin' && payload.user) {
+      if (payload.mode === "restored_admin" && payload.user) {
         setUser(payload.user)
-        router.push('/admin')
+        router.push("/admin")
         return
       }
 
@@ -178,41 +92,111 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const userInitials = user?.email
-    ? user.email.substring(0, 2).toUpperCase()
-    : "U"
+  const userInitials = getUserInitials(user)
+  const isImpersonating = Boolean(user?.is_impersonating)
+  const canReturnToAdmin = Boolean(user?.is_impersonating && user.can_return_to_impersonator)
 
   return (
-    <SidebarProvider>
-      <Sidebar collapsible="icon">
-        <SidebarRail />
-        <SidebarContent
-          user={user}
-          userInitials={userInitials}
-          isLoading={isLoading}
-          t={t}
-          router={router}
-          handleLogout={handleLogout}
-        />
-      </Sidebar>
-      <SidebarInset>
-        <header className="flex items-center justify-between p-4 bg-background border-b sticky top-0 z-10 md:hidden">
-          <div className='flex items-center gap-2'>
-            <SidebarTrigger />
-            <div className="font-semibold text-lg">И где бабло?</div>
-          </div>
-          <div className='flex items-center gap-2'>
+    <div className="min-h-screen bg-slate-50 text-slate-950 dark:bg-background dark:text-foreground">
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-border dark:bg-background/90">
+        <div className="mx-auto flex min-h-16 w-full max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <Link
+            href="/dashboard"
+            className="flex min-w-0 items-center gap-3 rounded-lg outline-none ring-offset-background transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            aria-label="Открыть дашборд"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
+              <BotMessageSquare className="h-5 w-5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold leading-5">И где бабло?</span>
+              <span className="hidden truncate text-xs text-muted-foreground sm:block">Главный дашборд WB</span>
+            </span>
+          </Link>
+
+          <div className="flex items-center gap-2">
             <NotificationBell />
             <ThemeToggle />
-            {user && (
-              <Avatar className="h-8 w-8">
-                <AvatarFallback>{userInitials}</AvatarFallback>
-              </Avatar>
-            )}
+
+            {isLoading ? (
+              <div className="h-9 w-9 animate-pulse rounded-full bg-muted" />
+            ) : user ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex max-w-[220px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-left text-sm transition-colors hover:bg-slate-50 dark:border-border dark:bg-background dark:hover:bg-muted"
+                  >
+                    <Avatar className="h-8 w-8 shrink-0">
+                      <AvatarFallback className="text-xs">{userInitials}</AvatarFallback>
+                    </Avatar>
+                    <span className="hidden min-w-0 sm:block">
+                      <span className="block truncate font-medium">{user.nickname || user.email}</span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {user.is_admin ? t("common.admin") : t("common.user")}
+                      </span>
+                    </span>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-72">
+                  <DropdownMenuLabel>
+                    <span className="block truncate">{user.email}</span>
+                    <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                      {user.is_admin ? t("common.admin") : t("common.user")}
+                    </span>
+                    {isImpersonating ? (
+                      <Badge variant="outline" className="mt-2 max-w-full truncate border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700">
+                        {canReturnToAdmin && user.impersonator_email
+                          ? `${t("auth.impersonationBadge")} ${user.impersonator_email}`
+                          : t("auth.impersonationBadgeMissingReturn")}
+                      </Badge>
+                    ) : null}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => router.push("/dashboard")}>
+                    <BarChart3 className="mr-2 h-4 w-4" />
+                    Дашборд
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => router.push("/settings#profile")}>
+                    <UserIcon className="mr-2 h-4 w-4" />
+                    {t("settings.profile")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => router.push("/settings#wildberries")}>
+                    <Settings className="mr-2 h-4 w-4" />
+                    Wildberries
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => router.push("/settings#notification-control-center")}>
+                    <Bell className="mr-2 h-4 w-4" />
+                    Уведомления
+                  </DropdownMenuItem>
+                  {user.is_admin ? (
+                    <DropdownMenuItem onClick={() => router.push("/admin")}>
+                      <Shield className="mr-2 h-4 w-4" />
+                      {t("nav.adminPanel")}
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={handleLogout}
+                    className={cn(isImpersonating && "text-amber-700 focus:text-amber-700")}
+                  >
+                    <LogOut className="mr-2 h-4 w-4" />
+                    {isImpersonating
+                      ? canReturnToAdmin
+                        ? t("auth.returnToAdmin")
+                        : t("auth.endImpersonationSession")
+                      : t("common.logout")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
           </div>
-        </header>
-        <main className="px-4 sm:px-6 lg:px-8 pt-1 sm:pt-2 lg:pt-3 pb-4 sm:pb-6 lg:pb-8">{children}</main>
-      </SidebarInset>
-    </SidebarProvider>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-[1600px] px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">
+        {children}
+      </main>
+    </div>
   )
 }

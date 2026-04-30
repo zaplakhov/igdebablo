@@ -14,7 +14,6 @@ interface LanguageContextType {
 const translations: Record<Language, Record<string, string>> = {
   ru: {
     "nav.dashboard": "Дашборд",
-    "nav.unitEconomics": "Unit Economics",
     "nav.settings": "Настройки",
     "nav.adminPanel": "Панель администратора",
 
@@ -24,14 +23,6 @@ const translations: Record<Language, Record<string, string>> = {
     "dashboard.revenue": "Выручка",
     "dashboard.cost": "Себестоимость",
     "expenses": "Расходы",
-
-    "unitEconomics.title": "Unit Economics",
-    "unitEconomics.productLevel": "Уровень товара",
-    "unitEconomics.periodSelector": "Период",
-    "unitEconomics.allTime": "Все время",
-    "unitEconomics.thisMonth": "Этот месяц",
-    "unitEconomics.last30Days": "За 30 дней",
-    "unitEconomics.customPeriod": "Выбрать период",
 
     "settings.title": "Настройки",
     "settings.description": "Управление аккаунтом и интеграциями",
@@ -338,7 +329,6 @@ const translations: Record<Language, Record<string, string>> = {
 
   en: {
     "nav.dashboard": "Dashboard",
-    "nav.unitEconomics": "Unit Economics",
     "nav.settings": "Settings",
     "nav.adminPanel": "Admin Panel",
 
@@ -348,14 +338,6 @@ const translations: Record<Language, Record<string, string>> = {
     "dashboard.revenue": "Revenue",
     "dashboard.cost": "Cost",
     "expenses": "Expenses",
-
-    "unitEconomics.title": "Unit Economics",
-    "unitEconomics.productLevel": "Product Level",
-    "unitEconomics.periodSelector": "Period Selector",
-    "unitEconomics.allTime": "All Time",
-    "unitEconomics.thisMonth": "This Month",
-    "unitEconomics.last30Days": "Last 30 Days",
-    "unitEconomics.customPeriod": "Custom Period",
 
     "settings.title": "Settings",
     "settings.description": "Manage your account and integrations",

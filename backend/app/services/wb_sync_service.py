@@ -121,6 +121,7 @@ class WBSyncService:
         count = 0
         skipped_existing = 0
         skipped_invalid = 0
+        updated_existing = 0
         total_commission = 0
         total_logistics = 0
         returns_saved = 0
@@ -173,6 +174,7 @@ class WBSyncService:
                 # Проверяем, не существует ли уже такая запись
                 srid = normalized.get("srid")
                 is_existing = False
+                existing = None
 
                 if srid and srid in existing_srids:
                     # Проверяем точно через запрос только если srid найден в set
@@ -232,6 +234,13 @@ class WBSyncService:
                             db.commit()
                             bulk_insert_data = []
                 else:
+                    if existing:
+                        for field_name, field_value in normalized.items():
+                            if field_name in {"cost_price", "profit", "roi", "margin"} and field_value is None:
+                                continue
+                            setattr(existing, field_name, field_value)
+                        existing.operation_type = operation_type
+                        updated_existing += 1
                     skipped_existing += 1
             except Exception as e:
                 skipped_invalid += 1
@@ -269,13 +278,13 @@ class WBSyncService:
             logger.warning(f"WB Sync: Ошибка инвалидации кэша (не критично): {e}")
 
         logger.info(f"WB Sync: Обработано {len(sales)} продаж. "
-                   f"Сохранено новых: {count}, пропущено (уже есть): {skipped_existing}, "
+                   f"Сохранено новых: {count}, обновлено существующих: {updated_existing}, пропущено (уже есть): {skipped_existing}, "
                    f"пропущено (ошибка): {skipped_invalid}. "
                    f"Возвратов в API: {len(returns_in_api)}, возвратов сохранено: {returns_saved}. "
                    f"Суммарные расходы: commission={total_commission:.2f}, logistics={total_logistics:.2f}")
 
-        print(f"[WB SYNC DEBUG] FINISHED: processed={len(sales)}, saved={count}, skipped={skipped_existing}, invalid={skipped_invalid}")
-        return count
+        print(f"[WB SYNC DEBUG] FINISHED: processed={len(sales)}, saved={count}, updated={updated_existing}, skipped={skipped_existing}, invalid={skipped_invalid}")
+        return count + updated_existing
 
     @staticmethod
     async def sync_orders_data(

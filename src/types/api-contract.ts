@@ -82,8 +82,180 @@ export interface DashboardKPIs {
   returns_quantity?: number;
   ordered?: number;
   ordered_quantity?: number;
+  kpi_statuses?: Record<string, 'ok' | 'warn' | 'critical'>;
   segmentation?: DashboardSegmentationMetadata;
 }
+
+export type DashboardMetricStatus = 'ok' | 'warn' | 'critical';
+export type DashboardDeltaMeaning = 'improved' | 'worsened' | 'neutral';
+
+export interface DashboardV2Period {
+  from: string;
+  to: string;
+}
+
+export interface DashboardKpiV2Card {
+  key: string;
+  label: string;
+  current: string | null;
+  previous: string | null;
+  delta_abs: string | null;
+  delta_pct: string | null;
+  status: DashboardMetricStatus;
+  meaning: DashboardDeltaMeaning;
+  formula: string;
+  calculation_flags: string[];
+}
+
+export interface DashboardHeroSummary {
+  gross_profit: string | null;
+  margin_pct: string | null;
+  roi_pct: string | null;
+  delta_abs: string | null;
+  delta_pct: string | null;
+  status: DashboardMetricStatus;
+  summary: string;
+  calculation_flags: string[];
+}
+
+export interface DashboardChangeItem {
+  key: string;
+  label: string;
+  value: string | null;
+  pct: string | null;
+  meaning: DashboardDeltaMeaning;
+}
+
+export interface DashboardPriorityAction {
+  title: string;
+  description: string;
+  severity: DashboardMetricStatus;
+  source_key: string;
+}
+
+export interface DashboardWhatChanged {
+  improved: DashboardChangeItem[];
+  worsened: DashboardChangeItem[];
+}
+
+export interface DashboardKpiSummaryV2 {
+  currency: 'RUB';
+  period: DashboardV2Period;
+  previous_period: DashboardV2Period | null;
+  hero_summary: DashboardHeroSummary;
+  what_changed: DashboardWhatChanged;
+  priority_actions: DashboardPriorityAction[];
+  cards: DashboardKpiV2Card[];
+  ssot_version: string;
+}
+
+export interface DashboardWaterfallFactor {
+  key: string;
+  label: string;
+  impact: string;
+  includes_acceptance?: boolean | null;
+}
+
+export interface DashboardWaterfallBalanceCheck {
+  sum_factors: string;
+  delta_profit_total: string;
+  residual: string;
+  is_balanced: boolean;
+}
+
+export interface DashboardProfitWaterfallV2 {
+  delta_profit_total: string;
+  factors: DashboardWaterfallFactor[];
+  balance_check: DashboardWaterfallBalanceCheck;
+}
+
+export interface DashboardExpenseStructureTotals {
+  expenses_current: string;
+  expenses_previous: string;
+  expenses_delta: string;
+  matches_kpi_expenses: boolean;
+}
+
+export interface DashboardExpenseStructureRow {
+  key: string;
+  label: string;
+  includes_acceptance?: boolean | null;
+  current_rub: string;
+  previous_rub: string;
+  delta_rub: string;
+  current_pct_revenue: string | null;
+  previous_pct_revenue: string | null;
+  delta_pct_points: string | null;
+  status: DashboardMetricStatus;
+}
+
+export interface DashboardExpenseStructureV2 {
+  currency: 'RUB';
+  totals: DashboardExpenseStructureTotals;
+  rows: DashboardExpenseStructureRow[];
+}
+
+export interface DashboardTrend {
+  bucket: 'day';
+  values: string[];
+}
+
+export interface DashboardTopLeaksItem {
+  id: string;
+  name: string;
+  revenue: string;
+  gross_profit: string;
+  margin_pct: string | null;
+  drr_pct: string | null;
+  logistics_pct: string | null;
+  returns_pct: string | null;
+  trend: DashboardTrend;
+  status: DashboardMetricStatus;
+  reason: string;
+}
+
+export interface DashboardTopLeaksV2 {
+  dimension: 'sku' | 'category';
+  total: number;
+  not_enough_data: boolean;
+  items: DashboardTopLeaksItem[];
+}
+
+export interface DashboardAdsMiniPnlTotals {
+  ad_spend: string;
+  drr_pct: string | null;
+  roas: string | null;
+  profit_contribution: string;
+}
+
+export interface DashboardAdsMiniPnlSeriesItem {
+  bucket_start: string;
+  ad_spend: string;
+  revenue: string;
+  gross_profit: string;
+}
+
+export interface DashboardAdsMiniPnlV2 {
+  source: 'WBAdvertStats';
+  has_data: boolean;
+  totals: DashboardAdsMiniPnlTotals;
+  series: DashboardAdsMiniPnlSeriesItem[];
+}
+
+export interface KPIThresholds {
+  id: number;
+  user_id: number;
+  margin_warn: number;
+  margin_critical: number;
+  drr_warn: number;
+  drr_critical: number;
+  returns_warn: number;
+  returns_critical: number;
+  logistics_warn: number;
+  logistics_critical: number;
+}
+
+export type KPIThresholdsUpdate = Omit<KPIThresholds, 'id' | 'user_id'>;
 
 export interface DashboardSegmentOption {
   code: string;
@@ -101,18 +273,6 @@ export interface DashboardSegmentationMetadata {
   requested_segment?: string | null;
   applied_segment?: string | null;
   message?: string | null;
-}
-
-export interface UnitEconomics {
-  sku?: string;
-  category?: string;
-  total_sales: number;
-  total_revenue: number;
-  total_cost: number;
-  total_profit: number;
-  avg_roi: number;
-  avg_margin: number;
-  items_count: number;
 }
 
 export interface SyncTask {

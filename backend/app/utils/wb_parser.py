@@ -6,6 +6,25 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 
+def calculate_marketplace_commission(
+    gross_amount: Decimal,
+    for_pay_amount: Decimal,
+    acquiring_fee: Decimal,
+    fallback_commission: Decimal = Decimal(0),
+) -> Decimal:
+    """
+    Рассчитать полную комиссию маркетплейса WB.
+
+    В финансовом отчете `ppvz_sales_commission` не покрывает всю ставку кВВ.
+    Для структуры расходов нужна полная комиссия: валовая сумма товара минус
+    сумма к перечислению и эквайринг.
+    """
+    if gross_amount > 0 and for_pay_amount:
+        commission = gross_amount - abs(for_pay_amount) - abs(acquiring_fee)
+        return commission if commission > 0 else Decimal(0)
+    return abs(fallback_commission)
+
+
 def parse_sale_date(date_str: str) -> datetime:
     """
     Парсинг даты продажи из формата WB
@@ -61,7 +80,12 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
             pass
     
     # Пытаемся получить финансовые данные
-    commission = Decimal(str(sale.get("commissionAmount", 0)))
+    fallback_commission = Decimal(str(
+        sale.get("commissionAmount", 0) or
+        sale.get("ppvz_sales_commission", 0) or
+        sale.get("ppvzSalesCommission", 0) or
+        0
+    ))
     logistics = Decimal(str(sale.get("logistics", 0) or sale.get("deliveryRub", 0) or 0))
     
     # Дополнительные расходы из reportDetailByPeriod
@@ -118,10 +142,18 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
     )
     for_pay_amount = Decimal(str(
         sale.get("forPay", 0) or
+        sale.get("ppvz_for_pay", 0) or
+        sale.get("ppvzForPay", 0) or
         sale.get("for_pay", 0) or
         sale.get("К перечислению Продавцу за реализованный Товар", 0) or
         0
     ))
+    commission = calculate_marketplace_commission(
+        price * abs(quantity or 1),
+        for_pay_amount,
+        acquiring_fee,
+        fallback_commission,
+    )
     expense_types = (
         sale.get("expenseTypes") or
         sale.get("expense_types") or
@@ -171,17 +203,46 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
     sale_type = sale.get("saleType") or sale.get("sale_type")
     warehouse_name = sale.get("warehouseName") or sale.get("warehouse_name")
     warehouse_type = sale.get("warehouseType") or sale.get("warehouse_type")
+    delivery_type_raw = sale.get("deliveryType") or sale.get("delivery_type") or sale.get("delivery_method")
+
+    def _normalize_delivery_type(raw_value, sale_type_value, warehouse_name_value, warehouse_type_value) -> str:
+        if isinstance(raw_value, str):
+            raw_upper = raw_value.strip().upper()
+            if raw_upper in {"FBO", "FBW", "WB", "СКЛАД WB"}:
+                return "FBO"
+            if raw_upper in {"FBS", "MARKETPLACE"}:
+                return "FBS"
+
+        if isinstance(sale_type_value, bool):
+            return "FBO" if sale_type_value else "FBS"
+
+        if sale_type_value is not None:
+            sale_type_str = str(sale_type_value).strip().upper()
+            if sale_type_str in {"1", "FBO", "FBW", "WB"}:
+                return "FBO"
+            if sale_type_str in {"0", "FBS", "MARKETPLACE"}:
+                return "FBS"
+
+        if warehouse_type_value:
+            wh_type = str(warehouse_type_value).strip().upper()
+            if wh_type in {"FBO", "FBW", "WB"}:
+                return "FBO"
+            if wh_type in {"FBS", "MARKETPLACE"}:
+                return "FBS"
+
+        if warehouse_name_value:
+            return "FBO"
+
+        return "FBS"
     
     # Приоритет: warehouse_name - самый надежный признак.
     # Если есть warehouse_name, считаем это сегментом склада WB.
-    if warehouse_name:
-        delivery_type = "FBO"
-    elif sale_type is not None:
-        # Если нет warehouse_name, используем saleType как слабую эвристику
-        delivery_type = "FBO" if sale_type == 1 else "FBS"
-    else:
-        # По умолчанию относим к FBS, но это только best-effort классификация
-        delivery_type = "FBS"
+    delivery_type = _normalize_delivery_type(
+        delivery_type_raw,
+        sale_type,
+        warehouse_name,
+        warehouse_type,
+    )
     
     return {
         "nm_id": str(sale.get("nmId", "")),
@@ -237,62 +298,6 @@ def normalize_order_data(order: Dict) -> Dict:
         "region_name": order.get("regionName", ""),
     }
 
-
-
-def calculate_unit_economics(sales_data: List[Dict]) -> Dict:
-    """
-    Расчет unit economics по списку продаж
-    
-    Args:
-        sales_data: Список нормализованных данных о продажах
-        
-    Returns:
-        Словарь с агрегированными показателями
-    """
-    total_sales = Decimal(0)
-    total_revenue = Decimal(0)
-    total_cost = Decimal(0)
-    total_profit = Decimal(0)
-    total_expenses = Decimal(0)
-    
-    for sale in sales_data:
-        price = sale.get("price", Decimal(0))
-        quantity = sale.get("quantity", 1)
-        cost_price = sale.get("cost_price") or Decimal(0)
-        commission = sale.get("commission", Decimal(0))
-        logistics = sale.get("logistics", Decimal(0))
-        storage_fee = sale.get("storage_fee", Decimal(0))
-        penalty = sale.get("penalty", Decimal(0))
-        acquiring_fee = sale.get("acquiring_fee", Decimal(0))
-        advertising = sale.get("advertising", Decimal(0))
-        cashback_commission_change = sale.get("cashback_commission_change", Decimal(0))
-
-        total_sales += price * quantity
-        total_revenue += price * quantity
-        total_cost += cost_price * quantity
-        # Учитываем все расходы включая cashback_commission_change
-        total_expenses += commission + logistics + storage_fee + abs(penalty) + acquiring_fee + advertising + cashback_commission_change
-        total_profit += sale.get("profit") or Decimal(0)
-    
-    avg_roi = None
-    avg_margin = None
-    
-    if total_cost > 0:
-        avg_roi = (total_profit / total_cost) * 100
-    
-    if total_revenue > 0:
-        avg_margin = (total_profit / total_revenue) * 100
-    
-    return {
-        "total_sales": total_sales,
-        "total_revenue": total_revenue,
-        "total_cost": total_cost,
-        "total_expenses": total_expenses,
-        "total_profit": total_profit,
-        "avg_roi": avg_roi or Decimal(0),
-        "avg_margin": avg_margin or Decimal(0),
-        "items_count": len(sales_data),
-    }
 
 
 def classify_operation(sales_data: Dict) -> str:

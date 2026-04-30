@@ -24,7 +24,7 @@ class MetricsService:
     
     Все метрики рассчитываются согласно спецификации:
     - Revenue = SoldValue - ReturnsValueSales
-    - ExpensesTotal = Exp_cost + Exp_comm + Exp_log + Exp_stor + Exp_ads + Exp_acq + Exp_pen + Exp_paidAcc
+    - ExpensesTotal = Exp_cost + Exp_comm + Exp_log + Exp_stor + Exp_ads + Exp_acq + Exp_pen
     - GrossProfit = Revenue - ExpensesTotal
     """
     
@@ -36,15 +36,23 @@ class MetricsService:
     COMMISSION_TYPES = ['commission', 'Комиссия']
     PENALTY_TYPES = ['penalty', 'Штраф']
     ACQUIRING_TYPES = ['acquiring', 'Эквайринг']
-    PAID_ACCEPTANCE_TYPES = ['paid_acceptance', 'Платная приёмка']
+    PAID_ACCEPTANCE_TYPES = [
+        'paid_acceptance',
+        'acceptance',
+        'acceptance_recalc',
+        'Платная приёмка',
+        'Платная приемка',
+        'Пересчет платной приемки',
+    ]
     
     @staticmethod
     def calculate_ordered(orders_data: List[Any]) -> Dict[str, Decimal]:
         """
         Расчёт карточки 'Заказано'
         
-        OrderedValue = Σ (priceWithDisc × quantity) где is_cancel = False
-        OrderedQuantity = Σ quantity для незаказанных
+        OrderedValue = Σ finished_price по заказам WB.
+        Для сверки с отчетом supplier-goods отмены не отбрасываются:
+        WB показывает заказанный поток до последующих отмен/возвратов.
         
         Args:
             orders_data: Список записей OrderData
@@ -56,10 +64,8 @@ class MetricsService:
         total_quantity = 0
         
         for order in orders_data:
-            # Считаем только не отмененные заказы для KPI? 
-            # Обычно WB Dashboard показывает все заказы, но в некоторых аналитиках отмены вычитаются.
-            # Оставим пока все заказы, так как отмены - это отдельный процесс.
-            price = Decimal(str(order.price_with_disc)) if order.price_with_disc else Decimal(0)
+            price_source = getattr(order, "finished_price", None) or getattr(order, "price_with_disc", None)
+            price = Decimal(str(price_source)) if price_source else Decimal(0)
             quantity = 1 # В отчете по заказам обычно 1 запись = 1 товар
             
             total_value += price * quantity
@@ -89,10 +95,16 @@ class MetricsService:
         total_quantity = 0
         
         for sale in sales_data:
-            # Продажи определяются по operation_type или положительному quantity
+            op_type = str(getattr(sale, "operation_type", "") or "").lower()
+            payment_reason = str(getattr(sale, "payment_reason", "") or "")
+            document_type = str(getattr(sale, "document_type", "") or "")
+
+            # Строго считаем продажами только sale/Продажа.
+            # Fallback по reason+doc_type нужен для старых строк без operation_type.
             is_sale = (
-                sale.operation_type in MetricsService.SALE_TYPES or
-                (sale.quantity and sale.quantity > 0)
+                op_type == "sale"
+                or (payment_reason == "Продажа" and document_type == "Продажа")
+                or (not op_type and (sale.quantity or 0) > 0)
             )
             
             if is_sale:
@@ -126,10 +138,16 @@ class MetricsService:
         total_quantity = 0
         
         for sale in sales_data:
-            # Возвраты определяются по operation_type или отрицательному quantity
+            op_type = str(getattr(sale, "operation_type", "") or "").lower()
+            payment_reason = str(getattr(sale, "payment_reason", "") or "")
+            document_type = str(getattr(sale, "document_type", "") or "")
+
+            # Строго считаем возвратами только return/Возврат.
+            # Fallback по reason+doc_type нужен для старых строк без operation_type.
             is_return = (
-                sale.operation_type in MetricsService.RETURN_TYPES or
-                (sale.quantity and sale.quantity < 0)
+                op_type in {"return", "возврат"}
+                or (payment_reason == "Возврат" and document_type == "Возврат")
+                or (not op_type and (sale.quantity or 0) < 0)
             )
             
             if is_return:
@@ -169,12 +187,13 @@ class MetricsService:
     def calculate_expenses(
         sales_data: List[Any],
         advertising_total: Decimal = Decimal(0),
-        cost_prices: Optional[Dict[str, Decimal]] = None
+        cost_prices: Optional[Dict[str, Decimal]] = None,
+        include_commission: bool = True,
     ) -> Dict[str, Decimal]:
         """
         Расчёт карточки 'Расходы'
         
-        ExpensesTotal = Exp_cost + Exp_comm + Exp_log + Exp_stor + Exp_ads + Exp_acq + Exp_pen + Exp_paidAcc
+        ExpensesTotal = Exp_cost + Exp_comm + Exp_log + Exp_stor + Exp_ads + Exp_acq + Exp_pen
         
         Args:
             sales_data: Список записей SalesData
@@ -195,26 +214,50 @@ class MetricsService:
         }
         
         for sale in sales_data:
+            op_type = str(getattr(sale, "operation_type", "") or "").lower()
+            payment_reason = str(getattr(sale, "payment_reason", "") or "")
+            document_type = str(getattr(sale, "document_type", "") or "")
+            quantity_raw = getattr(sale, "quantity", 0) or 0
+            is_sale_for_cost = (
+                op_type == "sale"
+                or (payment_reason == "Продажа" and document_type == "Продажа")
+                or (not op_type and quantity_raw >= 0)
+            )
+            is_sale = (
+                op_type == "sale"
+                or (payment_reason == "Продажа" and document_type == "Продажа")
+                or (not op_type and quantity_raw > 0)
+            )
+            is_return = (
+                op_type in {"return", "возврат"}
+                or (payment_reason == "Возврат" and document_type == "Возврат")
+                or (not op_type and quantity_raw < 0)
+            )
+            operation_sign = Decimal("-1") if is_return else Decimal("1")
+
             # Себестоимость из SalesData или справочника
-            if sale.cost_price:
-                # Себестоимость для возвратов должна быть отрицательной (или вычитаться)
-                # но MetricsService.calculate_all_kpis вычитает возвраты позже?
-                # Нет, он передает все sales_data.
-                # Поэтому мы должны учитывать знак quantity.
-                qty = sale.quantity or 1
-                expenses["cost"] += Decimal(str(sale.cost_price)) * abs(qty)
-            elif cost_prices and sale.nm_id:
+            if is_sale_for_cost and sale.cost_price:
+                # В legacy-метриках cost_price хранится как сумма по строке отчета.
+                # Не умножаем на quantity, чтобы избежать завышения себестоимости.
+                expenses["cost"] += Decimal(str(sale.cost_price))
+            elif is_sale_for_cost and cost_prices and sale.nm_id:
                 nm_id_str = str(sale.nm_id)
                 if nm_id_str in cost_prices:
                     qty = sale.quantity or 1
                     expenses["cost"] += cost_prices[nm_id_str] * abs(qty)
             
-            # Комиссия (используем поле commission или commission_percent)
-            if hasattr(sale, 'commission') and sale.commission:
-                expenses["commission"] += Decimal(str(sale.commission))
-            elif hasattr(sale, 'commission_percent') and sale.commission_percent:
-                # В некоторых версиях API это был процент, в других - сумма
-                expenses["commission"] += Decimal(str(sale.commission_percent))
+            # Комиссия: используем только денежное поле commission.
+            # commission_percent в исторических/сырых данных - это процент,
+            # его нельзя суммировать как рубли.
+            if include_commission:
+                if is_sale or is_return:
+                    expenses["commission"] += operation_sign * MetricsService._row_marketplace_commission_value(sale)
+                elif hasattr(sale, 'commission') and sale.commission:
+                    expenses["commission"] += Decimal(str(sale.commission))
+                elif hasattr(sale, 'commission_percent') and sale.commission_percent:
+                    # Legacy fallback для старых выгрузок/тестовых данных,
+                    # где процент попадал в денежный столбец метрики.
+                    expenses["commission"] += Decimal(str(sale.commission_percent))
             
             # Логистика: суммируем logistics
             # delivery_rub уже включен в sale.logistics при нормализации (wb_parser.py),
@@ -222,6 +265,8 @@ class MetricsService:
             # Принятая бизнес-логика: платная приемка учитывается как часть логистики.
             if hasattr(sale, 'logistics') and sale.logistics:
                 expenses["logistics"] += Decimal(str(sale.logistics))
+            elif hasattr(sale, 'delivery_rub') and sale.delivery_rub:
+                expenses["logistics"] += Decimal(str(sale.delivery_rub))
             elif sale.operation_type in MetricsService.LOGISTICS_TYPES or sale.operation_type in MetricsService.PAID_ACCEPTANCE_TYPES:
                 if sale.price:
                     expenses["logistics"] += abs(Decimal(str(sale.price)))
@@ -235,7 +280,10 @@ class MetricsService:
             
             # Эквайринг: используем поле acquiring_fee ИЛИ operation_type == acquiring
             if hasattr(sale, 'acquiring_fee') and sale.acquiring_fee:
-                expenses["acquiring"] += Decimal(str(sale.acquiring_fee))
+                if is_sale or is_return:
+                    expenses["acquiring"] += operation_sign * abs(Decimal(str(sale.acquiring_fee)))
+                else:
+                    expenses["acquiring"] += Decimal(str(sale.acquiring_fee))
             elif sale.operation_type in MetricsService.ACQUIRING_TYPES:
                 if sale.price:
                     expenses["acquiring"] += abs(Decimal(str(sale.price)))
@@ -253,7 +301,7 @@ class MetricsService:
 
             # Компенсация скидки (cashback_commission_change) - это УМЕНЬШЕНИЕ расходов (или увеличение прибыли)
             # В структуре расходов это обычно идет как отрицательная комиссия или отдельный пункт
-            if hasattr(sale, 'cashback_commission_change') and sale.cashback_commission_change:
+            if include_commission and hasattr(sale, 'cashback_commission_change') and sale.cashback_commission_change:
                 # Добавляем к комиссии со знаком минус или как отдельный пункт
                 # Согласно WBService это часть расходов, но она может быть отрицательной
                 expenses["commission"] += Decimal(str(sale.cashback_commission_change))
@@ -270,6 +318,83 @@ class MetricsService:
         ])
         
         return expenses
+
+    @staticmethod
+    def _row_gross_value(sale: Any) -> Decimal:
+        price = Decimal(str(sale.price)) if getattr(sale, "price", None) else Decimal(0)
+        quantity = abs(getattr(sale, "quantity", 0) or 1)
+        return price * quantity
+
+    @staticmethod
+    def _row_commission_value(sale: Any) -> Decimal:
+        commission = Decimal(str(getattr(sale, "commission", 0) or 0))
+        cashback = Decimal(str(getattr(sale, "cashback_commission_change", 0) or 0))
+        return commission + cashback
+
+    @staticmethod
+    def _row_acquiring_value(sale: Any) -> Decimal:
+        return abs(Decimal(str(getattr(sale, "acquiring_fee", 0) or 0)))
+
+    @staticmethod
+    def _row_marketplace_commission_value(sale: Any) -> Decimal:
+        """Полная комиссия WB: валовая продажа минус к перечислению минус эквайринг."""
+        for_pay = Decimal(str(getattr(sale, "for_pay_amount", 0) or 0))
+        if for_pay != 0:
+            gross_value = MetricsService._row_gross_value(sale)
+            commission = gross_value - abs(for_pay) - MetricsService._row_acquiring_value(sale)
+            return commission if commission > 0 else Decimal(0)
+
+        commission = MetricsService._row_commission_value(sale)
+        if commission != 0:
+            return abs(commission)
+
+        legacy_commission = Decimal(str(getattr(sale, "commission_percent", 0) or 0))
+        return abs(legacy_commission)
+
+    @staticmethod
+    def _has_wb_net_revenue_basis(sales_data: List[Any]) -> bool:
+        for sale in sales_data:
+            for_pay = Decimal(str(getattr(sale, "for_pay_amount", 0) or 0))
+            commission = MetricsService._row_commission_value(sale)
+            if for_pay != 0 or commission != 0:
+                return True
+        return False
+
+    @staticmethod
+    def calculate_wb_realized_revenue(sales_data: List[Any]) -> Dict[str, Any]:
+        sold_value = Decimal(0)
+        returns_value = Decimal(0)
+        returns_quantity = 0
+
+        for sale in sales_data:
+            op_type = str(getattr(sale, "operation_type", "") or "").lower()
+            payment_reason = str(getattr(sale, "payment_reason", "") or "")
+            document_type = str(getattr(sale, "document_type", "") or "")
+            quantity = abs(getattr(sale, "quantity", 0) or 1)
+
+            is_sale = (
+                op_type == "sale"
+                or (payment_reason == "Продажа" and document_type == "Продажа")
+                or (not op_type and (getattr(sale, "quantity", 0) or 0) > 0)
+            )
+            is_return = (
+                op_type in {"return", "возврат"}
+                or (payment_reason == "Возврат" and document_type == "Возврат")
+                or (not op_type and (getattr(sale, "quantity", 0) or 0) < 0)
+            )
+
+            if is_sale:
+                sold_value += MetricsService._row_gross_value(sale)
+            elif is_return:
+                returns_value += MetricsService._row_gross_value(sale)
+                returns_quantity += quantity
+
+        return {
+            "sold_value": sold_value,
+            "returns_value": returns_value,
+            "returns_quantity": returns_quantity,
+            "revenue": sold_value - returns_value,
+        }
     
     @staticmethod
     def calculate_gross_profit(revenue: Decimal, expenses_total: Decimal) -> Decimal:
@@ -357,13 +482,15 @@ class MetricsService:
         sold_value = sold["value"]
         sold_quantity = sold["quantity"]
         
-        # 2. Возвраты (предварительно без процента)
+        # 2. Выручка и возвраты считаются по валовой стоимости товара.
+        # WB-удержания (комиссия маркетплейса и эквайринг) идут в расходы.
         returns_preliminary = MetricsService.calculate_returns(sales_data, Decimal(0))
         returns_value = returns_preliminary["value"]
         returns_quantity = returns_preliminary["quantity"]
-        
-        # 3. Выручка
         revenue = MetricsService.calculate_revenue(sold_value, returns_value)
+        if orders_data:
+            ordered_value += returns_value
+            ordered_quantity += returns_quantity
         
         # 4. Пересчитываем процент возвратов с правильной выручкой
         returns_percent = Decimal(0)
@@ -372,7 +499,10 @@ class MetricsService:
         
         # 5. Расходы
         expenses = MetricsService.calculate_expenses(
-            sales_data, advertising_total, cost_prices
+            sales_data,
+            advertising_total,
+            cost_prices,
+            include_commission=True,
         )
         
         # 6. Валовая прибыль

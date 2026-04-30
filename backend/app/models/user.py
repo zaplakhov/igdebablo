@@ -76,6 +76,7 @@ class User(Base):
     sync_tasks = relationship("SyncTask", back_populates="user", cascade="all, delete-orphan")
     telegram_binding_codes = relationship("TelegramBindingCode", back_populates="user", cascade="all, delete-orphan")
     orders_data = relationship("OrderData", back_populates="user", cascade="all, delete-orphan")
+    kpi_thresholds = relationship("KPIThresholds", cascade="all, delete-orphan", uselist=False)
 
     @property
     def has_staff_access(self):

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
 // Защищенные роуты (требуют аутентификации)
-const protectedRoutes = ['/dashboard', '/unit-economics', '/settings', '/admin']
+const protectedRoutes = ['/dashboard', '/settings', '/admin']
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -31,4 +31,3 @@ export const config = {
     '/((?!api|_next/static|_next/image|favicon.ico).*)',
   ],
 }
-

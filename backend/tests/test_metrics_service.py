@@ -151,6 +151,18 @@ class TestCalculateExpenses:
         ]
         result = MetricsService.calculate_expenses(sales)
         assert result["cost"] == Decimal(300)
+
+    def test_cost_ignores_non_sale_operations(self):
+        """Себестоимость не учитывается для логистики и других не-товарных операций"""
+        sales = [
+            MockSalesData(cost_price=100, operation_type="sale"),
+            MockSalesData(cost_price=100, operation_type="logistics_delivery"),
+            MockSalesData(cost_price=100, operation_type="storage"),
+        ]
+
+        result = MetricsService.calculate_expenses(sales)
+
+        assert result["cost"] == Decimal(100)
     
     def test_logistics_from_delivery_rub(self):
         """Логистика из delivery_rub"""

@@ -78,20 +78,6 @@ class SalesDataResponse(BaseModel):
         from_attributes = True
 
 
-class UnitEconomicsResponse(BaseModel):
-    """Схема ответа с unit economics данными"""
-    sku: Optional[str] = None
-    category: Optional[str] = None
-    total_sales: Decimal
-    total_revenue: Decimal
-    total_cost: Decimal
-    total_profit: Decimal
-    avg_roi: Decimal
-    avg_margin: Decimal
-    total_expenses: Decimal
-    items_count: int
-
-
 class DashboardSegmentOption(BaseModel):
     """Доступный сегмент исполнения WB для аналитики."""
     code: str
@@ -125,6 +111,7 @@ class DashboardKPIs(BaseModel):
     advertising: Decimal = Decimal(0)  # Расходы на рекламу из WBAdvertStats
     ordered: Decimal = Decimal(0)  # Сумма заказов
     ordered_quantity: int = 0  # Количество заказов
+    kpi_statuses: Dict[str, str] = Field(default_factory=dict)
     segmentation: Optional[DashboardSegmentationMetadata] = None
 
 

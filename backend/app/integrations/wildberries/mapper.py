@@ -18,6 +18,7 @@ from app.integrations.wildberries.types import WBSalesOperation, WBDomainOperati
 from app.integrations.wildberries.exceptions import WBDataMappingError
 from app.integrations.wildberries.operation_mapper import WBOperationMapper
 from app.integrations.wildberries.data_mapper import WBDataMapperUtils
+from app.utils.wb_parser import calculate_marketplace_commission
 
 logger = logging.getLogger(__name__)
 
@@ -85,11 +86,14 @@ class WBDataMapper:
 
             # Цены
             retail_price = WBDataMapperUtils.safe_decimal(
-                raw_data.get("retail_amount") or
-                raw_data.get("retailAmount") or
                 raw_data.get("retail_price_withdisc_rub") or
                 raw_data.get("retailPriceWithdiscRub")
-            ) / quantity if quantity > 0 else Decimal("0")
+            )
+            if retail_price == Decimal("0") and quantity > 0:
+                retail_price = WBDataMapperUtils.safe_decimal(
+                    raw_data.get("retail_amount") or
+                    raw_data.get("retailAmount")
+                ) / quantity
 
             for_pay_amount = WBDataMapperUtils.safe_decimal(
                 raw_data.get("ppvz_for_pay") or
@@ -99,7 +103,9 @@ class WBDataMapper:
             )
 
             # Расходы
-            commission = WBDataMapperUtils.safe_decimal(
+            fallback_commission = WBDataMapperUtils.safe_decimal(
+                raw_data.get("ppvz_sales_commission") or
+                raw_data.get("ppvzSalesCommission") or
                 raw_data.get("commissionAmount") or
                 raw_data.get("commission")
             )
@@ -130,6 +136,12 @@ class WBDataMapper:
                 raw_data.get("acquiring_fee") or
                 raw_data.get("acquiringFee") or
                 raw_data.get("payment_processing")
+            )
+            commission = calculate_marketplace_commission(
+                retail_price * abs(Decimal(str(quantity))),
+                for_pay_amount,
+                acquiring_fee,
+                fallback_commission,
             )
 
             supplier_promo = WBDataMapperUtils.safe_decimal(

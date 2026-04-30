@@ -17,6 +17,7 @@ from app.models.sync_task import SyncTask
 from app.models.sync_log import SyncLog
 from app.models.wb_advert_stats import WBAdvertStats
 from app.models.idempotency_record import IdempotencyRecord
+from app.models.kpi_thresholds import KPIThresholds
 
 __all__ = [
     "User",
@@ -36,4 +37,5 @@ __all__ = [
     "SyncLog",
     "WBAdvertStats",
     "IdempotencyRecord",
+    "KPIThresholds",
 ]

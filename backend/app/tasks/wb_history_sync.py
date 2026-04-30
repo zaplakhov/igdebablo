@@ -19,7 +19,7 @@ from app.tasks.wb_incremental_sync import (
     _set_seller_cooldown_seconds,
 )
 from app.utils.encryption import decrypt_token
-from app.utils.wb_parser import normalize_sales_data, classify_operation
+from app.utils.wb_parser import calculate_marketplace_commission, normalize_sales_data, classify_operation
 from app.utils.timezone import app_now
 from app.utils.cache import get_cache_client
 from decimal import Decimal
@@ -168,10 +168,25 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                 if quantity == 0:
                     quantity = 1
 
-                # Комиссия рассчитывается как разница между retail_price_withdisc_rub и ppvz_for_pay
-                # Используем retail_price_withdisc_rub × quantity для общей суммы продажи
-                total_sale_amount = retail_price_withdisc_rub * Decimal(str(quantity))
-                commission = abs(total_sale_amount - ppvz_for_pay) if total_sale_amount > 0 else Decimal(0)
+                delivery_method_raw = str(item.get("delivery_method", "") or "").strip().upper()
+                is_fbo_delivery = delivery_method_raw in {"FBO", "FBW", "WB"}
+
+                # Полная комиссия WB = валовая сумма товара - к перечислению - эквайринг.
+                # ppvz_sales_commission не покрывает всю ставку кВВ, поэтому это только fallback.
+                fallback_commission = Decimal(str(
+                    item.get("ppvz_sales_commission", 0)
+                    or item.get("ppvzSalesCommission", 0)
+                    or item.get("commissionAmount", 0)
+                    or item.get("commission", 0)
+                    or 0
+                ))
+                total_sale_amount = retail_price_withdisc_rub * abs(Decimal(str(quantity)))
+                commission = calculate_marketplace_commission(
+                    total_sale_amount,
+                    ppvz_for_pay,
+                    acquiring_fee,
+                    fallback_commission,
+                )
                 logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or item.get("acceptance", 0) or 0))
 
                 # retail_price_withdisc_rub УЖЕ является ценой за единицу, НЕ делим на количество
@@ -198,6 +213,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                         "priceWithDisc": retail_price_per_unit,
                         "quantity": quantity,
                         "commissionAmount": commission,
+                        "forPay": ppvz_for_pay,
                         "deliveryRub": logistics,
                         "storageFee": storage_fee,
                         "penalty": penalty,
@@ -205,8 +221,9 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                         "supplierPromo": supplier_promo,
                         "category": item.get("subject_name", ""),
                         "brand": item.get("brand_name", ""),
-                        "saleType": 1 if item.get("delivery_method") == "FBO" else 0,
-                        "warehouseName": None if item.get("delivery_method") != "FBO" else "FBO",
+                        "saleType": 1 if is_fbo_delivery else 0,
+                        "warehouseName": "WB" if is_fbo_delivery else None,
+                        "deliveryType": "FBO" if is_fbo_delivery else "FBS",
                         # Поля классификации из API v5
                         "doc_type_name": item.get("doc_type_name", ""),
                         "supplier_oper_name": item.get("supplier_oper_name", ""),
@@ -236,6 +253,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                         "priceWithDisc": retail_price_per_unit,
                         "quantity": quantity,
                         "commissionAmount": commission,
+                        "forPay": ppvz_for_pay,
                         "deliveryRub": logistics,
                         "storageFee": storage_fee,
                         "penalty": penalty,
@@ -243,8 +261,9 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                         "supplierPromo": supplier_promo,
                         "category": item.get("subject_name", ""),
                         "brand": item.get("brand_name", ""),
-                        "saleType": 1 if item.get("delivery_method") == "FBO" else 0,
-                        "warehouseName": None if item.get("delivery_method") != "FBO" else "FBO",
+                        "saleType": 1 if is_fbo_delivery else 0,
+                        "warehouseName": "WB" if is_fbo_delivery else None,
+                        "deliveryType": "FBO" if is_fbo_delivery else "FBS",
                         # Поля классификации из API v5
                         "doc_type_name": item.get("doc_type_name", ""),
                         "supplier_oper_name": item.get("supplier_oper_name", ""),
@@ -260,9 +279,8 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                     # Обновляем все поля, включая operation_type
                     existing.price = retail_price_per_unit
                     existing.quantity = quantity
-                    # Комиссия рассчитывается как разница между общей суммой продажи и ppvz_for_pay
-                    total_sale_amount = retail_price_withdisc_rub * Decimal(str(quantity))
-                    existing.commission = abs(total_sale_amount - ppvz_for_pay) if total_sale_amount > 0 else Decimal(0)
+                    existing.commission = commission
+                    existing.for_pay_amount = ppvz_for_pay
                     existing.logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
                     existing.delivery_rub = delivery_rub
                     existing.storage_fee = Decimal(str(item.get("storage_fee", 0) or item.get("storageFee", 0) or 0))

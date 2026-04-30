@@ -11,7 +11,9 @@ import asyncio
 import time
 from typing import List, Dict, Optional
 from datetime import datetime, date
+from decimal import Decimal
 from app.config import settings
+from app.utils.wb_parser import calculate_marketplace_commission
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
 from fastapi import HTTPException, status
 
@@ -24,10 +26,10 @@ warnings.filterwarnings('ignore', message='Unverified HTTPS request')
 def is_test_token(api_key: str) -> bool:
     """
     Проверяет, является ли токен тестовым
-    
+
     Args:
         api_key: API токен Wildberries (JWT)
-        
+
     Returns:
         True если токен тестовый, False иначе
     """
@@ -36,17 +38,17 @@ def is_test_token(api_key: str) -> bool:
         parts = api_key.split('.')
         if len(parts) != 3:
             return False
-        
+
         # Декодируем payload (вторая часть)
         payload = parts[1]
         # Добавляем padding если нужно
         padding = len(payload) % 4
         if padding:
             payload += '=' * (4 - padding)
-        
+
         decoded = base64.urlsafe_b64decode(payload)
         data = json.loads(decoded)
-        
+
         # Тестовый токен имеет поле "t": true
         return data.get("t", False) is True
     except Exception:
@@ -79,7 +81,7 @@ class WildberriesClient:
     def __init__(self, api_key: str):
         """
         Инициализация клиента
-        
+
         Args:
             api_key: API токен Wildberries
         """
@@ -174,12 +176,12 @@ class WildberriesClient:
     async def _make_request(self, method: str, endpoint: str, **kwargs) -> Dict:
         """
         Выполнение HTTP запроса с retry логикой
-        
+
         Args:
             method: HTTP метод (GET, POST, etc.)
             endpoint: Endpoint API
             **kwargs: Дополнительные параметры запроса
-            
+
         Returns:
             Ответ от API в виде словаря
         """
@@ -195,16 +197,16 @@ class WildberriesClient:
             )
         response.raise_for_status()
         return response.json()
-    
+
     async def ping(self) -> Dict:
         """
         Проверка подключения к API Wildberries
-        
+
         Используется для проверки валидности токена и доступности API.
         Идеально подходит для токенов только на чтение данных.
-        
+
         Для тестовых токенов использует endpoint статистики вместо ping.
-        
+
         Returns:
             Ответ от API (обычно {"status": "ok"})
         """
@@ -216,7 +218,7 @@ class WildberriesClient:
                 from datetime import date, timedelta
                 date_to = date.today().isoformat()
                 date_from = (date.today() - timedelta(days=1)).isoformat()
-                
+
                 # Используем endpoint отчетов для проверки
                 endpoint = "/api/v1/supplier/reportDetailByPeriod"
                 params = {
@@ -238,7 +240,7 @@ class WildberriesClient:
                     raise
                 # Для других ошибок считаем что токен валиден (может быть просто нет данных)
                 return {"status": "ok", "test": True}
-        
+
         # Для обычных токенов используем common-api ping
         tls_context = build_tls_context()
         timeout = httpx.Timeout(
@@ -269,25 +271,25 @@ class WildberriesClient:
     ) -> List[Dict]:
         """
         Получение данных о продажах за период.
-        Приоритетно использует reportDetailByPeriod (v5), так как он содержит 
+        Приоритетно использует reportDetailByPeriod (v5), так как он содержит
         полные финансовые данные, включая логистику, хранение и штрафы как отдельные записи.
         """
         import logging
         logger = logging.getLogger(__name__)
-        
+
         try:
             logger.info(f"WB API: Получение полных данных через reportDetailByPeriod для {date_from} - {date_to}")
             return await self.get_sales_from_report(date_from, date_to)
         except Exception as e:
             logger.warning(f"WB API: Ошибка reportDetailByPeriod: {e}. Пробуем стандартный /api/v1/supplier/sales")
-            
+
             endpoint = "/api/v1/supplier/sales"
             params = {
                 "dateFrom": date_from,
                 "dateTo": date_to,
                 "flag": flag,
             }
-            
+
             try:
                 response = await self.session.request("GET", endpoint, params=params)
                 response.raise_for_status()
@@ -301,12 +303,12 @@ class WildberriesClient:
     ) -> List[Dict]:
         """
         Получение заказов за период
-        
+
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
             flag: Флаг (0 - все заказы, 1 - только новые)
-            
+
         Returns:
             Список заказов
         """
@@ -323,11 +325,11 @@ class WildberriesClient:
     ) -> List[Dict]:
         """
         Получение начислений за период
-        
+
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
-            
+
         Returns:
             Список начислений
         """
@@ -341,10 +343,10 @@ class WildberriesClient:
     async def get_stocks(self, warehouse_id: Optional[int] = None) -> List[Dict]:
         """
         Получение остатков товаров
-        
+
         Args:
             warehouse_id: ID склада (опционально)
-            
+
         Returns:
             Список остатков
         """
@@ -357,17 +359,17 @@ class WildberriesClient:
             return await self._make_request("GET", endpoint, params=params)
         else:
             return await self._make_request("GET", endpoint)
-    
+
     async def get_incomes(
         self, date_from: str, date_to: str
     ) -> List[Dict]:
         """
         Получение поступлений товаров за период
-        
+
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
-            
+
         Returns:
             Список поступлений
         """
@@ -384,28 +386,28 @@ class WildberriesClient:
         """
         Получение данных о продажах через reportDetailByPeriod
         (альтернативный метод для токенов только на чтение)
-        
+
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
-            
+
         Returns:
             Список продаж в формате, совместимом с get_sales
         """
         import logging
         logger = logging.getLogger(__name__)
-        
+
         all_sales = []
         rrdid = 0
         limit = 100000  # Максимальный лимит для получения всех данных
-        
+
         try:
             # API v5 возвращает все данные за период сразу, без пагинации через rrdid
             # Пробуем сначала получить все данные через v5
             report = await self.get_report_detail_by_period(
                 date_from, date_to, limit=limit, rrdid=rrdid
             )
-            
+
             # API v5 может возвращать данные как:
             # 1. Массив напрямую: [...]
             # 2. Объект с данными: {"data": [...]} или просто список
@@ -415,17 +417,17 @@ class WildberriesClient:
                 data = report if isinstance(report, list) else report.get("data", report)
                 if isinstance(data, dict):
                     data = []
-            
+
             # Если v5 вернул данные, обрабатываем их
             if data and len(data) > 0:
                 logger.info(f"WB API: Получено {len(data)} записей из reportDetailByPeriod (v5) для периода {date_from} - {date_to}")
-                
+
                 # Проверяем диапазон дат в полученных данных
                 dates_in_data = []
                 for item in data[:10]:  # Проверяем первые 10 записей
                     sale_date = (
-                        item.get("rr_dt") or 
-                        item.get("date_from") or 
+                        item.get("rr_dt") or
+                        item.get("date_from") or
                         item.get("dateFrom") or
                         item.get("sale_dt") or
                         item.get("saleDt") or
@@ -435,7 +437,7 @@ class WildberriesClient:
                         dates_in_data.append(sale_date)
                 if dates_in_data:
                     logger.info(f"WB API v5: Примеры дат в данных: {dates_in_data[:5]}")
-                
+
                 # Преобразуем данные отчета в формат продаж
                 # API v5 reportDetailByPeriod возвращает детальные финансовые данные
                 for idx, item in enumerate(data):
@@ -446,49 +448,49 @@ class WildberriesClient:
                                  f"ppvz_for_pay={item.get('ppvz_for_pay')}, delivery_rub={item.get('delivery_rub')}, "
                                  f"storage_fee={item.get('storage_fee')}, penalty={item.get('penalty')}, "
                                  f"acceptance={item.get('acceptance')}")
-                    
+
                     # Расчёт расходов из финансового отчёта:
                     # API v5 может использовать snake_case или camelCase, проверяем оба варианта
                     # Также проверяем альтернативные названия полей
                     retail_amount = float(
-                        item.get("retail_amount", 0) or 
-                        item.get("retailAmount", 0) or 
+                        item.get("retail_amount", 0) or
+                        item.get("retailAmount", 0) or
                         item.get("retail_price_withdisc_rub", 0) or
                         item.get("retailPriceWithdiscRub", 0) or 0
                     )
                     ppvz_for_pay = float(
-                        item.get("ppvz_for_pay", 0) or 
-                        item.get("ppvzForPay", 0) or 
+                        item.get("ppvz_for_pay", 0) or
+                        item.get("ppvzForPay", 0) or
                         item.get("ppvz_for_pay", 0) or 0
                     )
                     delivery_rub = float(
-                        item.get("delivery_rub", 0) or 
-                        item.get("deliveryRub", 0) or 
+                        item.get("delivery_rub", 0) or
+                        item.get("deliveryRub", 0) or
                         item.get("delivery_rub", 0) or 0
                     )
                     storage_fee = float(
-                        item.get("storage_fee", 0) or 
-                        item.get("storageFee", 0) or 
+                        item.get("storage_fee", 0) or
+                        item.get("storageFee", 0) or
                         item.get("paid_storage", 0) or 0
                     )
                     penalty = float(
-                        item.get("penalty", 0) or 
+                        item.get("penalty", 0) or
                         item.get("penalty", 0) or 0
                     )
                     acceptance = float(
-                        item.get("acceptance", 0) or 
-                        item.get("acceptance", 0) or 
+                        item.get("acceptance", 0) or
+                        item.get("acceptance", 0) or
                         item.get("paid_acceptance", 0) or 0
                     )
                     # Эквайринг (платежная комиссия)
                     acquiring_fee = float(
-                        item.get("acquiring_fee", 0) or 
-                        item.get("acquiringFee", 0) or 
+                        item.get("acquiring_fee", 0) or
+                        item.get("acquiringFee", 0) or
                         item.get("payment_processing", 0) or 0
                     )
                     # Реклама (промо-акции)
                     supplier_promo = float(
-                        item.get("supplier_promo", 0) or 
+                        item.get("supplier_promo", 0) or
                         item.get("supplierPromo", 0) or 0
                     )
                     # Компенсация скидки по программе лояльности (cashback_commission_change)
@@ -498,56 +500,79 @@ class WildberriesClient:
                         item.get("cashbackCommissionChange", 0) or
                         item.get("additional_payment", 0) or 0
                     )
-                    
-                    # Комиссия WB = retail_amount - ppvz_for_pay
-                    commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else 0
+
+                    quantity = int(item.get("quantity", 1) or 1)
+                    if quantity == 0:
+                        quantity = 1
+
+                    # Полная комиссия WB = валовая сумма товара - к перечислению - эквайринг.
+                    # ppvz_sales_commission оставляем только как fallback: это не вся ставка кВВ.
+                    fallback_commission = float(
+                        item.get("ppvz_sales_commission", 0) or
+                        item.get("ppvzSalesCommission", 0) or
+                        item.get("commissionAmount", 0) or
+                        item.get("commission", 0) or
+                        0
+                    )
+                    retail_price_withdisc_rub = float(
+                        item.get("retail_price_withdisc_rub", 0) or
+                        item.get("retailPriceWithdiscRub", 0) or
+                        0
+                    )
+                    total_sale_amount = retail_price_withdisc_rub * abs(quantity or 1)
+                    commission = float(calculate_marketplace_commission(
+                        Decimal(str(total_sale_amount)),
+                        Decimal(str(ppvz_for_pay)),
+                        Decimal(str(acquiring_fee)),
+                        Decimal(str(fallback_commission)),
+                    ))
                     # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
                     logistics = delivery_rub + acceptance
-                    
+
                     # Логируем расчет для первой записи
                     if idx == 0 and len(all_sales) == 0:
                         logger.info(f"WB API: Расчет расходов для первой записи: "
                                  f"commission={commission}, logistics={logistics}, "
                                  f"retail_amount={retail_amount}, ppvz_for_pay={ppvz_for_pay}")
-                    
+
                     # Определение типа доставки из отчета
                     # В reportDetailByPeriod тип доставки может быть в поле saleType или определяться по warehouse_name
                     sale_type = item.get("saleType") or item.get("sale_type")
                     warehouse_name = item.get("warehouse_name") or item.get("warehouseName")
-                    
+
                     if sale_type is not None:
                         delivery_type = "FBO" if sale_type == 1 else "FBS"
                     elif warehouse_name:
                         delivery_type = "FBO"
                     else:
                         delivery_type = "FBS"
-                    
+
                     # Определяем дату продажи (API v5 может использовать разные поля)
                     sale_date = (
-                        item.get("rr_dt") or 
-                        item.get("date_from") or 
+                        item.get("rr_dt") or
+                        item.get("date_from") or
                         item.get("dateFrom") or
                         item.get("sale_dt") or
                         item.get("saleDt") or
                         ""
                     )
-                    
-                    # Определяем количество (может быть в разных полях)
-                    quantity = int(
-                        item.get("quantity", 1) or 
-                        item.get("quantity", 1) or 1
+
+                    retail_price_withdisc_rub = float(
+                        item.get("retail_price_withdisc_rub", 0) or
+                        item.get("retailPriceWithdiscRub", 0) or
+                        0
                     )
-                    if quantity == 0:
-                        quantity = 1
-                    
-                    # retail_price_withdisc_rub может быть общей суммой операции, делим на количество для получения цены за единицу
-                    retail_price_per_unit = (retail_amount or item.get("retail_price_withdisc_rub", 0) or 0) / quantity if quantity > 0 else 0
-                    
+                    # В reportDetailByPeriod retail_price_withdisc_rub - цена единицы.
+                    # retail_amount - агрегированная сумма строки и не должна заменять цену.
+                    retail_price_per_unit = retail_price_withdisc_rub
+                    if retail_price_per_unit == 0 and quantity > 0:
+                        retail_price_per_unit = retail_amount / quantity
+
                     sale = {
                         "nmId": str(item.get("nm_id", "") or item.get("nmId", "")),
                         "supplierArticle": (
-                            item.get("sa_name", "") or 
-                            item.get("saName", "") or 
+                            item.get("sa_name", "") or
+                            item.get("saName", "") or
                             item.get("supplier_article", "") or
                             item.get("supplierArticle", "")
                         ),
@@ -555,33 +580,37 @@ class WildberriesClient:
                         "priceWithDisc": retail_price_per_unit,
                         "quantity": quantity,
                         "commissionAmount": commission,
+                        "forPay": ppvz_for_pay,
                         "deliveryRub": logistics,
                         # Передаем дополнительные расходы отдельно
                         "storageFee": storage_fee,
                         "penalty": penalty,
                         "acquiringFee": acquiring_fee,
                         "supplierPromo": supplier_promo,
+                        "cashbackCommissionChange": cashback_commission_change,
                         "category": (
-                            item.get("subject_name", "") or 
-                            item.get("subjectName", "") or 
+                            item.get("subject_name", "") or
+                            item.get("subjectName", "") or
                             item.get("category", "")
                         ),
                         "brand": (
-                            item.get("brand_name", "") or 
-                            item.get("brandName", "") or 
+                            item.get("brand_name", "") or
+                            item.get("brandName", "") or
                             item.get("brand", "")
                         ),
                         "saleType": sale_type,
                         "warehouseName": warehouse_name,
+                        "deliveryType": delivery_type,
                         # Поля классификации из API v5
                         "doc_type_name": item.get("doc_type_name", ""),
                         "supplier_oper_name": item.get("supplier_oper_name", ""),
+                        "expenseTypes": item.get("expense_types", "") or item.get("expenseTypes", ""),
                         "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
                     }
                     all_sales.append(sale)
-                
+
                 logger.info(f"WB API: Всего получено {len(all_sales)} продаж из reportDetailByPeriod (v5) для периода {date_from} - {date_to}")
-                
+
                 # Проверяем диапазон дат в преобразованных данных
                 if all_sales:
                     sales_dates = [s.get("date", "") for s in all_sales[:10]]
@@ -607,9 +636,9 @@ class WildberriesClient:
                         logger.info(f"WB API v5: Дат в диапазоне {date_from} - {date_to}: {dates_in_range}, вне диапазона: {dates_out_of_range}")
                     except Exception as e:
                         logger.warning(f"WB API v5: Ошибка проверки диапазона дат: {e}")
-                
+
                 return all_sales
-            
+
             # Если v5 не вернул данные, пробуем v1 с пагинацией
             logger.info(f"WB API: v5 не вернул данные, пробуем v1 с пагинацией")
             rrdid = 0
@@ -622,13 +651,13 @@ class WildberriesClient:
                     "limit": limit,
                     "rrdid": rrdid,
                 }
-                
+
                 try:
                     report = await self._make_request("GET", endpoint_v1, params=params_v1)
                 except Exception as e:
                     logger.warning(f"WB API v1: Ошибка {e}")
                     break
-                
+
                 # API v1 может возвращать данные в разных форматах
                 if isinstance(report, list):
                     data = report
@@ -636,19 +665,19 @@ class WildberriesClient:
                     data = report if isinstance(report, list) else report.get("data", report)
                     if isinstance(data, dict):
                         data = []
-                
+
                 if not data:
                     logger.info(f"WB API: Нет данных в reportDetailByPeriod (v1) для периода {date_from} - {date_to}")
                     break
-                
+
                 logger.info(f"WB API: Получено {len(data)} записей из reportDetailByPeriod (v1)")
-                
+
                 # Преобразуем данные отчета в формат продаж (v1)
                 for idx, item in enumerate(data):
                     # Логируем первый элемент для отладки
                     if idx == 0 and len(all_sales) == 0:
                         logger.info(f"WB API v1: Первая запись. Доступные поля: {list(item.keys())}")
-                    
+
                     # Расчёт расходов из финансового отчёта (v1 формат)
                     retail_amount = float(item.get("retail_amount", 0) or item.get("retailAmount", 0) or 0)
                     ppvz_for_pay = float(item.get("ppvz_for_pay", 0) or item.get("ppvzForPay", 0) or 0)
@@ -657,12 +686,12 @@ class WildberriesClient:
                     penalty = float(item.get("penalty", 0) or 0)
                     acceptance = float(item.get("acceptance", 0) or 0)
                     acquiring_fee = float(
-                        item.get("acquiring_fee", 0) or 
-                        item.get("acquiringFee", 0) or 
+                        item.get("acquiring_fee", 0) or
+                        item.get("acquiringFee", 0) or
                         item.get("payment_processing", 0) or 0
                     )
                     supplier_promo = float(
-                        item.get("supplier_promo", 0) or 
+                        item.get("supplier_promo", 0) or
                         item.get("supplierPromo", 0) or 0
                     )
                     # Компенсация скидки по программе лояльности (cashback_commission_change)
@@ -672,40 +701,65 @@ class WildberriesClient:
                         item.get("cashbackCommissionChange", 0) or
                         item.get("additional_payment", 0) or 0
                     )
-                    
-                    commission = abs(retail_amount - ppvz_for_pay) if retail_amount > 0 else 0
-                    # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
-                    logistics = delivery_rub + acceptance
-                    
-                    # Определяем количество (может быть в разных полях)
+
                     quantity = int(item.get("quantity", 1) or 1)
                     if quantity == 0:
                         quantity = 1
-                    
-                    # retail_price_withdisc_rub может быть общей суммой операции, делим на количество для получения цены за единицу
-                    retail_price_per_unit = (retail_amount or item.get("retail_price_withdisc_rub", 0) or 0) / quantity if quantity > 0 else 0
-                    
+
+                    fallback_commission = float(
+                        item.get("ppvz_sales_commission", 0) or
+                        item.get("ppvzSalesCommission", 0) or
+                        item.get("commissionAmount", 0) or
+                        item.get("commission", 0) or
+                        0
+                    )
+                    retail_price_withdisc_rub = float(
+                        item.get("retail_price_withdisc_rub", 0) or
+                        item.get("retailPriceWithdiscRub", 0) or
+                        0
+                    )
+                    total_sale_amount = retail_price_withdisc_rub * abs(quantity or 1)
+                    commission = float(calculate_marketplace_commission(
+                        Decimal(str(total_sale_amount)),
+                        Decimal(str(ppvz_for_pay)),
+                        Decimal(str(acquiring_fee)),
+                        Decimal(str(fallback_commission)),
+                    ))
+                    # Логистика = только доставка и приёмка (без хранения и штрафов - они отдельно)
+                    logistics = delivery_rub + acceptance
+
+                    retail_price_withdisc_rub = float(
+                        item.get("retail_price_withdisc_rub", 0) or
+                        item.get("retailPriceWithdiscRub", 0) or
+                        0
+                    )
+                    # В reportDetailByPeriod retail_price_withdisc_rub - цена единицы.
+                    # retail_amount - агрегированная сумма строки и не должна заменять цену.
+                    retail_price_per_unit = retail_price_withdisc_rub
+                    if retail_price_per_unit == 0 and quantity > 0:
+                        retail_price_per_unit = retail_amount / quantity
+
                     sale_type = item.get("saleType") or item.get("sale_type")
                     warehouse_name = item.get("warehouse_name") or item.get("warehouseName")
-                    
+
                     if sale_type is not None:
                         delivery_type = "FBO" if sale_type == 1 else "FBS"
                     elif warehouse_name:
                         delivery_type = "FBO"
                     else:
                         delivery_type = "FBS"
-                    
+
                     sale = {
                         "nmId": str(item.get("nm_id", "") or item.get("nmId", "")),
                         "supplierArticle": (
-                            item.get("sa_name", "") or 
-                            item.get("saName", "") or 
+                            item.get("sa_name", "") or
+                            item.get("saName", "") or
                             item.get("supplier_article", "") or
                             item.get("supplierArticle", "")
                         ),
                         "date": (
-                            item.get("rr_dt") or 
-                            item.get("date_from") or 
+                            item.get("rr_dt") or
+                            item.get("date_from") or
                             item.get("dateFrom") or
                             item.get("sale_dt") or
                             item.get("saleDt") or
@@ -714,6 +768,7 @@ class WildberriesClient:
                         "priceWithDisc": retail_price_per_unit,
                         "quantity": quantity,
                         "commissionAmount": commission,
+                        "forPay": ppvz_for_pay,
                         "deliveryRub": logistics,
                         # Передаем дополнительные расходы отдельно
                         "storageFee": storage_fee,
@@ -733,20 +788,22 @@ class WildberriesClient:
                         ),
                         "saleType": sale_type,
                         "warehouseName": warehouse_name,
+                        "deliveryType": delivery_type,
                         # Поля классификации из API v5
                         "doc_type_name": item.get("doc_type_name", ""),
                         "supplier_oper_name": item.get("supplier_oper_name", ""),
+                        "expenseTypes": item.get("expense_types", "") or item.get("expenseTypes", ""),
                         "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
                     }
                     all_sales.append(sale)
-                
+
                 # Проверяем, есть ли еще данные для загрузки (v1 пагинация)
                 cursor = report.get("cursor", {}) if isinstance(report, dict) else {}
                 next_rrdid = cursor.get("rrdid")
                 if not next_rrdid or next_rrdid == rrdid:
                     break
                 rrdid = next_rrdid
-            
+
             logger.info(f"WB API: Всего получено {len(all_sales)} продаж из reportDetailByPeriod")
             return all_sales
         except HTTPException as e:
@@ -768,27 +825,27 @@ class WildberriesClient:
     ) -> Dict:
         """
         Получение детального отчета за период (финансовый отчёт)
-        
+
         Использует API v5 для получения полных финансовых данных.
         Документация: https://dev.wildberries.ru/ru/openapi/financial-reports-and-accounting
-        
+
         API v5 использует другой формат:
         - Endpoint: /api/v5/supplier/reportDetailByPeriod
         - Параметры: dateFrom (RFC3339), period (weekly/daily)
         - Возвращает массив объектов напрямую
-        
+
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
             limit: Лимит записей (не используется в v5)
             rrdid: ID для пагинации (не используется в v5)
-            
+
         Returns:
             Детальный отчет (массив объектов или словарь с данными)
         """
         import logging
         logger = logging.getLogger(__name__)
-        
+
         # Пробуем сначала API v5 (рекомендуемый)
         endpoint_v5 = "/api/v5/supplier/reportDetailByPeriod"
         # API v5 использует RFC3339 формат даты и параметр period
@@ -811,7 +868,7 @@ class WildberriesClient:
         except Exception as e:
             logger.warning(f"Ошибка преобразования даты для v5: {e}, используем v1")
             params_v5 = None
-        
+
         # Пробуем API v5
         if params_v5:
             try:
@@ -825,12 +882,12 @@ class WildberriesClient:
                         filtered_data = []
                         date_from_dt = datetime.strptime(date_from, "%Y-%m-%d").date()
                         date_to_dt = datetime.strptime(date_to, "%Y-%m-%d").date()
-                        
+
                         for item in data:
                             # Пытаемся извлечь дату из записи
                             sale_date_str = (
-                                item.get("rr_dt") or 
-                                item.get("date_from") or 
+                                item.get("rr_dt") or
+                                item.get("date_from") or
                                 item.get("dateFrom") or
                                 item.get("sale_dt") or
                                 item.get("saleDt") or
@@ -846,7 +903,7 @@ class WildberriesClient:
                                             sale_date_dt = datetime.strptime(sale_date_str, "%Y-%m-%d").date()
                                     else:
                                         sale_date_dt = sale_date_str
-                                    
+
                                     # Проверяем, попадает ли дата в запрошенный диапазон
                                     if date_from_dt <= sale_date_dt <= date_to_dt:
                                         filtered_data.append(item)
@@ -857,10 +914,10 @@ class WildberriesClient:
                             else:
                                 # Если даты нет, включаем запись (на всякий случай)
                                 filtered_data.append(item)
-                        
+
                         if len(filtered_data) != len(data):
                             logger.info(f"WB API v5: Отфильтровано {len(data) - len(filtered_data)} записей вне диапазона {date_from} - {date_to}")
-                        
+
                         return filtered_data
                     elif isinstance(data, dict):
                         # Может быть обёрнут в объект
@@ -887,7 +944,7 @@ class WildberriesClient:
                 logger.error(f"WB API v5: Параметры запроса: {params_v5}")
             except Exception as e:
                 logger.error(f"WB API v5: Ошибка {type(e).__name__}: {str(e)}, пробуем v1")
-        
+
         # Fallback на API v1 (для обратной совместимости)
         endpoint_v1 = "/api/v1/supplier/reportDetailByPeriod"
         params_v1 = {
@@ -896,7 +953,7 @@ class WildberriesClient:
             "limit": limit,
             "rrdid": rrdid,
         }
-        
+
         # Для тестовых токенов делаем запрос напрямую к sandbox API
         if self.is_test:
             try:
@@ -934,7 +991,7 @@ class WildberriesClient:
     async def get_advertising_balance(self) -> Dict:
         """
         Получение баланса рекламного счета
-        
+
         Returns:
             Словарь с данными баланса: {"balance": float, "net": float}
         """
@@ -964,16 +1021,16 @@ class WildberriesClient:
 
         Основной путь: GET /adv/v1/promotion/count (актуальный метод списка кампаний).
         Fallback: POST /adv/v1/promotion/adverts (legacy).
-        
+
         Статусы: 9 - идут показы, 11 - пауза, 7 - завершена (архив).
         Берем 7, 9, 11, чтобы не потерять исторические расходы.
-        
+
         Returns:
             Список словарей с данными о кампаниях, включая advertId
         """
         import logging
         logger = logging.getLogger(__name__)
-        
+
         try:
             response = await self._request_with_rate_limit(
                 self.adv_session,
@@ -1101,30 +1158,30 @@ class WildberriesClient:
 
         Основной путь: GET /adv/v3/fullstats (актуальный).
         Fallback: POST /adv/v2/fullstats (legacy).
-        
+
         Args:
             campaign_ids: Список ID кампаний (максимум 100 за запрос, разбивается на батчи)
             date_from: Дата начала периода (YYYY-MM-DD)
             date_to: Дата окончания периода (YYYY-MM-DD)
-        
+
         Returns:
             Список словарей со статистикой по кампаниям
         """
         import logging
         import asyncio
         logger = logging.getLogger(__name__)
-        
+
         if not campaign_ids:
             logger.info("Adv API: Список ID кампаний пуст, возвращаем пустой список")
             return []
-        
+
         # Разбиваем на батчи умеренного размера, чтобы снизить риск 429
         batch_size = 25
         all_stats = []
-        
+
         for i in range(0, len(campaign_ids), batch_size):
             batch = campaign_ids[i:i + batch_size]
-            
+
             # Формируем payload для POST запроса
             payload = [
                 {
@@ -1135,7 +1192,7 @@ class WildberriesClient:
                     }
                 } for advert_id in batch
             ]
-            
+
             # Перебираем батчи с локальным ретраем, чтобы 429 не перезапускал весь метод
             max_batch_attempts = 6
             attempt = 0

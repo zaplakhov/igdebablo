@@ -4,6 +4,7 @@
 
 import pytest
 import time
+from fnmatch import fnmatch
 from unittest.mock import patch, MagicMock
 from app.utils.cache import (
     get_memory_cached,
@@ -12,6 +13,7 @@ from app.utils.cache import (
     get_multi_level_cached,
     set_multi_level_cached,
     cached,
+    invalidate_kpi_cache,
     _make_cache_key,
 )
 
@@ -76,6 +78,23 @@ class TestMakeKey:
         key = _make_cache_key("prefix", long_arg)
         assert "hash:" in key
         assert len(key) < 100
+
+    def test_kpi_invalidation_pattern_matches_sorted_cache_key(self):
+        """Паттерн инвалидации KPI должен соответствовать реальному порядку ключей."""
+        expected_key = _make_cache_key(
+            "kpi_v2",
+            user_id=18,
+            date_from="2026-04-01",
+            date_to="2026-04-30",
+            wb_account_id=46,
+            delivery_type=None,
+        )
+
+        with patch("app.utils.cache.delete_cached") as delete_cached:
+            invalidate_kpi_cache(18, 46)
+
+        pattern = delete_cached.call_args.args[0]
+        assert fnmatch(expected_key, pattern)
 
 
 class TestCachedDecorator:
