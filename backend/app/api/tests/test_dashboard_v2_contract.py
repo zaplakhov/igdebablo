@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -382,6 +383,250 @@ def test_dashboard_top_leaks_returns_items(client, db_session) -> None:
     assert set(payload.keys()) == {"dimension", "total", "not_enough_data", "items"}
     assert payload["dimension"] == "sku"
     assert len(payload["items"]) >= 1
+
+
+def test_dashboard_top_leaks_ignores_unattributed_and_zero_sku_rows(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-4-zero", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="",
+                sku=None,
+                sale_dt=date(2026, 3, 12),
+                price=0,
+                quantity=1,
+                commission=0,
+                logistics=49904,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=0,
+                operation_type="logistics_delivery",
+                payment_reason="Логистика",
+                document_type="",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="5005",
+                sku="ZERO-SKU",
+                sale_dt=date(2026, 3, 13),
+                price=0,
+                quantity=1,
+                commission=0,
+                logistics=0,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=0,
+                operation_type="reimbursement",
+                payment_reason="Компенсация",
+                document_type="",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="6006",
+                sku="LOSS-SKU",
+                sale_dt=date(2026, 3, 14),
+                price=1000,
+                quantity=1,
+                commission=250,
+                logistics=180,
+                storage_fee=40,
+                penalty=0,
+                acquiring_fee=20,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=700,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/top-leaks",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-03-01", "to": "2026-03-30"},
+            "dimension": "sku",
+            "limit": 5,
+            "offset": 0,
+            "sort": {"field": "gross_profit", "direction": "asc"},
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    item_names = [item["name"] for item in payload["items"]]
+    assert item_names == ["LOSS-SKU"]
+
+
+def test_dashboard_sales_dynamics_uses_backend_ssot_and_returns_empty_days(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-dynamics", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7007",
+                sku="SKU-7007",
+                sale_dt=date(2026, 4, 11),
+                price=Decimal("66314.71"),
+                quantity=1,
+                commission=19488.75,
+                logistics=0,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=1863.50,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=10210,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7007",
+                sku="SKU-7007",
+                sale_dt=date(2026, 4, 11),
+                price=Decimal("1829"),
+                quantity=-1,
+                commission=539.55,
+                logistics=0,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=50.68,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=260,
+                operation_type="return",
+                payment_reason="Возврат",
+                document_type="Возврат",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7007",
+                sku="SKU-7007",
+                sale_dt=date(2026, 4, 11),
+                price=0,
+                quantity=1,
+                commission=0,
+                logistics=Decimal("12215.83"),
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=11878,
+                operation_type="logistics_delivery",
+                payment_reason="Логистика",
+                document_type="",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7007",
+                sku="SKU-7007",
+                sale_dt=date(2026, 4, 11),
+                price=0,
+                quantity=2,
+                commission=0,
+                logistics=0,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=18314,
+                operation_type="reimbursement",
+                payment_reason="Возмещение издержек по перевозке/по складским операциям с товаром",
+                document_type="",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="",
+                sku=None,
+                sale_dt=date(2026, 4, 11),
+                price=0,
+                quantity=1,
+                commission=0,
+                logistics=0,
+                storage_fee=Decimal("1730.41"),
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=None,
+                operation_type="storage",
+                payment_reason="Хранение",
+                document_type="",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/sales-dynamics",
+        headers=_auth_headers(user),
+        json={
+            "account_id": wb_account.id,
+            "period": {"from": "2026-04-10", "to": "2026-04-12"},
+            "bucket": "day",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"currency", "bucket", "series", "ssot_version"}
+    assert payload["currency"] == "RUB"
+    assert payload["bucket"] == "day"
+    assert [item["bucket_start"] for item in payload["series"]] == ["2026-04-10", "2026-04-11", "2026-04-12"]
+    assert payload["series"][0] == {
+        "bucket_start": "2026-04-10",
+        "label": "10.04",
+        "sales": "0",
+        "revenue": "0",
+        "expenses": "0",
+        "cost": "0",
+        "gross_profit": "0",
+        "returns": "0",
+    }
+    assert payload["series"][1] == {
+        "bucket_start": "2026-04-11",
+        "label": "11.04",
+        "sales": "66314.71",
+        "revenue": "64485.71",
+        "expenses": "44658.26",
+        "cost": "9950.00",
+        "gross_profit": "19827.45",
+        "returns": "1829.00",
+    }
 
 
 def test_dashboard_ads_mini_pnl_returns_totals_and_series(client, db_session) -> None:

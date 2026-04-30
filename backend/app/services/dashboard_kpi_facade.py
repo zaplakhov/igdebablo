@@ -171,9 +171,10 @@ class DashboardKpiFacade:
             if is_return:
                 returns += price * quantity
 
-            if is_sale:
+            if is_sale or is_return:
                 # В sales_data cost_price хранится как сумма по строке операции.
-                cost += DashboardFormulasService.to_decimal(getattr(row, "cost_price", None))
+                cost_value = DashboardFormulasService.to_decimal(getattr(row, "cost_price", None))
+                cost += -cost_value if is_return else cost_value
 
             if is_sale or is_return:
                 sign = Decimal("-1") if is_return else Decimal("1")

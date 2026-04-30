@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import { format } from "date-fns"
-import { ru } from "date-fns/locale"
 import { Calendar as CalendarIcon, RefreshCw } from "lucide-react"
 import type { DateRange } from "react-day-picker"
 import {
@@ -39,7 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { api, DashboardKPIs, SalesData, WBAccount } from "@/lib/api"
+import { api, DashboardKPIs, WBAccount } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { useDashboardV2 } from "@/hooks/use-dashboard-v2"
@@ -48,6 +47,7 @@ import type {
   DashboardExpenseStructureRow,
   DashboardKpiV2Card,
   DashboardPriorityAction,
+  DashboardSalesDynamicsV2,
   DashboardTopLeaksItem,
   DashboardWaterfallFactor,
 } from "@/types/api-contract"
@@ -92,6 +92,21 @@ const parseAmount = (value: string | number | null | undefined) => {
   const normalized = String(value).replace(/\s/g, "").replace(",", ".")
   const parsed = Number(normalized)
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+const invalidSkuKeys = new Set(["", "none", "null", "unknown", "nan", "0", "unknown-sku"])
+
+function isVisibleTopLeakItem(item: DashboardTopLeaksItem) {
+  const skuKey = String(item.name || item.id || "").trim().toLowerCase()
+  if (invalidSkuKeys.has(skuKey)) return false
+
+  return [
+    item.revenue,
+    item.gross_profit,
+    item.drr_pct,
+    item.logistics_pct,
+    item.returns_pct,
+  ].some((value) => parseAmount(value) !== 0)
 }
 
 const isPercentMetric = (key: string, label: string) => {
@@ -154,276 +169,16 @@ function formatPeriod(date: DateRange | undefined) {
   return `${format(date.from, "dd.MM.yyyy")} - ${format(date.to, "dd.MM.yyyy")}`
 }
 
-function buildAccrualData(salesData: SalesData[], date: DateRange | undefined, aggregation: Aggregation): AccrualChartPoint[] {
-  if (!date?.from || !date.to) return []
-
-  const uniqueSalesDataForChart = new Map<string, SalesData>()
-
-  salesData.forEach((sale) => {
-    const opType = sale.operation_type || "sale"
-    const isSale = opType === "sale"
-    const isReturn = opType === "return"
-    const isLogisticsDelivery = opType === "logistics_delivery"
-    const isStorage = opType === "storage"
-    const isPenalty = opType === "penalty"
-    const isAcceptance = opType === "acceptance" || opType === "acceptance_recalc"
-
-    if ((!sale.nm_id || sale.nm_id.trim() === "") && (isSale || isReturn)) return
-
-    let recordKey = ""
-    if (sale.srid) {
-      recordKey = `${sale.srid}_${opType}`
-    } else {
-      recordKey = isSale || isReturn || isLogisticsDelivery || isStorage || isPenalty || isAcceptance
-        ? `${sale.nm_id || "0"}_${sale.sale_dt}_${opType}_${sale.id}`
-        : `${sale.nm_id || "0"}_${sale.sale_dt}_${sale.quantity}_${sale.id}`
-    }
-
-    const salePrice = Number(sale.price) || 0
-    const existing = uniqueSalesDataForChart.get(recordKey)
-    if (!existing) {
-      uniqueSalesDataForChart.set(recordKey, sale)
-      return
-    }
-
-    const existingPrice = Number(existing.price) || 0
-    if (isReturn) {
-      const existingAmount = Math.abs(existingPrice * (Number(existing.quantity) || 0))
-      const currentAmount = Math.abs(salePrice * (Number(sale.quantity) || 0))
-      if (currentAmount > existingAmount) {
-        uniqueSalesDataForChart.set(recordKey, sale)
-      }
-      return
-    }
-
-    if (salePrice > existingPrice) {
-      uniqueSalesDataForChart.set(recordKey, sale)
-    }
-  })
-
-  const grouped = new Map<string, {
-    sales: number
-    revenue: number
-    expenses: number
-    costPrice: number
-    profit: number
-    returns: number
-  }>()
-
-  uniqueSalesDataForChart.forEach((sale) => {
-    const saleDate = new Date(sale.sale_dt)
-    let groupKey: string
-
-    if (aggregation === "day") {
-      groupKey = format(saleDate, "dd.MM", { locale: ru })
-    } else if (aggregation === "week") {
-      const weekStart = new Date(saleDate)
-      const day = saleDate.getDay()
-      const diff = saleDate.getDate() - day + (day === 0 ? -6 : 1)
-      weekStart.setDate(diff)
-      weekStart.setHours(0, 0, 0, 0)
-      const weekEnd = new Date(weekStart)
-      weekEnd.setDate(weekStart.getDate() + 6)
-      weekEnd.setHours(23, 59, 59, 999)
-
-      const dateFrom = new Date(date.from!)
-      dateFrom.setHours(0, 0, 0, 0)
-      const dateTo = new Date(date.to!)
-      dateTo.setHours(23, 59, 59, 999)
-      if (weekStart > dateTo || weekEnd < dateFrom) return
-
-      groupKey = format(weekStart, "dd.MM", { locale: ru })
-    } else {
-      const saleMonth = new Date(saleDate.getFullYear(), saleDate.getMonth(), 1)
-      const saleMonthEnd = new Date(saleDate.getFullYear(), saleDate.getMonth() + 1, 0, 23, 59, 59, 999)
-
-      const dateFrom = new Date(date.from!)
-      dateFrom.setHours(0, 0, 0, 0)
-      const dateTo = new Date(date.to!)
-      dateTo.setHours(23, 59, 59, 999)
-      if (saleMonth > dateTo || saleMonthEnd < dateFrom) return
-
-      groupKey = format(saleDate, "MM.yyyy", { locale: ru })
-    }
-
-    const existing = grouped.get(groupKey) ?? {
-      sales: 0,
-      revenue: 0,
-      expenses: 0,
-      costPrice: 0,
-      profit: 0,
-      returns: 0,
-    }
-
-    const opType = sale.operation_type || "sale"
-    const isSale = opType === "sale" && Number(sale.quantity) > 0
-    const isReturn = opType === "return" || Boolean(sale.quantity && Number(sale.quantity) < 0)
-    const isStorage = opType === "storage"
-    const isPenalty = opType === "penalty"
-    const isReimbursement = opType === "reimbursement" || opType === "pvz_reimbursement"
-
-    const quantity = Math.abs(Number(sale.quantity)) || 0
-    const salePrice = Number(sale.price) || 0
-    const saleAmount = salePrice * quantity
-    const logistics = Math.max(Number(sale.logistics) || 0, Number(sale.delivery_rub) || 0)
-    const commission = Number(sale.commission) || 0
-    const storageFee = (Number(sale.storage_fee) || 0) + (isStorage && Number(sale.storage_fee) === 0 ? Math.abs(salePrice) : 0)
-    const penalty = Math.abs(Number(sale.penalty) || 0) + (isPenalty && Number(sale.penalty) === 0 ? Math.abs(salePrice) : 0)
-    const advertising = Number(sale.advertising) || 0
-    const acquiring = Number(sale.acquiring_fee) || 0
-    const cashback = Number(sale.cashback_commission_change) || 0
-
-    let costPrice = 0
-    if (sale.cost_price) {
-      costPrice = Number(sale.cost_price) * quantity
-    }
-
-    const totalRecordExpenses = (isReturn ? -costPrice : costPrice) + logistics + commission + storageFee + penalty + advertising + acquiring + cashback
-
-    let newSales = existing.sales
-    let newRevenue = existing.revenue
-    let newReturns = existing.returns
-    const newExpenses = existing.expenses + totalRecordExpenses
-    const newCostPrice = existing.costPrice + (isReturn ? -costPrice : costPrice)
-
-    if (isSale) {
-      newSales += saleAmount
-      newRevenue += saleAmount
-    } else if (isReturn) {
-      newReturns += Math.abs(saleAmount)
-      newRevenue -= Math.abs(saleAmount)
-    } else if (isReimbursement) {
-      const reimbAmount = saleAmount !== 0 ? Math.abs(saleAmount) : Math.abs(Number(sale.for_pay_amount) || 0)
-      newSales += reimbAmount
-      newRevenue += reimbAmount
-    }
-
-    grouped.set(groupKey, {
-      sales: newSales,
-      revenue: newRevenue,
-      expenses: newExpenses,
-      costPrice: newCostPrice,
-      profit: newRevenue - newExpenses,
-      returns: newReturns,
-    })
-  })
-
-  let accrualsData = Array.from(grouped.entries())
-    .map(([key, data]) => ({
-      week: key,
-      "Продажи": Math.round(data.sales),
-      "Выручка": Math.round(data.revenue),
-      "Расходы": Math.round(data.expenses),
-      "Себестоимость": Math.round(data.costPrice),
-      "Валовая прибыль": Math.round(data.profit),
-      "Возвраты": Math.round(data.returns),
-    }))
-    .sort((a, b) => {
-      if (aggregation === "month") {
-        const [monthA, yearA] = a.week.split(".").map(Number)
-        const [monthB, yearB] = b.week.split(".").map(Number)
-        if (yearA !== yearB) return yearA - yearB
-        return monthA - monthB
-      }
-
-      const [dayA, monthA] = a.week.split(".").map(Number)
-      const [dayB, monthB] = b.week.split(".").map(Number)
-      if (monthA !== monthB) return monthA - monthB
-      return dayA - dayB
-    })
-
-  if (aggregation === "day") {
-    const allDays: string[] = []
-    const currentDate = new Date(date.from)
-    const endDate = new Date(date.to)
-
-    while (currentDate <= endDate) {
-      allDays.push(format(currentDate, "dd.MM", { locale: ru }))
-      currentDate.setDate(currentDate.getDate() + 1)
-    }
-
-    const dataMap = new Map(accrualsData.map((item) => [item.week, item]))
-    accrualsData = allDays.map((day) => dataMap.get(day) ?? {
-      week: day,
-      "Продажи": 0,
-      "Выручка": 0,
-      "Расходы": 0,
-      "Себестоимость": 0,
-      "Валовая прибыль": 0,
-      "Возвраты": 0,
-    })
-  }
-
-  if (aggregation === "week") {
-    const allWeeks: string[] = []
-    const dateFrom = new Date(date.from)
-    dateFrom.setHours(0, 0, 0, 0)
-    const dateTo = new Date(date.to)
-    dateTo.setHours(23, 59, 59, 999)
-
-    const currentWeekStart = new Date(dateFrom)
-    const day = currentWeekStart.getDay()
-    const diff = currentWeekStart.getDate() - day + (day === 0 ? -6 : 1)
-    currentWeekStart.setDate(diff)
-    currentWeekStart.setHours(0, 0, 0, 0)
-
-    while (currentWeekStart <= dateTo) {
-      const weekEnd = new Date(currentWeekStart)
-      weekEnd.setDate(currentWeekStart.getDate() + 6)
-      weekEnd.setHours(23, 59, 59, 999)
-
-      if (currentWeekStart <= dateTo && weekEnd >= dateFrom) {
-        allWeeks.push(format(currentWeekStart, "dd.MM", { locale: ru }))
-      }
-
-      currentWeekStart.setDate(currentWeekStart.getDate() + 7)
-    }
-
-    const dataMap = new Map(accrualsData.map((item) => [item.week, item]))
-    accrualsData = allWeeks.map((week) => dataMap.get(week) ?? {
-      week,
-      "Продажи": 0,
-      "Выручка": 0,
-      "Расходы": 0,
-      "Себестоимость": 0,
-      "Валовая прибыль": 0,
-      "Возвраты": 0,
-    })
-  }
-
-  if (aggregation === "month") {
-    const allMonths: string[] = []
-    const dateFrom = new Date(date.from)
-    dateFrom.setHours(0, 0, 0, 0)
-    const dateTo = new Date(date.to)
-    dateTo.setHours(23, 59, 59, 999)
-
-    let currentMonth = new Date(dateFrom.getFullYear(), dateFrom.getMonth(), 1)
-    currentMonth.setHours(0, 0, 0, 0)
-
-    while (currentMonth <= dateTo) {
-      const monthEnd = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0, 23, 59, 59, 999)
-
-      if (currentMonth <= dateTo && monthEnd >= dateFrom) {
-        allMonths.push(format(currentMonth, "MM.yyyy", { locale: ru }))
-      }
-
-      currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1)
-    }
-
-    const dataMap = new Map(accrualsData.map((item) => [item.week, item]))
-    accrualsData = allMonths.map((month) => dataMap.get(month) ?? {
-      week: month,
-      "Продажи": 0,
-      "Выручка": 0,
-      "Расходы": 0,
-      "Себестоимость": 0,
-      "Валовая прибыль": 0,
-      "Возвраты": 0,
-    })
-  }
-
-  return accrualsData
+function buildAccrualDataFromDynamics(dynamics: DashboardSalesDynamicsV2 | null): AccrualChartPoint[] {
+  return (dynamics?.series ?? []).map((item) => ({
+    week: item.label,
+    "Продажи": Math.round(parseAmount(item.sales)),
+    "Выручка": Math.round(parseAmount(item.revenue)),
+    "Расходы": Math.round(parseAmount(item.expenses)),
+    "Себестоимость": Math.round(parseAmount(item.cost)),
+    "Валовая прибыль": Math.round(parseAmount(item.gross_profit)),
+    "Возвраты": Math.round(parseAmount(item.returns)),
+  }))
 }
 
 function getExpenseColor(name: string) {
@@ -593,7 +348,7 @@ function AccrualsChart({ data, aggregation }: { data: AccrualChartPoint[]; aggre
   return (
     <Card className="rounded-lg border-slate-200 bg-white shadow-sm dark:border-border dark:bg-card">
       <CardHeader>
-        <CardTitle>Начисления</CardTitle>
+        <CardTitle>Динамика продаж</CardTitle>
       </CardHeader>
       <CardContent className="h-[400px] w-full">
         {data.length === 0 ? (
@@ -902,6 +657,8 @@ function ExpenseStructure({ rows }: { rows: DashboardExpenseStructureRow[] }) {
 }
 
 function TopLeaksTable({ items }: { items: DashboardTopLeaksItem[] }) {
+  const visibleItems = React.useMemo(() => items.filter(isVisibleTopLeakItem), [items])
+
   return (
     <Card className="rounded-lg border-slate-200 bg-white shadow-sm dark:border-border dark:bg-card">
       <div className="p-6">
@@ -910,7 +667,7 @@ function TopLeaksTable({ items }: { items: DashboardTopLeaksItem[] }) {
             <h2 className="text-xl font-semibold">SKU, где теряются деньги</h2>
             <p className="mt-1 text-sm text-slate-500">Диагноз по товару и конкретная причина</p>
           </div>
-          <StatusBadge status="warn">{items.length} товаров</StatusBadge>
+          <StatusBadge status="warn">{visibleItems.length} товаров</StatusBadge>
         </div>
         <div className="mt-5 overflow-x-auto rounded-lg border border-slate-200 dark:border-border">
           <table className="w-full min-w-[760px] text-left text-sm">
@@ -924,7 +681,7 @@ function TopLeaksTable({ items }: { items: DashboardTopLeaksItem[] }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 bg-white dark:divide-border dark:bg-card">
-              {items.length > 0 ? items.map((item) => (
+              {visibleItems.length > 0 ? visibleItems.map((item) => (
                 <tr key={item.id}>
                   <td className="px-4 py-4 font-medium">{item.name}</td>
                   <td className="px-4 py-4"><StatusBadge status={item.status}>{item.reason}</StatusBadge></td>
@@ -991,7 +748,7 @@ export default function DashboardPage() {
   const [aggregation, setAggregation] = React.useState<Aggregation>("day")
   const [accounts, setAccounts] = React.useState<WBAccount[]>([])
   const [kpis, setKpis] = React.useState<DashboardKPIs | null>(null)
-  const [salesData, setSalesData] = React.useState<SalesData[]>([])
+  const [salesDynamics, setSalesDynamics] = React.useState<DashboardSalesDynamicsV2 | null>(null)
   const [isLoading, setIsLoading] = React.useState(false)
   const [refreshKey, setRefreshKey] = React.useState(0)
 
@@ -1020,12 +777,17 @@ export default function DashboardPage() {
       const deliveryType = activeSegment !== "all" ? activeSegment : undefined
 
       try {
-        const [kpiResult, salesResult] = await Promise.all([
+        const [kpiResult, salesDynamicsResult] = await Promise.all([
           api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType),
-          api.wb.getSales({ dateFrom, dateTo, accountId, deliveryType }),
+          api.dashboard.getSalesDynamics({
+            period: { from: dateFrom, to: dateTo },
+            account_id: accountId,
+            delivery_type: deliveryType,
+            bucket: aggregation,
+          }),
         ])
         setKpis(kpiResult)
-        setSalesData(salesResult)
+        setSalesDynamics(salesDynamicsResult)
       } catch (error: any) {
         toast({
           title: "Ошибка загрузки дашборда",
@@ -1038,9 +800,9 @@ export default function DashboardPage() {
     }
 
     loadData()
-  }, [activeSegment, date, selectedAccount, refreshKey, toast])
+  }, [activeSegment, aggregation, date, selectedAccount, refreshKey, toast])
 
-  const accrualData = React.useMemo(() => buildAccrualData(salesData, date, aggregation), [aggregation, date, salesData])
+  const accrualData = React.useMemo(() => buildAccrualDataFromDynamics(salesDynamics), [salesDynamics])
 
   const waterfallMax = React.useMemo(() => {
     return Math.max(1, ...(dashboardV2.waterfall?.factors ?? []).map((item) => Math.abs(parseAmount(item.impact))))

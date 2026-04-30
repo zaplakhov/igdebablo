@@ -33,12 +33,35 @@ class LeakBucket:
 
 
 class DashboardTopLeaksService:
+    INVALID_SKU_KEYS = {"", "none", "null", "unknown", "nan", "0", "unknown-sku"}
+
     @classmethod
     def _get_account_ids(cls, db: Session, user_id: int, wb_account_id: Optional[int]) -> list[int]:
         query = db.query(WBAccount.id).filter(WBAccount.user_id == user_id)
         if wb_account_id is not None:
             query = query.filter(WBAccount.id == wb_account_id)
         return [account_id for (account_id,) in query.all()]
+
+    @classmethod
+    def _sku_bucket_key(cls, row: SalesData) -> Optional[str]:
+        raw_key = getattr(row, "sku", None) or getattr(row, "nm_id", None)
+        key = str(raw_key or "").strip()
+        if key.lower() in cls.INVALID_SKU_KEYS:
+            return None
+        return key
+
+    @staticmethod
+    def _has_diagnostic_value(bucket: LeakBucket) -> bool:
+        return any(
+            value != Decimal("0")
+            for value in (
+                bucket.revenue,
+                bucket.gross_profit,
+                bucket.returns,
+                bucket.logistics,
+                bucket.ad_spend,
+            )
+        )
 
     @classmethod
     def build_top_leaks(
@@ -77,7 +100,9 @@ class DashboardTopLeaksService:
                 bucket_id = str(getattr(row, "category", None) or "unknown-category")
                 bucket_name = bucket_id
             else:
-                bucket_id = str(getattr(row, "sku", None) or getattr(row, "nm_id", None) or "unknown-sku")
+                bucket_id = cls._sku_bucket_key(row)
+                if bucket_id is None:
+                    continue
                 bucket_name = bucket_id
 
             if bucket_id not in buckets:
@@ -148,6 +173,9 @@ class DashboardTopLeaksService:
 
         leak_items: list[DashboardTopLeaksItem] = []
         for bucket in buckets.values():
+            if not cls._has_diagnostic_value(bucket):
+                continue
+
             margin = DashboardFormulasService.ratio(bucket.gross_profit, bucket.revenue).value
             drr = DashboardFormulasService.ratio(bucket.ad_spend, bucket.revenue).value
             logistics_pct = DashboardFormulasService.ratio(bucket.logistics, bucket.revenue).value

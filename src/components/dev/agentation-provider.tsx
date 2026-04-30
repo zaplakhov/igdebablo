@@ -11,7 +11,10 @@ const endpoint =
   process.env.NEXT_PUBLIC_AGENTATION_ENDPOINT ?? "http://localhost:4747";
 
 export function AgentationProvider() {
-  if (process.env.NODE_ENV !== "development") {
+  if (
+    process.env.NODE_ENV !== "development" ||
+    process.env.NEXT_PUBLIC_AGENTATION_ENABLED !== "true"
+  ) {
     return null;
   }
 

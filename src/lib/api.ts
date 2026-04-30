@@ -9,6 +9,7 @@ import type {
   DashboardAdsMiniPnlV2,
   DashboardKpiSummaryV2,
   DashboardProfitWaterfallV2,
+  DashboardSalesDynamicsV2,
   DashboardTopLeaksV2,
   KPIThresholds,
   KPIThresholdsUpdate,
@@ -33,6 +34,7 @@ export type {
   DashboardAdsMiniPnlV2,
   DashboardKpiSummaryV2,
   DashboardProfitWaterfallV2,
+  DashboardSalesDynamicsV2,
   DashboardTopLeaksV2,
   KPIThresholds,
   KPIThresholdsUpdate,
@@ -395,6 +397,18 @@ export const api = {
       bucket?: 'day' | 'week' | 'month';
     }): Promise<DashboardAdsMiniPnlV2> {
       return request<DashboardAdsMiniPnlV2>('/api/v1/dashboard/ads-mini-pnl', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getSalesDynamics(data: {
+      period: { from: string; to: string };
+      account_id?: number;
+      delivery_type?: string;
+      bucket?: 'day' | 'week' | 'month';
+    }): Promise<DashboardSalesDynamicsV2> {
+      return request<DashboardSalesDynamicsV2>('/api/v1/dashboard/sales-dynamics', {
         method: 'POST',
         body: JSON.stringify(data),
       });

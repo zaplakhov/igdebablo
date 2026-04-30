@@ -15,12 +15,15 @@ from app.schemas.dashboard import (
     DashboardExpenseStructureResponse,
     DashboardProfitWaterfallRequest,
     DashboardProfitWaterfallResponse,
+    DashboardSalesDynamicsRequest,
+    DashboardSalesDynamicsResponse,
     DashboardTopLeaksRequest,
     DashboardTopLeaksResponse,
 )
 from app.services.dashboard_ads_service import DashboardAdsService
 from app.services.dashboard_expense_structure_service import DashboardExpenseStructureService
 from app.services.dashboard_kpi_facade import DashboardKpiFacade
+from app.services.dashboard_sales_dynamics_service import DashboardSalesDynamicsService
 from app.services.dashboard_top_leaks_service import DashboardTopLeaksService
 from app.services.dashboard_waterfall_service import DashboardWaterfallService
 
@@ -104,6 +107,23 @@ async def get_dashboard_ads_mini_pnl(
     db: Session = Depends(get_db),
 ) -> DashboardAdsMiniPnlResponse:
     return DashboardAdsService.build_ads_mini_pnl(
+        db,
+        user_id=current_user.id,
+        period_from=payload.period.from_date,
+        period_to=payload.period.to_date,
+        wb_account_id=payload.account_id,
+        delivery_type=payload.delivery_type,
+        bucket=payload.bucket,
+    )
+
+
+@router.post("/sales-dynamics", response_model=DashboardSalesDynamicsResponse)
+async def get_dashboard_sales_dynamics(
+    payload: DashboardSalesDynamicsRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> DashboardSalesDynamicsResponse:
+    return DashboardSalesDynamicsService.build_dynamics(
         db,
         user_id=current_user.id,
         period_from=payload.period.from_date,

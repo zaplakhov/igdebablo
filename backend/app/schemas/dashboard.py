@@ -217,3 +217,28 @@ class DashboardAdsMiniPnlResponse(BaseModel):
     has_data: bool = True
     totals: DashboardAdsMiniPnlTotals
     series: List[DashboardAdsMiniPnlSeriesItem] = Field(default_factory=list)
+
+
+class DashboardSalesDynamicsRequest(BaseModel):
+    account_id: Optional[int] = None
+    delivery_type: Optional[str] = None
+    period: DashboardPeriod
+    bucket: Literal["day", "week", "month"] = "day"
+
+
+class DashboardSalesDynamicsSeriesItem(BaseModel):
+    bucket_start: str
+    label: str
+    sales: str
+    revenue: str
+    expenses: str
+    cost: str
+    gross_profit: str
+    returns: str
+
+
+class DashboardSalesDynamicsResponse(BaseModel):
+    currency: Literal["RUB"] = "RUB"
+    bucket: Literal["day", "week", "month"]
+    series: List[DashboardSalesDynamicsSeriesItem] = Field(default_factory=list)
+    ssot_version: str = "dashboard-v2-formulas"

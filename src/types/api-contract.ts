@@ -242,6 +242,24 @@ export interface DashboardAdsMiniPnlV2 {
   series: DashboardAdsMiniPnlSeriesItem[];
 }
 
+export interface DashboardSalesDynamicsSeriesItem {
+  bucket_start: string;
+  label: string;
+  sales: string;
+  revenue: string;
+  expenses: string;
+  cost: string;
+  gross_profit: string;
+  returns: string;
+}
+
+export interface DashboardSalesDynamicsV2 {
+  currency: 'RUB';
+  bucket: 'day' | 'week' | 'month';
+  series: DashboardSalesDynamicsSeriesItem[];
+  ssot_version: string;
+}
+
 export interface KPIThresholds {
   id: number;
   user_id: number;
