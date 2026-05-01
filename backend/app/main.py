@@ -170,14 +170,21 @@ app.add_middleware(
 # Middleware для логирования всех запросов (для отладки)
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    import sys
     if request.url.path != "/health":
-        sys.stderr.write(f"[REQUEST LOG] {request.method} {request.url.path} from {request.client.host if request.client else 'unknown'}\n")
-        sys.stderr.flush()
+        logger.info(
+            "request_started",
+            method=request.method,
+            path=request.url.path,
+            client=request.client.host if request.client else "unknown",
+        )
     response = await call_next(request)
     if request.url.path != "/health":
-        sys.stderr.write(f"[REQUEST LOG] Response: {response.status_code}\n")
-        sys.stderr.flush()
+        logger.info(
+            "request_finished",
+            method=request.method,
+            path=request.url.path,
+            status_code=response.status_code,
+        )
     return response
 
 # Обработчики исключений

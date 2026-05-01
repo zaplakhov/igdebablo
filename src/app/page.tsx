@@ -15,6 +15,7 @@ import Link from "next/link"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
+import { getPostAuthRedirect } from "@/lib/auth-routing"
 import { checkAuth } from "@/lib/auth"
 import { useToast } from "@/hooks/use-toast"
 import { useLanguage } from "@/contexts/LanguageContext"
@@ -38,7 +39,9 @@ export default function LoginPage() {
   React.useEffect(() => {
     checkAuth().then((isAuth) => {
       if (isAuth) {
-        router.replace("/dashboard")
+        api.auth.getMe()
+          .then((user) => router.replace(getPostAuthRedirect(user)))
+          .catch(() => router.replace("/"))
       }
     })
   }, [router])
@@ -49,11 +52,12 @@ export default function LoginPage() {
 
     try {
       await api.auth.login(email, password)
+      const user = await api.auth.getMe()
       toast({
         title: "Успешный вход",
         description: "Вы успешно вошли в систему",
       })
-      router.push("/dashboard")
+      router.push(getPostAuthRedirect(user))
     } catch (error) {
       toast({
         title: "Ошибка входа",

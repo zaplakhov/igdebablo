@@ -34,54 +34,56 @@ export function OnboardingWizard({
     const [isCompleting, setIsCompleting] = React.useState(false)
     const [wbAccounts, setWbAccounts] = React.useState<WBAccount[]>(initialAccounts)
     const [costPriceUploaded, setCostPriceUploaded] = React.useState(hasCostPrices)
+    const hasRequestedCompletionRef = React.useRef(false)
 
-    const handleWBConnected = (account: WBAccount) => {
-        setWbAccounts([...wbAccounts, account])
+    const completeOnboarding = React.useCallback(async (successDescription: string) => {
+        setIsCompleting(true)
+        try {
+            await api.auth.completeOnboarding()
+            toast({
+                title: "Добро пожаловать!",
+                description: successDescription,
+            })
+            router.replace("/dashboard")
+        } catch (error: any) {
+            toast({
+                title: "Ошибка",
+                description: error.message || "Не удалось завершить настройку",
+                variant: "destructive",
+            })
+        } finally {
+            setIsCompleting(false)
+        }
+    }, [router, toast])
+
+    React.useEffect(() => {
+        if (wbAccounts.length > 0 && costPriceUploaded && !isCompleting && !hasRequestedCompletionRef.current) {
+            hasRequestedCompletionRef.current = true
+            void completeOnboarding("Настройка завершена. Переходим к аналитике.")
+        }
+    }, [completeOnboarding, costPriceUploaded, isCompleting, wbAccounts.length])
+
+    const handleWBConnected = React.useCallback((account: WBAccount) => {
+        setWbAccounts((currentAccounts) => {
+            if (currentAccounts.some((currentAccount) => currentAccount.id === account.id)) {
+                return currentAccounts
+            }
+
+            return [...currentAccounts, account]
+        })
         setCurrentStep(2)
-    }
+    }, [])
 
     const handleCostPriceUploaded = () => {
         setCostPriceUploaded(true)
     }
 
     const handleComplete = async () => {
-        setIsCompleting(true)
-        try {
-            await api.auth.completeOnboarding()
-            toast({
-                title: "Добро пожаловать!",
-                description: "Настройка завершена. Переходим к аналитике.",
-            })
-            router.push("/dashboard")
-        } catch (error: any) {
-            toast({
-                title: "Ошибка",
-                description: error.message || "Не удалось завершить настройку",
-                variant: "destructive",
-            })
-        } finally {
-            setIsCompleting(false)
-        }
+        await completeOnboarding("Настройка завершена. Переходим к аналитике.")
     }
 
     const handleSkipCostPrice = async () => {
-        setIsCompleting(true)
-        try {
-            await api.auth.completeOnboarding()
-            toast({
-                title: "Добро пожаловать!",
-                description: "Вы можете загрузить себестоимость позже в Настройках.",
-            })
-            router.push("/dashboard")
-        } catch (error: any) {
-            toast({
-                title: "Ошибка",
-                description: error.message || "Не удалось завершить настройку",
-                variant: "destructive",
-            })
-        } finally {
-            setIsCompleting(false)
-        }
+        await completeOnboarding("Вы можете загрузить себестоимость позже в Настройках.")
     }
 
     const canComplete = wbAccounts.length > 0

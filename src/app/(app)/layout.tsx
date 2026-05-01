@@ -7,6 +7,7 @@ import {
   BarChart3,
   Bell,
   BotMessageSquare,
+  Loader2,
   LogOut,
   Settings,
   Shield,
@@ -26,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { api, User } from "@/lib/api"
+import { canBypassOnboarding } from "@/lib/auth-routing"
 import { checkAuth } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import { useLanguage } from "@/contexts/LanguageContext"
@@ -41,12 +43,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { t } = useLanguage()
   const [user, setUser] = React.useState<User | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
+  const [canRenderRoute, setCanRenderRoute] = React.useState(false)
 
   React.useEffect(() => {
     const loadUser = async () => {
+      setIsLoading(true)
+      setCanRenderRoute(false)
       const isAuth = await checkAuth()
       if (!isAuth) {
-        router.push("/")
+        router.replace("/")
         return
       }
 
@@ -54,18 +59,21 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         const userData = await api.auth.getMe()
         setUser(userData)
 
-        const shouldBypassOnboarding = userData.is_admin && !userData.is_impersonating
+        const shouldBypassOnboarding = canBypassOnboarding(userData)
 
         if (!shouldBypassOnboarding && !userData.onboarding_completed && pathname !== "/onboarding") {
-          router.push("/onboarding")
+          router.replace("/onboarding")
           return
         }
 
         if ((shouldBypassOnboarding || userData.onboarding_completed) && pathname === "/onboarding") {
-          router.push("/dashboard")
+          router.replace("/dashboard")
+          return
         }
+
+        setCanRenderRoute(true)
       } catch {
-        router.push("/")
+        router.replace("/")
       } finally {
         setIsLoading(false)
       }
@@ -95,15 +103,28 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const userInitials = getUserInitials(user)
   const isImpersonating = Boolean(user?.is_impersonating)
   const canReturnToAdmin = Boolean(user?.is_impersonating && user.can_return_to_impersonator)
+  const requiresOnboarding = Boolean(user && !canBypassOnboarding(user) && !user.onboarding_completed)
+  const homeHref = requiresOnboarding ? "/onboarding" : "/dashboard"
+
+  if (isLoading || !canRenderRoute) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-950 dark:bg-background dark:text-foreground">
+        <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <span>Проверяем доступ...</span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-950 dark:bg-background dark:text-foreground">
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-border dark:bg-background/90">
         <div className="mx-auto flex min-h-16 w-full max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <Link
-            href="/dashboard"
+            href={homeHref}
             className="flex min-w-0 items-center gap-3 rounded-lg outline-none ring-offset-background transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            aria-label="Открыть дашборд"
+            aria-label={requiresOnboarding ? "Открыть онбординг" : "Открыть дашборд"}
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
               <BotMessageSquare className="h-5 w-5" />
@@ -115,7 +136,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
 
           <div className="flex items-center gap-2">
-            <NotificationBell />
+            {requiresOnboarding ? null : <NotificationBell />}
             <ThemeToggle />
 
             {isLoading ? (
@@ -153,29 +174,41 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                     ) : null}
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => router.push("/dashboard")}>
-                    <BarChart3 className="mr-2 h-4 w-4" />
-                    Дашборд
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => router.push("/settings#profile")}>
-                    <UserIcon className="mr-2 h-4 w-4" />
-                    {t("settings.profile")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => router.push("/settings#wildberries")}>
-                    <Settings className="mr-2 h-4 w-4" />
-                    Wildberries
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => router.push("/settings#notification-control-center")}>
-                    <Bell className="mr-2 h-4 w-4" />
-                    Уведомления
-                  </DropdownMenuItem>
-                  {user.is_admin ? (
-                    <DropdownMenuItem onClick={() => router.push("/admin")}>
-                      <Shield className="mr-2 h-4 w-4" />
-                      {t("nav.adminPanel")}
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuSeparator />
+                  {requiresOnboarding ? (
+                    <>
+                      <DropdownMenuItem onClick={() => router.push("/onboarding")}>
+                        <BarChart3 className="mr-2 h-4 w-4" />
+                        Завершить онбординг
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  ) : (
+                    <>
+                      <DropdownMenuItem onClick={() => router.push("/dashboard")}>
+                        <BarChart3 className="mr-2 h-4 w-4" />
+                        Дашборд
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push("/settings#profile")}>
+                        <UserIcon className="mr-2 h-4 w-4" />
+                        {t("settings.profile")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push("/settings#wildberries")}>
+                        <Settings className="mr-2 h-4 w-4" />
+                        Wildberries
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push("/settings#notification-control-center")}>
+                        <Bell className="mr-2 h-4 w-4" />
+                        Уведомления
+                      </DropdownMenuItem>
+                      {user.is_admin ? (
+                        <DropdownMenuItem onClick={() => router.push("/admin")}>
+                          <Shield className="mr-2 h-4 w-4" />
+                          {t("nav.adminPanel")}
+                        </DropdownMenuItem>
+                      ) : null}
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
                   <DropdownMenuItem
                     onClick={handleLogout}
                     className={cn(isImpersonating && "text-amber-700 focus:text-amber-700")}

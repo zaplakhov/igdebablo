@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { api, WBAccount } from "@/lib/api"
+import { getPostAuthRedirect } from "@/lib/auth-routing"
 import { checkAuth } from "@/lib/auth"
 import { OnboardingWizard } from "@/components/onboarding"
 import { Loader2 } from "lucide-react"
@@ -24,8 +25,9 @@ export default function OnboardingPage() {
             try {
                 // Проверяем, не завершён ли уже онбординг
                 const user = await api.auth.getMe()
-                if (user.is_admin || user.onboarding_completed) {
-                    router.push("/dashboard")
+                const redirectTo = getPostAuthRedirect(user)
+                if (redirectTo !== "/onboarding") {
+                    router.replace(redirectTo)
                     return
                 }
 

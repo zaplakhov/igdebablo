@@ -15,6 +15,7 @@ import Link from "next/link"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
+import { getPostAuthRedirect } from "@/lib/auth-routing"
 import { useLanguage } from "@/contexts/LanguageContext"
 import { useToast } from "@/hooks/use-toast"
 
@@ -51,11 +52,13 @@ export default function RegisterPage() {
 
     try {
       await api.auth.register(email, password)
+      await api.auth.login(email, password)
+      const user = await api.auth.getMe()
       toast({
         title: t("register.successTitle"),
         description: t("register.successDescription"),
       })
-      router.push("/")
+      router.push(getPostAuthRedirect(user))
     } catch (error) {
       toast({
         title: t("register.errorTitle"),

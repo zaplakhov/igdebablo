@@ -68,7 +68,7 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
         return "Идет загрузка данных"
     }, [])
 
-    const pollSyncTask = React.useCallback((taskId: number) => {
+    const pollSyncTask = React.useCallback((taskId: number, account: WBAccount) => {
         const pollInterval = setInterval(async () => {
             try {
                 const task = await api.wb.getSyncTask(taskId)
@@ -81,9 +81,7 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
                         title: "Синхронизация завершена",
                         description: `Загружено ${task.records_imported.toLocaleString()} записей`,
                     })
-                    if (connectedAccount) {
-                        onConnected(connectedAccount)
-                    }
+                    onConnected(account)
                 } else if (task.status === 'failed') {
                     clearInterval(pollInterval)
                     setSyncError(task.error_message || 'Не удалось загрузить данные')
@@ -100,7 +98,7 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
         }, 3000)
 
         return () => clearInterval(pollInterval)
-    }, [connectedAccount, onConnected, toast])
+    }, [getBottomStatusMessage, formatRetryLabel, onConnected, toast])
 
     const handleConnect = async () => {
         if (!wbApiKey.trim()) {
@@ -133,7 +131,7 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
                 total_records: 0,
                 error_message: null,
             })
-            pollSyncTask(result.sync_task_id)
+            pollSyncTask(result.sync_task_id, result.account)
 
             toast({
                 title: "Аккаунт подключен!",

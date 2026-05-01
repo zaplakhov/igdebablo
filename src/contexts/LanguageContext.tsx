@@ -75,7 +75,7 @@ const translations: Record<Language, Record<string, string>> = {
     "register.signIn": "Войти",
     "register.passwordMismatch": "Пароли не совпадают",
     "register.successTitle": "Регистрация успешна",
-    "register.successDescription": "Теперь вы можете войти в систему",
+    "register.successDescription": "Аккаунт создан, вы вошли в систему",
     "register.errorTitle": "Ошибка регистрации",
     "register.errorFallback": "Не удалось зарегистрироваться",
 
@@ -390,7 +390,7 @@ const translations: Record<Language, Record<string, string>> = {
     "register.signIn": "Sign In",
     "register.passwordMismatch": "Passwords do not match",
     "register.successTitle": "Registration successful",
-    "register.successDescription": "You can now sign in to your account",
+    "register.successDescription": "Your account is ready and you are signed in",
     "register.errorTitle": "Registration error",
     "register.errorFallback": "Failed to register",
 
