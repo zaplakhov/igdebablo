@@ -1,13 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { Bell } from "lucide-react"
+import { AlertTriangle, Bell, ExternalLink, ShieldAlert } from "lucide-react"
 import { useRouter } from "next/navigation"
 
-import {
-  NotificationCenterContent,
-  NotificationCenterSheet,
-} from "@/components/common/notification-center-sheet"
 import { Button } from "@/components/ui/button"
 import { useLanguage } from "@/contexts/LanguageContext"
 import { api } from "@/lib/api"
@@ -90,16 +86,107 @@ function BellButton({ unreadTotal, onClick }: { unreadTotal: number; onClick?: (
   )
 }
 
+function getImportantNotifications(history: NotificationLogResponse[]) {
+  return history
+    .filter((item) => item.state !== "recovered" && !item.read_at && (item.severity === "critical" || item.severity === "warning"))
+    .sort((left, right) => {
+      const leftSeverity = left.severity === "critical" ? 2 : 1
+      const rightSeverity = right.severity === "critical" ? 2 : 1
+      if (leftSeverity !== rightSeverity) return rightSeverity - leftSeverity
+
+      return new Date(right.triggered_at).getTime() - new Date(left.triggered_at).getTime()
+    })
+    .slice(0, 3)
+}
+
+function NotificationCard({ item }: { item: NotificationLogResponse }) {
+  const isCritical = item.severity === "critical"
+  const Icon = isCritical ? ShieldAlert : AlertTriangle
+
+  return (
+    <div
+      className={`rounded-lg border p-3 ${
+        isCritical
+          ? "border-red-200 bg-red-50 text-red-950 dark:border-red-900/50 dark:bg-red-950/25 dark:text-red-100"
+          : "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/25 dark:text-amber-100"
+      }`}
+    >
+      <div className="flex gap-3">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="min-w-0">
+          <div className="line-clamp-2 text-sm font-semibold leading-5">{item.title}</div>
+          <div className="mt-1 line-clamp-2 text-xs leading-5 opacity-85">
+            {item.what_happened || item.summary}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function NotificationQuickPanel({
+  history,
+  summary,
+  isLoading,
+  onOpenCenter,
+}: {
+  history: NotificationLogResponse[]
+  summary: NotificationUnreadSummaryResponse | null
+  isLoading: boolean
+  onOpenCenter: () => void
+}) {
+  const importantItems = React.useMemo(() => getImportantNotifications(history), [history])
+  const importantUnread = summary ? summary.unread_critical + summary.unread_warning : importantItems.length
+
+  return (
+    <div className="w-[360px] max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">Важные уведомления</div>
+          <div className="mt-1 text-xs leading-5 text-muted-foreground">
+            Только то, что требует внимания сейчас.
+          </div>
+        </div>
+        {importantUnread > 0 ? (
+          <span className="rounded-full border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700">
+            {importantUnread}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-3 space-y-2">
+        {isLoading ? (
+          <>
+            <div className="h-20 animate-pulse rounded-lg bg-muted" />
+            <div className="h-20 animate-pulse rounded-lg bg-muted" />
+          </>
+        ) : importantItems.length > 0 ? (
+          importantItems.map((item) => <NotificationCard key={item.id} item={item} />)
+        ) : (
+          <div className="rounded-lg border border-dashed px-4 py-5 text-center">
+            <div className="text-sm font-medium">Важных уведомлений нет</div>
+            <div className="mt-1 text-xs text-muted-foreground">Если появится критичный сигнал, он будет здесь.</div>
+          </div>
+        )}
+      </div>
+
+      <Button className="mt-3 w-full justify-center gap-2" variant="outline" size="sm" onClick={onOpenCenter}>
+        В центр уведомлений
+        <ExternalLink className="h-4 w-4" />
+      </Button>
+    </div>
+  )
+}
+
 export function NotificationBell() {
   const router = useRouter()
   const [open, setOpen] = React.useState(false)
   const [isDesktop, setIsDesktop] = React.useState(false)
   const [isLoading, setIsLoading] = React.useState(true)
-  const [isMutating, setIsMutating] = React.useState(false)
   const [history, setHistory] = React.useState<NotificationLogResponse[]>([])
   const [summary, setSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
   const isLoadingRef = React.useRef(false)
-  const desktopBellRef = React.useRef<HTMLDivElement | null>(null)
+  const bellRef = React.useRef<HTMLDivElement | null>(null)
 
   const loadNotifications = React.useCallback(async (options?: { force?: boolean }) => {
     if (!options?.force && Date.now() < getNotificationBackoffUntil()) {
@@ -120,7 +207,7 @@ export function NotificationBell() {
     try {
       const [nextSummary, nextHistory] = await Promise.all([
         api.notifications.getUnreadSummary(),
-        api.notifications.getHistory(6),
+        api.notifications.getHistory(12),
       ])
 
       setNotificationBackoffUntil(0)
@@ -164,12 +251,12 @@ export function NotificationBell() {
   }, [loadNotifications])
 
   React.useEffect(() => {
-    if (!open || !isDesktop) {
+    if (!open) {
       return undefined
     }
 
     const handlePointerDown = (event: PointerEvent) => {
-      if (!desktopBellRef.current?.contains(event.target as Node)) {
+      if (!bellRef.current?.contains(event.target as Node)) {
         setOpen(false)
       }
     }
@@ -187,34 +274,9 @@ export function NotificationBell() {
       document.removeEventListener("pointerdown", handlePointerDown)
       document.removeEventListener("keydown", handleEscape)
     }
-  }, [isDesktop, open])
+  }, [open])
 
-  const handleMarkAllRead = React.useCallback(async () => {
-    setIsMutating(true)
-
-    try {
-      const response = await api.notifications.markAllRead()
-      setSummary(response.unread_summary)
-      await loadNotifications({ force: true })
-    } finally {
-      setIsMutating(false)
-    }
-  }, [loadNotifications])
-
-  const handleClearHistory = React.useCallback(async () => {
-    setIsMutating(true)
-
-    try {
-      const response = await api.notifications.clearHistory()
-      setSummary(response.unread_summary)
-      setHistory([])
-      await loadNotifications({ force: true })
-    } finally {
-      setIsMutating(false)
-    }
-  }, [loadNotifications])
-
-  const handleOpenSettings = React.useCallback(() => {
+  const handleOpenCenter = React.useCallback(() => {
     setOpen(false)
     router.push("/settings#notification-control-center")
   }, [router])
@@ -229,27 +291,30 @@ export function NotificationBell() {
     })
   }, [loadNotifications])
 
-  const handleOpenMobileSheet = React.useCallback(() => {
-    setOpen(true)
-    void loadNotifications({ force: true })
+  const handleToggleMobilePanel = React.useCallback(() => {
+    setOpen((currentOpen) => {
+      const nextOpen = !currentOpen
+      if (nextOpen) {
+        void loadNotifications({ force: true })
+      }
+      return nextOpen
+    })
   }, [loadNotifications])
 
   if (isDesktop) {
+    const importantUnread = summary ? summary.unread_critical + summary.unread_warning : 0
+
     return (
-      <div ref={desktopBellRef} className="relative">
-          <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={handleToggleDesktopPopover} />
+      <div ref={bellRef} className="relative">
+        <BellButton unreadTotal={importantUnread} onClick={handleToggleDesktopPopover} />
         {open ? (
-          <div className="absolute right-0 top-full z-[80] mt-2 w-[380px] overflow-hidden rounded-md border bg-popover p-0 text-popover-foreground shadow-md">
-          <NotificationCenterContent
-            history={history}
-            summary={summary}
-            isLoading={isLoading}
-            isMutating={isMutating}
-            onRefresh={() => loadNotifications({ force: true })}
-            onMarkAllRead={handleMarkAllRead}
-            onClearHistory={handleClearHistory}
-            onOpenSettings={handleOpenSettings}
-          />
+          <div className="absolute right-0 top-full z-[80] mt-2">
+            <NotificationQuickPanel
+              history={history}
+              summary={summary}
+              isLoading={isLoading}
+              onOpenCenter={handleOpenCenter}
+            />
           </div>
         ) : null}
       </div>
@@ -257,20 +322,18 @@ export function NotificationBell() {
   }
 
   return (
-    <>
-      <BellButton unreadTotal={summary?.unread_total ?? 0} onClick={handleOpenMobileSheet} />
-       <NotificationCenterSheet
-         open={open}
-         onOpenChange={setOpen}
-        history={history}
-        summary={summary}
-        isLoading={isLoading}
-        isMutating={isMutating}
-         onRefresh={() => loadNotifications({ force: true })}
-        onMarkAllRead={handleMarkAllRead}
-        onClearHistory={handleClearHistory}
-        onOpenSettings={handleOpenSettings}
-      />
-    </>
+    <div ref={bellRef}>
+      <BellButton unreadTotal={summary ? summary.unread_critical + summary.unread_warning : 0} onClick={handleToggleMobilePanel} />
+      {open ? (
+        <div className="fixed inset-x-3 top-16 z-[80]">
+          <NotificationQuickPanel
+            history={history}
+            summary={summary}
+            isLoading={isLoading}
+            onOpenCenter={handleOpenCenter}
+          />
+        </div>
+      ) : null}
+    </div>
   )
 }

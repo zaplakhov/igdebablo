@@ -1,8 +1,10 @@
 "use client"
 
 import * as React from "react"
+import { format } from "date-fns"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { DayPicker } from "react-day-picker"
+import { ru } from "react-day-picker/locale"
 
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
@@ -15,12 +17,21 @@ export type CalendarProps = React.ComponentProps<typeof DayPicker>
 function Calendar({
   className,
   classNames,
+  formatters,
   showOutsideDays = true,
+  weekStartsOn = 1,
   ...props
 }: CalendarProps) {
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
+      locale={ru}
+      weekStartsOn={weekStartsOn}
+      formatters={{
+        formatCaption: (month) => format(month, "LLLL yyyy", { locale: ru }),
+        formatWeekdayName: (weekday) => format(weekday, "EEEEEE", { locale: ru }),
+        ...formatters,
+      }}
       className={cn("rdp-calendar p-3", className)}
       classNames={{
         months: "rdp-months flex flex-col sm:flex-row gap-4",

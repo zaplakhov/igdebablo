@@ -1,7 +1,18 @@
 "use client"
 
 import * as React from "react"
-import { format } from "date-fns"
+import {
+  differenceInCalendarDays,
+  endOfMonth,
+  endOfQuarter,
+  endOfWeek,
+  endOfYear,
+  format,
+  startOfMonth,
+  startOfQuarter,
+  startOfWeek,
+  startOfYear,
+} from "date-fns"
 import { AlertTriangle, Calendar as CalendarIcon, CheckCircle2, RefreshCw, Search } from "lucide-react"
 import type { DateRange } from "react-day-picker"
 import {
@@ -53,6 +64,20 @@ import type {
 } from "@/types/api-contract"
 
 type Aggregation = "day" | "week" | "month"
+
+type AggregationOption = {
+  value: Aggregation
+  label: string
+  disabled: boolean
+}
+
+type CalendarSelectionStep = "start" | "end"
+
+type DatePreset = {
+  key: string
+  label: string
+  getRange: () => DateRange
+}
 
 type AccrualChartPoint = {
   week: string
@@ -175,6 +200,70 @@ function formatPeriod(date: DateRange | undefined) {
   return `${format(date.from, "dd.MM.yyyy")} - ${format(date.to, "dd.MM.yyyy")}`
 }
 
+function todayDate() {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
+function startOfHalfYear(date: Date) {
+  const halfYearStartMonth = date.getMonth() < 6 ? 0 : 6
+  return new Date(date.getFullYear(), halfYearStartMonth, 1)
+}
+
+function endOfHalfYear(date: Date) {
+  const halfYearEndMonth = date.getMonth() < 6 ? 5 : 11
+  return new Date(date.getFullYear(), halfYearEndMonth + 1, 0)
+}
+
+function getCurrentPeriodPresets(): DatePreset[] {
+  const today = todayDate()
+
+  return [
+    {
+      key: "week",
+      label: "Текущая неделя",
+      getRange: () => ({ from: startOfWeek(today, { weekStartsOn: 1 }), to: endOfWeek(today, { weekStartsOn: 1 }) }),
+    },
+    {
+      key: "month",
+      label: "Текущий месяц",
+      getRange: () => ({ from: startOfMonth(today), to: endOfMonth(today) }),
+    },
+    {
+      key: "quarter",
+      label: "Текущий квартал",
+      getRange: () => ({ from: startOfQuarter(today), to: endOfQuarter(today) }),
+    },
+    {
+      key: "half-year",
+      label: "Текущее полугодие",
+      getRange: () => ({ from: startOfHalfYear(today), to: endOfHalfYear(today) }),
+    },
+    {
+      key: "year",
+      label: "Текущий год",
+      getRange: () => ({ from: startOfYear(today), to: endOfYear(today) }),
+    },
+  ]
+}
+
+function getRangeDays(date: DateRange | undefined) {
+  if (!date?.from || !date.to) return 0
+  return Math.max(1, differenceInCalendarDays(date.to, date.from) + 1)
+}
+
+function getAggregationOptions(rangeDays: number): AggregationOption[] {
+  return [
+    { value: "day", label: "Агрегация: день", disabled: false },
+    { value: "week", label: "Агрегация: неделя", disabled: rangeDays <= 14 },
+    { value: "month", label: "Агрегация: месяц", disabled: rangeDays <= 62 },
+  ]
+}
+
+function isAggregationAvailable(aggregation: Aggregation, rangeDays: number) {
+  return !getAggregationOptions(rangeDays).find((option) => option.value === aggregation)?.disabled
+}
+
 function buildAccrualDataFromDynamics(dynamics: DashboardSalesDynamicsV2 | null): AccrualChartPoint[] {
   return (dynamics?.series ?? []).map((item) => ({
     week: item.label,
@@ -222,7 +311,7 @@ function toneClass(status: string) {
 
 function StatusBadge({ status, children }: { status: string; children?: React.ReactNode }) {
   return (
-    <span className={cn("rounded-full border px-2.5 py-1 text-xs font-medium", toneClass(status))}>
+    <span className={cn("inline-flex items-center justify-center rounded-full border px-2.5 py-1 text-center text-xs font-medium leading-tight", toneClass(status))}>
       {children ?? (status === "ok" ? "Норма" : status === "critical" ? "Критично" : "Внимание")}
     </span>
   )
@@ -358,15 +447,37 @@ function BarRow({ item, max }: { item: DashboardWaterfallFactor; max: number }) 
   )
 }
 
-function AccrualsChart({ data, aggregation }: { data: AccrualChartPoint[]; aggregation: Aggregation }) {
+function AccrualsChart({
+  data,
+  aggregation,
+  aggregationOptions,
+  onAggregationChange,
+}: {
+  data: AccrualChartPoint[]
+  aggregation: Aggregation
+  aggregationOptions: AggregationOption[]
+  onAggregationChange: (aggregation: Aggregation) => void
+}) {
   const [activeSeries, setActiveSeries] = React.useState<Set<string>>(
     new Set(["Продажи", "Выручка", "Расходы", "Себестоимость", "Валовая прибыль", "Возвраты"])
   )
 
   return (
     <Card className="rounded-lg border-slate-200 bg-white shadow-sm dark:border-border dark:bg-card">
-      <CardHeader>
+      <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle>Динамика продаж</CardTitle>
+        <Select value={aggregation} onValueChange={(value) => onAggregationChange(value as Aggregation)}>
+          <SelectTrigger className="w-full sm:w-[170px]">
+            <SelectValue placeholder="Агрегация" />
+          </SelectTrigger>
+          <SelectContent>
+            {aggregationOptions.map((option) => (
+              <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </CardHeader>
       <CardContent className="h-[400px] w-full">
         {data.length === 0 ? (
@@ -814,6 +925,8 @@ export default function DashboardPage() {
     from: new Date(new Date().setDate(new Date().getDate() - 30)),
     to: new Date(),
   }))
+  const [draftDate, setDraftDate] = React.useState<DateRange | undefined>(date)
+  const [calendarSelectionStep, setCalendarSelectionStep] = React.useState<CalendarSelectionStep>("start")
   const [isCalendarOpen, setIsCalendarOpen] = React.useState(false)
   const [selectedAccount, setSelectedAccount] = React.useState("all")
   const [selectedSegment, setSelectedSegment] = React.useState("all")
@@ -823,6 +936,15 @@ export default function DashboardPage() {
   const [salesDynamics, setSalesDynamics] = React.useState<DashboardSalesDynamicsV2 | null>(null)
   const [isLoading, setIsLoading] = React.useState(false)
   const [refreshKey, setRefreshKey] = React.useState(0)
+  const rangeDays = React.useMemo(() => getRangeDays(date), [date])
+  const aggregationOptions = React.useMemo(() => getAggregationOptions(rangeDays), [rangeDays])
+  const effectiveAggregation = isAggregationAvailable(aggregation, rangeDays) ? aggregation : "day"
+
+  React.useEffect(() => {
+    if (!isAggregationAvailable(aggregation, rangeDays)) {
+      setAggregation("day")
+    }
+  }, [aggregation, rangeDays])
 
   const canApplySegmentFilter = Boolean(kpis?.segmentation?.supports_global_segment_filter)
   const activeSegment = canApplySegmentFilter ? selectedSegment : "all"
@@ -855,7 +977,7 @@ export default function DashboardPage() {
             period: { from: dateFrom, to: dateTo },
             account_id: accountId,
             delivery_type: deliveryType,
-            bucket: aggregation,
+            bucket: effectiveAggregation,
           }),
         ])
         setKpis(kpiResult)
@@ -872,7 +994,7 @@ export default function DashboardPage() {
     }
 
     loadData()
-  }, [activeSegment, aggregation, date, selectedAccount, refreshKey, toast])
+  }, [activeSegment, date, effectiveAggregation, selectedAccount, refreshKey, toast])
 
   const accrualData = React.useMemo(() => buildAccrualDataFromDynamics(salesDynamics), [salesDynamics])
 
@@ -883,6 +1005,41 @@ export default function DashboardPage() {
   const handleRefresh = () => {
     setRefreshKey((current) => current + 1)
   }
+
+  const calendarPresets = React.useMemo(() => getCurrentPeriodPresets(), [])
+
+  const handleCalendarOpenChange = React.useCallback((open: boolean) => {
+    setIsCalendarOpen(open)
+    if (open) {
+      setDraftDate(date)
+      setCalendarSelectionStep("start")
+    }
+  }, [date])
+
+  const handleCalendarDayClick = React.useCallback((day: Date) => {
+    if (calendarSelectionStep === "start" || !draftDate?.from || draftDate.to) {
+      setDraftDate({ from: day, to: undefined })
+      setCalendarSelectionStep("end")
+      return
+    }
+
+    const nextRange = differenceInCalendarDays(day, draftDate.from) < 0
+      ? { from: day, to: draftDate.from }
+      : { from: draftDate.from, to: day }
+
+    setDraftDate(nextRange)
+    setDate(nextRange)
+    setCalendarSelectionStep("start")
+    setIsCalendarOpen(false)
+  }, [calendarSelectionStep, draftDate])
+
+  const handlePresetClick = React.useCallback((preset: DatePreset) => {
+    const nextRange = preset.getRange()
+    setDraftDate(nextRange)
+    setDate(nextRange)
+    setCalendarSelectionStep("start")
+    setIsCalendarOpen(false)
+  }, [])
 
   const segmentOptions = kpis?.segmentation?.available_segments ?? []
   const isBusy = isLoading || dashboardV2.isLoading
@@ -898,38 +1055,52 @@ export default function DashboardPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
+            <Popover open={isCalendarOpen} onOpenChange={handleCalendarOpenChange}>
               <PopoverTrigger asChild>
                 <Button variant="outline" className="justify-start gap-2">
                   <CalendarIcon className="h-4 w-4" />
                   {formatPeriod(date)}
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="end">
-                <Calendar
-                  initialFocus
-                  mode="range"
-                  defaultMonth={date?.from}
-                  selected={date}
-                  onSelect={(range) => {
-                    setDate(range)
-                    if (range?.from && range.to) setIsCalendarOpen(false)
-                  }}
-                  numberOfMonths={2}
-                />
+              <PopoverContent className="w-auto p-0" align="start">
+                <div className="flex flex-col md:flex-row">
+                  <div className="border-b p-3 md:w-44 md:border-b-0 md:border-r">
+                    <div className="px-2 pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      Быстрый период
+                    </div>
+                    <div className="grid gap-1 sm:grid-cols-2 md:grid-cols-1">
+                      {calendarPresets.map((preset) => (
+                        <Button
+                          key={preset.key}
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start"
+                          onClick={() => handlePresetClick(preset)}
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="border-b px-4 py-3 text-sm text-muted-foreground">
+                      {calendarSelectionStep === "start"
+                        ? "Выберите начало периода"
+                        : "Выберите конец периода"}
+                    </div>
+                    <Calendar
+                      initialFocus
+                      mode="range"
+                      defaultMonth={draftDate?.from ?? date?.from}
+                      selected={draftDate}
+                      onDayClick={handleCalendarDayClick}
+                      numberOfMonths={2}
+                    />
+                  </div>
+                </div>
               </PopoverContent>
             </Popover>
-
-            <Select value={aggregation} onValueChange={(value) => setAggregation(value as Aggregation)}>
-              <SelectTrigger className="w-[160px]">
-                <SelectValue placeholder="Агрегация" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="day">Агрегация: день</SelectItem>
-                <SelectItem value="week">Агрегация: неделя</SelectItem>
-                <SelectItem value="month">Агрегация: месяц</SelectItem>
-              </SelectContent>
-            </Select>
 
             {accounts.length > 1 ? (
               <Select value={selectedAccount} onValueChange={setSelectedAccount}>
@@ -988,7 +1159,12 @@ export default function DashboardPage() {
         </section>
       ) : null}
 
-      <AccrualsChart data={accrualData} aggregation={aggregation} />
+      <AccrualsChart
+        data={accrualData}
+        aggregation={effectiveAggregation}
+        aggregationOptions={aggregationOptions}
+        onAggregationChange={setAggregation}
+      />
 
       {dashboardV2.summary ? (
         <PeriodReview
