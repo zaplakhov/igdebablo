@@ -488,6 +488,13 @@ export const api = {
       });
     },
 
+    async markRead(ids: number[]): Promise<NotificationActionResponse> {
+      return request<NotificationActionResponse>('/api/notifications/mark-read', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+    },
+
     async clearHistory(): Promise<NotificationActionResponse> {
       return request<NotificationActionResponse>('/api/notifications/clear', {
         method: 'POST',

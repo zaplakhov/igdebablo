@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { AlertTriangle, Bell, ExternalLink, ShieldAlert } from "lucide-react"
+import { AlertTriangle, Bell, Check, CheckCheck, ExternalLink, ShieldAlert } from "lucide-react"
 import { useRouter } from "next/navigation"
 
 import { Button } from "@/components/ui/button"
@@ -86,8 +86,16 @@ function BellButton({ unreadTotal, onClick }: { unreadTotal: number; onClick?: (
   )
 }
 
-function getImportantNotifications(history: NotificationLogResponse[]) {
-  return history
+type ImportantNotificationGroup = {
+  item: NotificationLogResponse
+  ids: number[]
+  repeatCount: number
+}
+
+function getImportantNotificationGroups(history: NotificationLogResponse[]): ImportantNotificationGroup[] {
+  const groups = new Map<string, ImportantNotificationGroup>()
+
+  history
     .filter((item) => item.state !== "recovered" && !item.read_at && (item.severity === "critical" || item.severity === "warning"))
     .sort((left, right) => {
       const leftSeverity = left.severity === "critical" ? 2 : 1
@@ -96,10 +104,36 @@ function getImportantNotifications(history: NotificationLogResponse[]) {
 
       return new Date(right.triggered_at).getTime() - new Date(left.triggered_at).getTime()
     })
-    .slice(0, 3)
+    .forEach((item) => {
+      const key = item.fingerprint || `${item.rule_code}:${item.scope_type ?? ""}:${item.scope_key ?? ""}:${item.title}:${item.what_happened || item.summary}`
+      const existing = groups.get(key)
+
+      if (existing) {
+        existing.ids.push(item.id)
+        existing.repeatCount += 1
+        return
+      }
+
+      groups.set(key, {
+        item,
+        ids: [item.id],
+        repeatCount: 1,
+      })
+    })
+
+  return Array.from(groups.values())
 }
 
-function NotificationCard({ item }: { item: NotificationLogResponse }) {
+function NotificationCard({
+  group,
+  isMutating,
+  onMarkRead,
+}: {
+  group: ImportantNotificationGroup
+  isMutating: boolean
+  onMarkRead: (ids: number[]) => void
+}) {
+  const { item, ids, repeatCount } = group
   const isCritical = item.severity === "critical"
   const Icon = isCritical ? ShieldAlert : AlertTriangle
 
@@ -113,11 +147,28 @@ function NotificationCard({ item }: { item: NotificationLogResponse }) {
     >
       <div className="flex gap-3">
         <Icon className="mt-0.5 h-4 w-4 shrink-0" />
-        <div className="min-w-0">
-          <div className="line-clamp-2 text-sm font-semibold leading-5">{item.title}</div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="line-clamp-2 text-sm font-semibold leading-5">{item.title}</div>
+            {repeatCount > 1 ? (
+              <span className="shrink-0 rounded-full bg-background/70 px-2 py-0.5 text-[10px] font-medium">
+                {repeatCount}
+              </span>
+            ) : null}
+          </div>
           <div className="mt-1 line-clamp-2 text-xs leading-5 opacity-85">
             {item.what_happened || item.summary}
           </div>
+          <Button
+            className="mt-2 h-7 px-2 text-xs"
+            variant="secondary"
+            size="sm"
+            onClick={() => onMarkRead(ids)}
+            disabled={isMutating}
+          >
+            <Check className="mr-1.5 h-3.5 w-3.5" />
+            Прочитано
+          </Button>
         </div>
       </div>
     </div>
@@ -128,15 +179,21 @@ function NotificationQuickPanel({
   history,
   summary,
   isLoading,
+  isMutating,
+  onMarkRead,
+  onMarkAllRead,
   onOpenCenter,
 }: {
   history: NotificationLogResponse[]
   summary: NotificationUnreadSummaryResponse | null
   isLoading: boolean
+  isMutating: boolean
+  onMarkRead: (ids: number[]) => void
+  onMarkAllRead: () => void
   onOpenCenter: () => void
 }) {
-  const importantItems = React.useMemo(() => getImportantNotifications(history), [history])
-  const importantUnread = summary ? summary.unread_critical + summary.unread_warning : importantItems.length
+  const importantGroups = React.useMemo(() => getImportantNotificationGroups(history), [history])
+  const importantUnread = summary ? summary.unread_critical + summary.unread_warning : importantGroups.reduce((sum, group) => sum + group.ids.length, 0)
 
   return (
     <div className="w-[360px] max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg">
@@ -154,14 +211,34 @@ function NotificationQuickPanel({
         ) : null}
       </div>
 
-      <div className="mt-3 space-y-2">
+      {importantUnread > 0 ? (
+        <Button
+          className="mt-3 w-full justify-center gap-2"
+          variant="secondary"
+          size="sm"
+          onClick={onMarkAllRead}
+          disabled={isMutating}
+        >
+          <CheckCheck className="h-4 w-4" />
+          Отметить всё прочитанным
+        </Button>
+      ) : null}
+
+      <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto pr-1">
         {isLoading ? (
           <>
             <div className="h-20 animate-pulse rounded-lg bg-muted" />
             <div className="h-20 animate-pulse rounded-lg bg-muted" />
           </>
-        ) : importantItems.length > 0 ? (
-          importantItems.map((item) => <NotificationCard key={item.id} item={item} />)
+        ) : importantGroups.length > 0 ? (
+          importantGroups.map((group) => (
+            <NotificationCard
+              key={group.item.fingerprint || group.item.id}
+              group={group}
+              isMutating={isMutating}
+              onMarkRead={onMarkRead}
+            />
+          ))
         ) : (
           <div className="rounded-lg border border-dashed px-4 py-5 text-center">
             <div className="text-sm font-medium">Важных уведомлений нет</div>
@@ -183,6 +260,7 @@ export function NotificationBell() {
   const [open, setOpen] = React.useState(false)
   const [isDesktop, setIsDesktop] = React.useState(false)
   const [isLoading, setIsLoading] = React.useState(true)
+  const [isMutating, setIsMutating] = React.useState(false)
   const [history, setHistory] = React.useState<NotificationLogResponse[]>([])
   const [summary, setSummary] = React.useState<NotificationUnreadSummaryResponse | null>(null)
   const isLoadingRef = React.useRef(false)
@@ -281,6 +359,42 @@ export function NotificationBell() {
     router.push("/settings#notification-control-center")
   }, [router])
 
+  const markNotificationsRead = React.useCallback(async (ids: number[]) => {
+    if (ids.length === 0 || isMutating) {
+      return
+    }
+
+    setIsMutating(true)
+    try {
+      const result = await api.notifications.markRead(ids)
+      const now = new Date().toISOString()
+      setSummary(result.unread_summary)
+      setHistory((currentHistory) =>
+        currentHistory.map((item) => (
+          ids.includes(item.id) ? { ...item, read_at: item.read_at ?? now } : item
+        ))
+      )
+    } finally {
+      setIsMutating(false)
+    }
+  }, [isMutating])
+
+  const markAllNotificationsRead = React.useCallback(async () => {
+    if (isMutating) {
+      return
+    }
+
+    setIsMutating(true)
+    try {
+      const result = await api.notifications.markAllRead()
+      const now = new Date().toISOString()
+      setSummary(result.unread_summary)
+      setHistory((currentHistory) => currentHistory.map((item) => ({ ...item, read_at: item.read_at ?? now })))
+    } finally {
+      setIsMutating(false)
+    }
+  }, [isMutating])
+
   const handleToggleDesktopPopover = React.useCallback(() => {
     setOpen((currentOpen) => {
       const nextOpen = !currentOpen
@@ -313,6 +427,9 @@ export function NotificationBell() {
               history={history}
               summary={summary}
               isLoading={isLoading}
+              isMutating={isMutating}
+              onMarkRead={markNotificationsRead}
+              onMarkAllRead={markAllNotificationsRead}
               onOpenCenter={handleOpenCenter}
             />
           </div>
@@ -330,6 +447,9 @@ export function NotificationBell() {
             history={history}
             summary={summary}
             isLoading={isLoading}
+            isMutating={isMutating}
+            onMarkRead={markNotificationsRead}
+            onMarkAllRead={markAllNotificationsRead}
             onOpenCenter={handleOpenCenter}
           />
         </div>
