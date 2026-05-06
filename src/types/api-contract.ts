@@ -50,10 +50,16 @@ export interface SalesData {
   commission: number;
   logistics: number;
   delivery_rub: number;
+  delivery_service?: number;
+  paid_acceptance?: number;
   storage_fee?: number;
+  deduction?: number;
   penalty?: number;
   acquiring_fee?: number;
   advertising?: number;
+  additional_payment?: number;
+  cashback_commission_change?: number;
+  retail_amount?: number;
   cost_price: number | null;
   profit: number | null;
   roi: number | null;
@@ -66,7 +72,14 @@ export interface SalesData {
   document_type?: string;
   srid?: string;
   for_pay_amount?: number;
-  cashback_commission_change?: number;
+  wb_rrd_id?: string;
+  raw_operation_name?: string;
+  raw_doc_type?: string;
+  source_api?: string;
+  classification_confidence?: number;
+  classification_reason?: string;
+  is_pnl_included?: boolean;
+  needs_classification_review?: boolean;
 }
 
 export interface DashboardKPIs {
@@ -138,6 +151,36 @@ export interface DashboardWhatChanged {
   worsened: DashboardChangeItem[];
 }
 
+export interface WBClassificationAuditExample {
+  id: number;
+  sale_dt: string;
+  nm_id: string;
+  sku: string | null;
+  operation_type: string | null;
+  payment_reason: string | null;
+  document_type: string | null;
+  wb_rrd_id: string | null;
+  srid: string | null;
+  money_value: string;
+  classification_reason: string | null;
+}
+
+export interface WBClassificationAuditResponse {
+  status: DashboardMetricStatus;
+  total_rows: number;
+  classified_rows: number;
+  sale_inferred_rows: number;
+  unclassified_money_flow_rows: number;
+  other_rows: number;
+  other_money_rows: number;
+  needs_review_rows: number;
+  money_outside_pnl: string;
+  source_api_distribution: Record<string, number>;
+  reconciliation_status: string;
+  reconciliation_details: Record<string, string>;
+  examples: WBClassificationAuditExample[];
+}
+
 export interface DashboardKpiSummaryV2 {
   currency: 'RUB';
   period: DashboardV2Period;
@@ -146,6 +189,7 @@ export interface DashboardKpiSummaryV2 {
   what_changed: DashboardWhatChanged;
   priority_actions: DashboardPriorityAction[];
   cards: DashboardKpiV2Card[];
+  classification_audit: WBClassificationAuditResponse;
   ssot_version: string;
 }
 

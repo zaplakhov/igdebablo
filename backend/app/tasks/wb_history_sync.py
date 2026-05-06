@@ -19,7 +19,7 @@ from app.tasks.wb_incremental_sync import (
     _set_seller_cooldown_seconds,
 )
 from app.utils.encryption import decrypt_token
-from app.utils.wb_parser import calculate_marketplace_commission, normalize_sales_data, classify_operation
+from app.services.wb_finance_ledger import normalize_finance_report_row, record_finance_reconciliation
 from app.utils.timezone import app_now
 from app.utils.cache import get_cache_client
 from decimal import Decimal
@@ -78,6 +78,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
 
     imported_count = 0
     rrdid = 0
+    chunk_api_rows = []
     BULK_BATCH_SIZE = 1000  # Размер батча для bulk вставки
 
     while True:
@@ -97,200 +98,67 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                 break
 
             logger.info(f"Получено {len(sales_data)} записей от API для периода {chunk_start} - {chunk_end}")
+            chunk_api_rows.extend(sales_data)
 
             # Анализируем все уникальные значения doc_type_name и supplier_oper_name
             doc_types = set()
             oper_names = set()
             for item in sales_data:
                 doc_type = item.get("doc_type_name", "") or item.get("docTypeName", "")
-                oper_name = item.get("supplier_oper_name", "") or item.get("supplierOperName", "")
+                oper_name = item.get("supplier_oper_name", "") or item.get("supplierOperName", "") or item.get("sellerOperName", "")
                 if doc_type:
                     doc_types.add(doc_type)
                 if oper_name:
                     oper_names.add(oper_name)
             
             logger.info(f"[DEBUG] Уникальные doc_type_name: {sorted(doc_types)}")
-            logger.info(f"[DEBUG] Уникальные supplier_oper_name: {sorted(oper_names)}")
+            logger.info(f"[DEBUG] Уникальные sellerOperName/supplier_oper_name: {sorted(oper_names)}")
 
             logger.info(
                 "Обрабатываем все операции WB без фильтра только продаж: %s записей",
                 len(sales_data),
             )
 
-            # Подготавливаем данные для bulk вставки
-            bulk_insert_data = []
-            bulk_update_data = []
-            
-            # Получаем существующие srid для быстрой проверки
-            existing_srids = set(
-                db.query(SalesData.srid).filter(
-                    SalesData.wb_account_id == wb_account.id,
-                    SalesData.srid.isnot(None)
-                ).distinct().all()
-            )
-            existing_srids = {s[0] for s in existing_srids if s[0]}
-
             for item in sales_data:
-                # Получаем srid для уникальной идентификации записи
-                srid = str(item.get("odid", "") or item.get("rrd_id", "") or "")
+                normalized = normalize_finance_report_row(item)
+                wb_rrd_id = normalized.get("wb_rrd_id")
                 
-                # Проверяем существующую запись по srid (если есть) или по комбинации nm_id + sale_dt
-                if srid:
+                # Finance API гарантирует уникальность строки отчета через rrdId.
+                if wb_rrd_id:
                     existing = db.query(SalesData).filter(
                         SalesData.user_id == wb_account.user_id,
                         SalesData.wb_account_id == wb_account.id,
-                        SalesData.srid == srid
+                        SalesData.wb_rrd_id == wb_rrd_id
                     ).first()
                 else:
-                    # Fallback на старую логику, если srid отсутствует
                     existing = db.query(SalesData).filter(
                         SalesData.user_id == wb_account.user_id,
                         SalesData.wb_account_id == wb_account.id,
-                        SalesData.nm_id == str(item.get("nm_id", "")),
-                        SalesData.sale_dt == item.get("rr_dt", chunk_start)
+                        SalesData.nm_id == normalized["nm_id"],
+                        SalesData.sale_dt == normalized["sale_dt"],
                     ).first()
 
-                # retail_price_withdisc_rub УЖЕ является ценой за единицу (подтверждено прямым запросом к WB API)
-                # НЕ используем retail_amount как fallback, так как это другое поле (сумма после вычетов)
-                retail_price_withdisc_rub = Decimal(str(item.get("retail_price_withdisc_rub", 0) or item.get("retailPriceWithdiscRub", 0) or 0))
-                
-                # retail_amount используется только для расчета комиссии, не для цены продажи
-                retail_amount = Decimal(str(item.get("retail_amount", 0) or item.get("retailAmount", 0) or 0))
-                
-                ppvz_for_pay = Decimal(str(item.get("ppvz_for_pay", 0) or item.get("ppvzForPay", 0) or 0))
-                delivery_rub = Decimal(str(item.get("delivery_rub", 0) or item.get("deliveryRub", 0) or 0))
-                penalty = Decimal(str(item.get("penalty", 0) or 0))
-                storage_fee = Decimal(str(item.get("storage_fee", 0) or item.get("storageFee", 0) or 0))
-                acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or item.get("acquiringFee", 0) or 0))
-                supplier_promo = Decimal(str(item.get("supplier_promo", 0) or item.get("supplierPromo", 0) or 0))
-
-                quantity = item.get("quantity", 1)
-                if quantity == 0:
-                    quantity = 1
-
-                delivery_method_raw = str(item.get("delivery_method", "") or "").strip().upper()
-                is_fbo_delivery = delivery_method_raw in {"FBO", "FBW", "WB"}
-
-                # Полная комиссия WB = валовая сумма товара - к перечислению - эквайринг.
-                # ppvz_sales_commission не покрывает всю ставку кВВ, поэтому это только fallback.
-                fallback_commission = Decimal(str(
-                    item.get("ppvz_sales_commission", 0)
-                    or item.get("ppvzSalesCommission", 0)
-                    or item.get("commissionAmount", 0)
-                    or item.get("commission", 0)
-                    or 0
-                ))
-                total_sale_amount = retail_price_withdisc_rub * abs(Decimal(str(quantity)))
-                commission = calculate_marketplace_commission(
-                    total_sale_amount,
-                    ppvz_for_pay,
-                    acquiring_fee,
-                    fallback_commission,
-                )
-                logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or item.get("acceptance", 0) or 0))
-
-                # retail_price_withdisc_rub УЖЕ является ценой за единицу, НЕ делим на количество
-                retail_price_per_unit = retail_price_withdisc_rub
-
-                # Логирование первых 5 записей для диагностики
                 if imported_count < 5:
                     logger.info(f"[sync_chunk] Запись #{imported_count + 1}: "
-                               f"nm_id={item.get('nm_id')}, "
-                               f"srid={item.get('odid') or item.get('rrd_id')}, "
-                               f"quantity={quantity}, "
-                               f"retail_price_withdisc_rub={item.get('retail_price_withdisc_rub')}, "
-                               f"retail_amount={item.get('retail_amount')}, "
-                               f"retail_amount_calculated={retail_amount}, "
-                               f"retail_price_per_unit={retail_price_per_unit}, "
-                               f"ppvz_for_pay={ppvz_for_pay}")
+                               f"nm_id={normalized.get('nm_id')}, "
+                               f"wb_rrd_id={wb_rrd_id}, "
+                               f"srid={normalized.get('srid')}, "
+                               f"operation_type={normalized.get('operation_type')}, "
+                               f"price={normalized.get('price')}, "
+                               f"for_pay={normalized.get('for_pay_amount')}")
 
                 if not existing:
-                    # Создаем словарь с данными для нормализации
-                    sale_data_for_normalize = {
-                        "nmId": str(item.get("nm_id", "")),
-                        "supplierArticle": item.get("sa_name", ""),
-                        "date": item.get("rr_dt", chunk_start.isoformat() if hasattr(chunk_start, "isoformat") else str(chunk_start)),
-                        "priceWithDisc": retail_price_per_unit,
-                        "quantity": quantity,
-                        "commissionAmount": commission,
-                        "forPay": ppvz_for_pay,
-                        "deliveryRub": logistics,
-                        "storageFee": storage_fee,
-                        "penalty": penalty,
-                        "acquiringFee": acquiring_fee,
-                        "supplierPromo": supplier_promo,
-                        "category": item.get("subject_name", ""),
-                        "brand": item.get("brand_name", ""),
-                        "saleType": 1 if is_fbo_delivery else 0,
-                        "warehouseName": "WB" if is_fbo_delivery else None,
-                        "deliveryType": "FBO" if is_fbo_delivery else "FBS",
-                        # Поля классификации из API v5
-                        "doc_type_name": item.get("doc_type_name", ""),
-                        "supplier_oper_name": item.get("supplier_oper_name", ""),
-                        "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
-                    }
-
-                    # Нормализуем данные
-                    normalized = normalize_sales_data(sale_data_for_normalize)
-
-                    # Классифицируем операцию
-                    operation_type = classify_operation(normalized)
-
                     new_sale = SalesData(
                         user_id=wb_account.user_id,
                         wb_account_id=wb_account.id,
                         **normalized,
-                        operation_type=operation_type,
                     )
                     db.add(new_sale)
                 else:
-                    # Обновляем существующую запись с классификацией
-                    # Создаем словарь для нормализации (как для новых записей)
-                    sale_data_for_normalize = {
-                        "nmId": str(item.get("nm_id", "")),
-                        "supplierArticle": item.get("sa_name", ""),
-                        "date": item.get("rr_dt", chunk_start.isoformat() if hasattr(chunk_start, "isoformat") else str(chunk_start)),
-                        "priceWithDisc": retail_price_per_unit,
-                        "quantity": quantity,
-                        "commissionAmount": commission,
-                        "forPay": ppvz_for_pay,
-                        "deliveryRub": logistics,
-                        "storageFee": storage_fee,
-                        "penalty": penalty,
-                        "acquiringFee": acquiring_fee,
-                        "supplierPromo": supplier_promo,
-                        "category": item.get("subject_name", ""),
-                        "brand": item.get("brand_name", ""),
-                        "saleType": 1 if is_fbo_delivery else 0,
-                        "warehouseName": "WB" if is_fbo_delivery else None,
-                        "deliveryType": "FBO" if is_fbo_delivery else "FBS",
-                        # Поля классификации из API v5
-                        "doc_type_name": item.get("doc_type_name", ""),
-                        "supplier_oper_name": item.get("supplier_oper_name", ""),
-                        "odid": str(item.get("odid", "") or item.get("rrd_id", "")),
-                    }
-                    
-                    # Нормализуем данные
-                    normalized = normalize_sales_data(sale_data_for_normalize)
-                    
-                    # Классифицируем операцию
-                    operation_type = classify_operation(normalized)
-                    
-                    # Обновляем все поля, включая operation_type
-                    existing.price = retail_price_per_unit
-                    existing.quantity = quantity
-                    existing.commission = commission
-                    existing.for_pay_amount = ppvz_for_pay
-                    existing.logistics = delivery_rub + Decimal(str(item.get("acceptance", 0) or 0))
-                    existing.delivery_rub = delivery_rub
-                    existing.storage_fee = Decimal(str(item.get("storage_fee", 0) or item.get("storageFee", 0) or 0))
-                    existing.penalty = Decimal(str(item.get("penalty", 0) or 0))
-                    existing.acquiring_fee = Decimal(str(item.get("acquiring_fee", 0) or item.get("acquiringFee", 0) or 0))
-                    existing.advertising = Decimal(str(item.get("supplier_promo", 0) or item.get("supplierPromo", 0) or 0))
-                    existing.document_type = item.get("doc_type_name", "")
-                    existing.payment_reason = item.get("supplier_oper_name", "")
-                    existing.operation_type = operation_type  # Обновляем классификацию!
-                    existing.srid = str(item.get("odid", "") or item.get("rrd_id", ""))
+                    for field_name, field_value in normalized.items():
+                        if field_name in {"cost_price", "profit", "roi", "margin"} and field_value is None:
+                            continue
+                        setattr(existing, field_name, field_value)
 
                 imported_count += 1
                 
@@ -303,7 +171,7 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
             db.commit()
             logger.info(f"[sync_chunk] Всего сохранено {imported_count} записей за чанк {chunk_start} - {chunk_end}")
 
-            rrdid = sales_data[-1].get('rrd_id', 0)
+            rrdid = sales_data[-1].get('rrdId') or sales_data[-1].get('rrd_id') or 0
 
             if len(sales_data) < 100000:
                 break
@@ -311,6 +179,30 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
         except Exception as e:
             logger.error(f"Ошибка при загрузке чанка {chunk_start} - {chunk_end}: {e}")
             raise
+
+    try:
+        reconciliation = record_finance_reconciliation(
+            db,
+            wb_account_id=wb_account.id,
+            date_from=chunk_start,
+            date_to=chunk_end,
+            api_rows=chunk_api_rows,
+        )
+        logger.info(
+            "[sync_chunk] Finance reconciliation status=%s для account_id=%s, период %s - %s",
+            reconciliation.status,
+            wb_account.id,
+            chunk_start,
+            chunk_end,
+        )
+    except Exception as e:
+        logger.warning(
+            "[sync_chunk] Ошибка записи finance reconciliation для периода %s - %s: %s",
+            chunk_start,
+            chunk_end,
+            e,
+            exc_info=True,
+        )
 
     return imported_count
 
@@ -734,6 +626,8 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
                                 Decimal(str(sale.logistics)) +
                                 Decimal(str(sale.storage_fee or 0)) +
                                 abs(Decimal(str(sale.penalty or 0))) +
+                                abs(Decimal(str(getattr(sale, "deduction", 0) or 0))) -
+                                Decimal(str(getattr(sale, "additional_payment", 0) or 0)) +
                                 Decimal(str(sale.acquiring_fee or 0)) +
                                 Decimal(str(sale.advertising or 0))
                             )

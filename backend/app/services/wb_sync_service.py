@@ -10,7 +10,8 @@ from app.models.sales_data import SalesData
 from app.models.order_data import OrderData
 from app.models.cost_price import CostPrice
 from app.services.wb_client import WildberriesClient
-from app.utils.wb_parser import normalize_sales_data, normalize_order_data, classify_operation
+from app.utils.wb_parser import normalize_order_data
+from app.services.wb_finance_ledger import normalize_finance_report_row, record_finance_reconciliation
 from app.utils.encryption import decrypt_token
 from app.repositories.wb_repository import WBRepository
 
@@ -53,7 +54,7 @@ class WBSyncService:
 
         print(f"[WB SYNC DEBUG] Starting sync for account {wb_account_id}, user {wb_account.user_id}, period {date_from} - {date_to}")
         async with WildberriesClient(decrypted_api_key) as client:
-            sales = await client.get_sales(
+            sales = await client.get_finance_sales_report(
                 date_from.isoformat(), date_to.isoformat()
             )
 
@@ -71,9 +72,9 @@ class WBSyncService:
         if len(returns_in_api) > 0:
             sample_return = returns_in_api[0]
             logger.info(f"WB Sync: Пример возврата из API: nmId={sample_return.get('nmId')}, "
-                       f"date={sample_return.get('date')}, quantity={sample_return.get('quantity')}, "
-                       f"priceWithDisc={sample_return.get('priceWithDisc')}, "
-                       f"finishedPrice={sample_return.get('finishedPrice')}")
+                       f"saleDt={sample_return.get('saleDt')}, quantity={sample_return.get('quantity')}, "
+                       f"retailPriceWithDisc={sample_return.get('retailPriceWithDisc')}, "
+                       f"forPay={sample_return.get('forPay')}")
 
         # Детальная диагностика полученных данных
         if sales and len(sales) > 0:
@@ -89,11 +90,11 @@ class WBSyncService:
             # Проверяем наличие ключевых полей
             sample_sale = sales[0]
             has_nm_id = "nmId" in sample_sale
-            has_price = "priceWithDisc" in sample_sale
-            has_commission = "commissionAmount" in sample_sale
-            has_delivery = "deliveryRub" in sample_sale
-            logger.info(f"WB Sync: Наличие полей в данных - nmId: {has_nm_id}, priceWithDisc: {has_price}, "
-                       f"commissionAmount: {has_commission}, deliveryRub: {has_delivery}")
+            has_price = "retailPriceWithDisc" in sample_sale
+            has_commission = "ppvzSalesCommission" in sample_sale or "forPay" in sample_sale
+            has_delivery = "deliveryService" in sample_sale
+            logger.info(f"WB Sync: Наличие полей в данных - nmId: {has_nm_id}, retailPriceWithDisc: {has_price}, "
+                       f"ppvzSalesCommission/forPay: {has_commission}, deliveryService: {has_delivery}")
             logger.info(f"WB Sync: Пример первой продажи (первые поля): {dict(list(sample_sale.items())[:10])}")
         else:
             logger.warning(f"WB Sync: ВНИМАНИЕ! API вернул 0 продаж для периода {date_from} - {date_to}")
@@ -101,9 +102,9 @@ class WBSyncService:
         # Проверяем, есть ли финансовые данные в первой записи
         if sales and len(sales) > 0:
             first_sale = sales[0]
-            has_commission = "commissionAmount" in first_sale or first_sale.get("commissionAmount", 0) != 0
-            has_delivery = "deliveryRub" in first_sale or first_sale.get("deliveryRub", 0) != 0
-            logger.info(f"WB Sync: Проверка финансовых данных - commissionAmount: {has_commission}, deliveryRub: {has_delivery}")
+            has_commission = "ppvzSalesCommission" in first_sale or first_sale.get("forPay", 0) != 0
+            has_delivery = "deliveryService" in first_sale or first_sale.get("deliveryService", 0) != 0
+            logger.info(f"WB Sync: Проверка финансовых данных - ppvzSalesCommission/forPay: {has_commission}, deliveryService: {has_delivery}")
             if not has_commission and not has_delivery:
                 logger.warning(f"WB Sync: ВНИМАНИЕ! Финансовые данные отсутствуют. "
                              f"Возможно, у токена нет прав на финансовые данные. "
@@ -137,15 +138,15 @@ class WBSyncService:
         logger.info(f"WB Sync: В БД уже есть {existing_count} записей для периода {date_from} - {date_to}")
 
         # Получаем существующие srid для быстрой проверки (оптимизация)
-        existing_srids = set(
-            db.query(SalesData.srid).filter(
+        existing_wb_rrd_ids = set(
+            db.query(SalesData.wb_rrd_id).filter(
                 SalesData.user_id == wb_account.user_id,
                 SalesData.wb_account_id == wb_account_id,
-                SalesData.srid.isnot(None)
+                SalesData.wb_rrd_id.isnot(None)
             ).distinct().all()
         )
-        existing_srids = {s[0] for s in existing_srids if s[0]}
-        logger.info(f"WB Sync: Найдено {len(existing_srids)} существующих srid для быстрой проверки")
+        existing_wb_rrd_ids = {s[0] for s in existing_wb_rrd_ids if s[0]}
+        logger.info(f"WB Sync: Найдено {len(existing_wb_rrd_ids)} существующих wb_rrd_id для быстрой проверки")
 
         # Подготавливаем данные для bulk вставки
         bulk_insert_data = []
@@ -153,13 +154,11 @@ class WBSyncService:
 
         for idx, sale in enumerate(sales):
             try:
-                # Нормализуем данные
-                normalized = normalize_sales_data(
-                    sale, cost_prices.get(sale.get("supplierArticle"))
+                normalized = normalize_finance_report_row(
+                    sale,
+                    cost_prices.get(sale.get("vendorCode")) or cost_prices.get(str(sale.get("nmId") or "")),
                 )
-
-                # Классифицируем операцию
-                operation_type = classify_operation(normalized)
+                operation_type = normalized.get("operation_type")
 
                 # Логируем первую нормализованную запись с типом операции (расширенное логирование)
                 if idx == 0:
@@ -169,23 +168,25 @@ class WBSyncService:
                                f"document_type={normalized.get('document_type')}, "
                                f"operation_type={operation_type}, "
                                f"return_quantity={normalized.get('return_quantity')}, "
-                               f"srid={normalized.get('srid')}")
+                               f"srid={normalized.get('srid')}, "
+                               f"wb_rrd_id={normalized.get('wb_rrd_id')}")
 
                 # Проверяем, не существует ли уже такая запись
                 srid = normalized.get("srid")
+                wb_rrd_id = normalized.get("wb_rrd_id")
                 is_existing = False
                 existing = None
 
-                if srid and srid in existing_srids:
-                    # Проверяем точно через запрос только если srid найден в set
+                if wb_rrd_id and wb_rrd_id in existing_wb_rrd_ids:
+                    # Проверяем точно через запрос только если wb_rrd_id найден в set
                     existing = db.query(SalesData).filter(
                         SalesData.user_id == wb_account.user_id,
                         SalesData.wb_account_id == wb_account_id,
-                        SalesData.srid == srid
+                        SalesData.wb_rrd_id == wb_rrd_id
                     ).first()
                     if existing:
                         is_existing = True
-                elif not srid:
+                elif not wb_rrd_id:
                     # Fallback на старую логику если нет srid
                     existing = db.query(SalesData).filter(
                         SalesData.user_id == wb_account.user_id,
@@ -201,7 +202,6 @@ class WBSyncService:
                     insert_dict = {
                         "user_id": wb_account.user_id,
                         "wb_account_id": wb_account_id,
-                        "operation_type": operation_type,
                         **normalized
                     }
                     bulk_insert_data.append(insert_dict)
@@ -211,8 +211,8 @@ class WBSyncService:
                     total_logistics += float(normalized.get("logistics", 0))
 
                     # Добавляем srid в set для последующих проверок
-                    if srid:
-                        existing_srids.add(srid)
+                    if wb_rrd_id:
+                        existing_wb_rrd_ids.add(wb_rrd_id)
 
                     # Выполняем bulk вставку батчами
                     if len(bulk_insert_data) >= BULK_BATCH_SIZE:
@@ -268,6 +268,24 @@ class WBSyncService:
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = datetime.utcnow()
         db.commit()
+
+        try:
+            reconciliation = record_finance_reconciliation(
+                db,
+                wb_account_id=wb_account_id,
+                date_from=date_from,
+                date_to=date_to,
+                api_rows=sales,
+            )
+            logger.info(
+                "WB Sync: finance reconciliation status=%s для account_id=%s, период %s - %s",
+                reconciliation.status,
+                wb_account_id,
+                date_from,
+                date_to,
+            )
+        except Exception as e:
+            logger.warning(f"WB Sync: Ошибка записи finance reconciliation (не критично): {e}", exc_info=True)
 
         # Инвалидируем кэш KPI для пользователя после синхронизации
         try:

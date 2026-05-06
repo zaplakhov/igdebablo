@@ -1,7 +1,7 @@
 """
 Модель данных о продажах из Wildberries
 """
-from sqlalchemy import Column, Integer, String, Numeric, DateTime, ForeignKey, Date, Index
+from sqlalchemy import Boolean, Column, Integer, String, Numeric, DateTime, ForeignKey, Date, Index, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -21,11 +21,16 @@ class SalesData(Base):
     commission = Column(Numeric(10, 2), nullable=False)  # Комиссия маркетплейса
     logistics = Column(Numeric(10, 2), nullable=False)  # Логистика
     delivery_rub = Column(Numeric(10, 2), default=0)  # Стоимость доставки
+    delivery_service = Column(Numeric(10, 2), default=0)  # Доставка из Finance API
+    paid_acceptance = Column(Numeric(10, 2), default=0)  # Платная приемка из Finance API
     storage_fee = Column(Numeric(10, 2), default=0)  # Хранение на складе WB
+    deduction = Column(Numeric(10, 2), default=0)  # Удержания из Finance API
     penalty = Column(Numeric(10, 2), default=0)  # Штрафы
     acquiring_fee = Column(Numeric(10, 2), default=0)  # Эквайринг (платежная комиссия)
     advertising = Column(Numeric(10, 2), default=0)  # Реклама (промо-акции, доп. услуги)
+    additional_payment = Column(Numeric(10, 2), default=0)  # Доплаты/компенсации из Finance API
     cashback_commission_change = Column(Numeric(10, 2), default=0)  # Компенсация скидки по программе лояльности (появилось 20.09.2025)
+    retail_amount = Column(Numeric(10, 2), default=0)  # Сумма строки отчета WB
     cost_price = Column(Numeric(10, 2), nullable=True)  # Себестоимость
     profit = Column(Numeric(10, 2), nullable=True)  # Прибыль (вычисляется)
     roi = Column(Numeric(10, 2), nullable=True)  # ROI в процентах (вычисляется) - может быть больше 1000%
@@ -45,6 +50,14 @@ class SalesData(Base):
 
     # Тип операции для быстрой фильтрации
     operation_type = Column(String, index=True)  # sale, return, logistics_delivery, etc.
+    wb_rrd_id = Column(String, nullable=True, index=True)  # Уникальный ID строки финансового отчета WB
+    raw_operation_name = Column(String, nullable=True)  # Исходный sellerOperName/supplier_oper_name
+    raw_doc_type = Column(String, nullable=True)  # Исходный docTypeName/doc_type_name
+    source_api = Column(String, nullable=True, index=True)  # finance_v1_sales_reports_detailed, legacy, etc.
+    classification_confidence = Column(Numeric(5, 2), default=0)
+    classification_reason = Column(String, nullable=True)
+    is_pnl_included = Column(Boolean, default=True, nullable=False)
+    needs_classification_review = Column(Boolean, default=False, nullable=False)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -63,6 +76,8 @@ class SalesData(Base):
         # Композитный индекс для поиска дубликатов и корректировок
         Index('idx_sales_user_srid', 'user_id', 'srid'),
         Index('idx_sales_user_date_type', 'user_id', 'sale_dt', 'operation_type'),
+        Index('idx_sales_account_wb_rrd_id', 'wb_account_id', 'wb_rrd_id'),
+        UniqueConstraint('wb_account_id', 'wb_rrd_id', name='uq_sales_account_wb_rrd_id'),
     )
 
     # Связи

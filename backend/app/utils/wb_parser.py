@@ -88,7 +88,7 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
     ))
     logistics = Decimal(str(sale.get("logistics", 0) or sale.get("deliveryRub", 0) or 0))
     
-    # Дополнительные расходы из reportDetailByPeriod
+    # Дополнительные расходы из финансового отчёта WB
     # Хранение на складе WB
     storage_fee = Decimal(str(sale.get("storageFee", 0) or sale.get("storage_fee", 0) or sale.get("paid_storage", 0) or 0))
     # Штрафы
@@ -325,7 +325,9 @@ def classify_operation(sales_data: Dict) -> str:
     - sales_correction: Коррекция продаж
     - voluntary_return_compensation: Добровольная компенсация при возврате
     - payment_schedule_change: Изменение срока перечисления
-    - other: Другое
+    - sale_inferred: Продажа, восстановленная по денежным признакам
+    - unclassified_money_flow: Денежная строка без надежной классификации
+    - other: Другое (только нулевые/технические строки)
     
     Args:
         sales_data: Нормализованные данные о продаже
@@ -339,6 +341,16 @@ def classify_operation(sales_data: Dict) -> str:
     price = sales_data.get("price", 0)
     return_quantity = sales_data.get("return_quantity", 0)
     expense_types = sales_data.get("expense_types", "")
+    nm_id = str(sales_data.get("nm_id", "") or "")
+    sku = str(sales_data.get("sku", "") or "")
+    for_pay_amount = Decimal(str(sales_data.get("for_pay_amount", 0) or 0))
+    commission = Decimal(str(sales_data.get("commission", 0) or 0))
+    logistics = Decimal(str(sales_data.get("logistics", 0) or 0))
+    storage_fee = Decimal(str(sales_data.get("storage_fee", 0) or 0))
+    penalty = Decimal(str(sales_data.get("penalty", 0) or 0))
+    acquiring_fee = Decimal(str(sales_data.get("acquiring_fee", 0) or 0))
+    deduction = Decimal(str(sales_data.get("deduction", 0) or 0))
+    additional_payment = Decimal(str(sales_data.get("additional_payment", 0) or 0))
     
     # Логика классификации на основе анализа выгрузки WB
     if payment_reason == "Продажа" and document_type == "Продажа":
@@ -382,5 +394,9 @@ def classify_operation(sales_data: Dict) -> str:
         return "voluntary_return_compensation"
     elif payment_reason == "Разовое изменение срока перечисления денежных средств":
         return "payment_schedule_change"
+    elif not payment_reason and not document_type and nm_id and sku and quantity > 0 and Decimal(str(price or 0)) > 0 and for_pay_amount > 0:
+        return "sale_inferred"
+    elif any(value != 0 for value in (Decimal(str(price or 0)), for_pay_amount, commission, logistics, storage_fee, penalty, acquiring_fee, deduction, additional_payment)):
+        return "unclassified_money_flow"
     else:
         return "other"

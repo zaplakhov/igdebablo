@@ -37,7 +37,7 @@ class WBDataMapper:
         Маппинг сырых данных продаж из WB API в структурированный формат
 
         Args:
-            raw_data: Сырые данные из WB API (reportDetailByPeriod)
+            raw_data: Сырые данные из WB Finance API sales-reports/detailed
 
         Returns:
             WBSalesOperation - структурированные данные операции

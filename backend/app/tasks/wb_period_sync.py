@@ -183,6 +183,8 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
                                     Decimal(str(sale.logistics)) +
                                     Decimal(str(sale.storage_fee or 0)) +
                                     abs(Decimal(str(sale.penalty or 0))) +
+                                    abs(Decimal(str(getattr(sale, "deduction", 0) or 0))) -
+                                    Decimal(str(getattr(sale, "additional_payment", 0) or 0)) +
                                     Decimal(str(sale.acquiring_fee or 0)) +
                                     Decimal(str(sale.advertising or 0))
                                 )

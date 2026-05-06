@@ -221,7 +221,17 @@ class CostPriceService:
                 quantity = abs(sale.quantity)
                 total_cost = cost_price * quantity
                 total_revenue = sale.price * quantity
-                profit = total_revenue - total_cost - sale.commission - sale.logistics
+                total_expenses = (
+                    sale.commission +
+                    sale.logistics +
+                    (sale.storage_fee or 0) +
+                    abs(sale.penalty or 0) +
+                    abs(getattr(sale, "deduction", 0) or 0) -
+                    (getattr(sale, "additional_payment", 0) or 0) +
+                    (sale.acquiring_fee or 0) +
+                    (sale.advertising or 0)
+                )
+                profit = total_revenue - total_cost - total_expenses
                 sale.profit = profit
                 if total_cost > 0:
                     sale.roi = (profit / total_cost) * 100
@@ -295,7 +305,17 @@ class CostPriceService:
             quantity = abs(sale.quantity)
             total_cost = cost_price * quantity
             total_revenue = sale.price * quantity
-            profit = total_revenue - total_cost - sale.commission - sale.logistics
+            total_expenses = (
+                sale.commission +
+                sale.logistics +
+                (sale.storage_fee or 0) +
+                abs(sale.penalty or 0) +
+                abs(getattr(sale, "deduction", 0) or 0) -
+                (getattr(sale, "additional_payment", 0) or 0) +
+                (sale.acquiring_fee or 0) +
+                (sale.advertising or 0)
+            )
+            profit = total_revenue - total_cost - total_expenses
             sale.profit = profit
             if total_cost > 0:
                 sale.roi = (profit / total_cost) * 100

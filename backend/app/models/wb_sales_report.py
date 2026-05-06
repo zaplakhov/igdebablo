@@ -1,6 +1,6 @@
 """
 Модель детализации продаж из Wildberries (Еженедельный отчет)
-Данные забираются методом /api/v1/supplier/reportDetailByPeriod
+Данные забираются из WB Finance API sales-reports/detailed.
 """
 from sqlalchemy import Column, Integer, String, Numeric, Date, DateTime, ForeignKey, UniqueConstraint, Index
 from sqlalchemy.orm import relationship
@@ -44,4 +44,3 @@ class WBSalesReport(Base):
         Index('idx_shop_nm_id', 'shop_id', 'nm_id'),
         Index('idx_doc_type', 'shop_id', 'doc_type_name'),
     )
-

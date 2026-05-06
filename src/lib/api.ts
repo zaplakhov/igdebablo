@@ -26,6 +26,7 @@ import type {
   User,
   WBAccount,
   WBAccountCreateResponse,
+  WBClassificationAuditResponse,
 } from '@/types/api-contract';
 export type {
   AuthLogoutResponse,
@@ -51,6 +52,7 @@ export type {
   User,
   WBAccount,
   WBAccountCreateResponse,
+  WBClassificationAuditResponse,
 } from '@/types/api-contract';
 
 export type AdminDashboardStatus = 'healthy' | 'warning' | 'critical' | 'unknown';
@@ -312,6 +314,26 @@ export const api = {
       if (params.deliveryType) queryParams.append('delivery_type', params.deliveryType);
 
       return request<SalesData[]>(`/api/wb/sales?${queryParams.toString()}`);
+    },
+
+    async getClassificationAudit(params: {
+      date_from?: string;
+      date_to?: string;
+      wb_account_id?: number;
+      dateFrom?: string;
+      dateTo?: string;
+      accountId?: number;
+    }): Promise<WBClassificationAuditResponse> {
+      const queryParams = new URLSearchParams();
+      const dateFrom = params.date_from || params.dateFrom;
+      const dateTo = params.date_to || params.dateTo;
+      const accountId = params.wb_account_id || params.accountId;
+
+      if (dateFrom) queryParams.append('date_from', dateFrom);
+      if (dateTo) queryParams.append('date_to', dateTo);
+      if (accountId) queryParams.append('wb_account_id', accountId.toString());
+
+      return request<WBClassificationAuditResponse>(`/api/v1/wb/classification-audit?${queryParams.toString()}`);
     },
 
     async getDashboardKPIs(

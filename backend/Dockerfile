@@ -51,6 +51,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Порт приложения
 EXPOSE 8000
 
-# Команда запуска
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-
+# Команда запуска: сначала миграции, затем backend
+CMD ["sh", "scripts/start_production.sh"]

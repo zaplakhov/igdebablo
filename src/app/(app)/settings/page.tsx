@@ -1706,6 +1706,17 @@ export default function SettingsPage() {
                       onChange={(e) => setWbApiKey(e.target.value)}
                       disabled={isLoading}
                     />
+                    <div className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+                      <p className="font-medium text-foreground">Для точного расчёта прибыли нужен токен WB только для чтения с категориями:</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {["Финансы", "Статистика", "Продвижение"].map((permission) => (
+                          <Badge key={permission} variant="secondary" className="gap-1">
+                            <CheckCircle2 className="h-3 w-3" />
+                            {permission}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
                 {isLoadingAccounts ? (

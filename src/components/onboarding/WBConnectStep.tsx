@@ -298,8 +298,8 @@ export function WBConnectStep({ onConnected }: WBConnectStepProps) {
                                 <li className="flex items-start gap-2">
                                     <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
                                     <div>
-                                        <span className="font-medium">Аналитика</span>
-                                        <span className="text-muted-foreground"> — финансовые отчёты, комиссии, логистика</span>
+                                        <span className="font-medium">Финансы</span>
+                                        <span className="text-muted-foreground"> — отчёты реализации, выплаты, комиссии, логистика</span>
                                     </div>
                                 </li>
                                 <li className="flex items-start gap-2">

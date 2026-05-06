@@ -175,6 +175,7 @@ def test_dashboard_kpi_summary_returns_expected_contract(client, db_session) -> 
         "what_changed",
         "priority_actions",
         "cards",
+        "classification_audit",
         "ssot_version",
     }
     assert payload["hero_summary"]["gross_profit"] == "230.00"
@@ -189,6 +190,8 @@ def test_dashboard_kpi_summary_returns_expected_contract(client, db_session) -> 
         "returns_pct",
     }
     assert set(payload["what_changed"].keys()) == {"improved", "worsened"}
+    assert payload["classification_audit"]["status"] in {"ok", "warn", "critical"}
+    assert payload["classification_audit"]["total_rows"] == 1
 
 
 def test_dashboard_profit_waterfall_returns_balanced_response(client, db_session) -> None:

@@ -12,7 +12,8 @@ class WBSalesOperation:
     """
     Сырые данные операции продаж из Wildberries API
 
-    Это структура, соответствующая ответу от WB API /api/v5/supplier/reportDetailByPeriod
+    Это структура, соответствующая финансовым строкам WB Finance API
+    /api/finance/v1/sales-reports/detailed.
     """
 
     # Идентификаторы

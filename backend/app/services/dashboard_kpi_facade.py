@@ -25,6 +25,7 @@ from app.schemas.dashboard import (
 )
 from app.services.dashboard_formulas_service import DashboardFormulasService
 from app.services.dashboard_thresholds_service import DashboardThresholdsService
+from app.services.wb_classification_audit_service import WBClassificationAuditService
 
 
 @dataclass
@@ -93,6 +94,13 @@ class DashboardKpiFacade:
         hero_summary = cls._build_hero_summary(current=current, previous=previous, cards=cards)
         what_changed = cls._build_what_changed(cards)
         priority_actions = cls._build_priority_actions(cards)
+        classification_audit = WBClassificationAuditService.build_audit(
+            db,
+            user_id=user_id,
+            date_from=period_from,
+            date_to=period_to,
+            wb_account_id=wb_account_id,
+        )
 
         return DashboardKpiSummaryResponse(
             period=DashboardPeriod.model_validate({"from": period_from, "to": period_to}),
@@ -101,6 +109,7 @@ class DashboardKpiFacade:
             what_changed=what_changed,
             priority_actions=priority_actions,
             cards=cards,
+            classification_audit=classification_audit,
         )
 
     @staticmethod
@@ -193,6 +202,10 @@ class DashboardKpiFacade:
                 acquiring += -abs(acquiring_value) if is_return else acquiring_value
             if cls._is_penalty_row(op_type):
                 penalty += abs(DashboardFormulasService.to_decimal(getattr(row, "penalty", None)))
+            if cls._is_pnl_included(row) and cls._is_deduction_row(op_type):
+                penalty += abs(DashboardFormulasService.to_decimal(getattr(row, "deduction", None)))
+            if cls._is_pnl_included(row) and cls._is_additional_payment_row(op_type):
+                penalty -= DashboardFormulasService.to_decimal(getattr(row, "additional_payment", None))
 
         advertising = DashboardFormulasService.to_decimal(
             db.query(func.sum(WBAdvertStats.spend)).filter(
@@ -313,7 +326,7 @@ class DashboardKpiFacade:
     @staticmethod
     def _is_sale_row(op_type: str, payment_reason: str, document_type: str, row: SalesData) -> bool:
         return (
-            op_type == "sale"
+            op_type in {"sale", "sale_inferred"}
             or (payment_reason == "Продажа" and document_type == "Продажа")
             or (not op_type and (getattr(row, "quantity", 0) or 0) > 0)
         )
@@ -356,6 +369,19 @@ class DashboardKpiFacade:
     @staticmethod
     def _is_penalty_row(op_type: str) -> bool:
         return op_type in {"sale", "return", "penalty"}
+
+    @staticmethod
+    def _is_deduction_row(op_type: str) -> bool:
+        return op_type not in {"", "other", "unknown", "unclassified_money_flow"}
+
+    @staticmethod
+    def _is_additional_payment_row(op_type: str) -> bool:
+        return op_type not in {"", "other", "unknown", "unclassified_money_flow"}
+
+    @staticmethod
+    def _is_pnl_included(row: SalesData) -> bool:
+        value = getattr(row, "is_pnl_included", True)
+        return True if value is None else bool(value)
 
     @classmethod
     def _build_cards(
