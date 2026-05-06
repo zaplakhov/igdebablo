@@ -112,36 +112,37 @@ def test_dashboard_ordered_uses_wb_finished_price_and_return_quantity() -> None:
 
 
 @pytest.mark.asyncio
-async def test_report_detail_mapping_keeps_unit_price_and_for_pay(monkeypatch) -> None:
+async def test_deprecated_report_wrapper_uses_finance_api_and_keeps_unit_price(monkeypatch) -> None:
     client = WildberriesClient("test-token")
 
-    async def fake_report(date_from: str, date_to: str, limit: int, rrdid: int):
+    async def fake_finance_report(date_from: str, date_to: str, **kwargs):
         return [
             {
-                "nm_id": 1001,
-                "sa_name": "SKU-1",
-                "rr_dt": "2026-04-10",
+                "nmId": 1001,
+                "vendorCode": "SKU-1",
+                "saleDt": "2026-04-10",
                 "quantity": 2,
-                "retail_price_withdisc_rub": 1000,
-                "retail_amount": 1800,
-                "ppvz_for_pay": 1370,
-                "ppvz_sales_commission": 400,
-                "acquiring_fee": 40,
-                "delivery_rub": 40,
-                "cashback_commission_change": -20,
-                "doc_type_name": "Продажа",
-                "supplier_oper_name": "Продажа",
-                "rrd_id": 777,
+                "retailPriceWithDisc": 1000,
+                "retailAmount": 2000,
+                "forPay": 1370,
+                "ppvzSalesCommission": 400,
+                "acquiringFee": 40,
+                "deliveryService": 40,
+                "cashbackCommissionChange": -20,
+                "docTypeName": "Продажа",
+                "sellerOperName": "Продажа",
+                "rrdId": 777,
             }
         ]
 
-    monkeypatch.setattr(client, "get_report_detail_by_period", fake_report)
+    monkeypatch.setattr(client, "get_finance_sales_report", fake_finance_report)
 
     try:
         rows = await client.get_sales_from_report("2026-04-01", "2026-04-30")
     finally:
         await client.session.aclose()
         await client.adv_session.aclose()
+        await client.finance_session.aclose()
 
     assert rows[0]["priceWithDisc"] == 1000
     assert rows[0]["forPay"] == 1370

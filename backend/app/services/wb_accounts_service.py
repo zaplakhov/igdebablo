@@ -183,8 +183,13 @@ class WBAccountsService:
             permissions = await check_token_permissions(client)
             logger.info(f"Token permissions verified: {permissions}")
         except TokenValidationError as e:
+            status_code = status.HTTP_403_FORBIDDEN
+            if e.code == "WB_RATE_LIMIT":
+                status_code = status.HTTP_429_TOO_MANY_REQUESTS
+            elif e.code == "FINANCE_VALIDATION_UNAVAILABLE":
+                status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
+                status_code=status_code,
                 detail=str(e)
             )
         except httpx.ConnectError as e:

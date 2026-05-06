@@ -382,7 +382,7 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
                     SalesData.wb_account_id == wb_account_id,
                     SalesData.sale_dt >= date_from,
                     SalesData.sale_dt <= date_to,
-                    SalesData.operation_type == 'sale',  # Только продажи
+                    SalesData.operation_type.in_(('sale', 'sale_inferred')),  # Только продажи
                     (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
                 ).all()
                 
@@ -432,6 +432,8 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
                                 Decimal(str(sale.logistics)) +
                                 Decimal(str(sale.storage_fee or 0)) +
                                 abs(Decimal(str(sale.penalty or 0))) +
+                                abs(Decimal(str(getattr(sale, "deduction", 0) or 0))) -
+                                Decimal(str(getattr(sale, "additional_payment", 0) or 0)) +
                                 Decimal(str(sale.acquiring_fee or 0)) +
                                 Decimal(str(sale.advertising or 0))
                             )
@@ -635,7 +637,7 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
                     SalesData.wb_account_id == wb_account_id,
                     SalesData.sale_dt >= date_from,
                     SalesData.sale_dt <= date_to,
-                    SalesData.operation_type == 'sale',  # Только продажи
+                    SalesData.operation_type.in_(('sale', 'sale_inferred')),  # Только продажи
                     (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
                 ).all()
                 
@@ -685,6 +687,8 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
                                 Decimal(str(sale.logistics)) +
                                 Decimal(str(sale.storage_fee or 0)) +
                                 abs(Decimal(str(sale.penalty or 0))) +
+                                abs(Decimal(str(getattr(sale, "deduction", 0) or 0))) -
+                                Decimal(str(getattr(sale, "additional_payment", 0) or 0)) +
                                 Decimal(str(sale.acquiring_fee or 0)) +
                                 Decimal(str(sale.advertising or 0))
                             )

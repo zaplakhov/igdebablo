@@ -32,6 +32,7 @@ class WBOperationMapper:
         """
         return [
             "sale",  # Продажа
+            "sale_inferred",  # Продажа, восстановленная по денежным признакам
             "return",  # Возврат
             "logistics_delivery",  # Логистика (доставка)
             "logistics_return",  # Логистика (возврат)
@@ -51,6 +52,7 @@ class WBOperationMapper:
             "sales_correction",  # Коррекция продаж
             "voluntary_return_compensation",  # Добровольная компенсация при возврате
             "payment_schedule_change",  # Изменение срока перечисления
+            "unclassified_money_flow",  # Денежная строка без надежной классификации
             "other",  # Другое
         ]
 

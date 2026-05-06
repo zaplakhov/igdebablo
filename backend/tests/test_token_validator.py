@@ -5,10 +5,12 @@
 """
 
 import pytest
+import httpx
 from unittest.mock import MagicMock, AsyncMock, patch
 from app.utils.token_validator import (
     get_token_hash,
     validate_token_format,
+    check_token_permissions,
     check_duplicate_token,
     TokenValidationError,
 )
@@ -107,6 +109,70 @@ class TestCheckDuplicateToken:
         with pytest.raises(TokenValidationError) as exc_info:
             check_duplicate_token(mock_db, user_id=1, api_key=test_token)
         assert exc_info.value.code == "DUPLICATE_TOKEN"
+
+
+class TestCheckTokenPermissions:
+    """Тесты проверки прав токена к Finance API."""
+
+    @staticmethod
+    def _http_error(status_code: int, body: str = "") -> httpx.HTTPStatusError:
+        request = httpx.Request("POST", "https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed")
+        response = httpx.Response(status_code, text=body, request=request)
+        return httpx.HTTPStatusError("WB API error", request=request, response=response)
+
+    @pytest.mark.asyncio
+    async def test_finance_scope_error_is_reported_as_missing_finance_access(self):
+        """401 token scope not allowed означает отсутствие категории Финансы."""
+        client = MagicMock()
+        client.ping = AsyncMock(return_value={"status": "ok"})
+        client.get_finance_sales_report_page = AsyncMock(
+            side_effect=self._http_error(401, '{"detail":"token scope not allowed"}')
+        )
+
+        with pytest.raises(TokenValidationError) as exc_info:
+            await check_token_permissions(client)
+
+        assert exc_info.value.code == "NO_FINANCIAL_ACCESS"
+        assert "Финансы" in str(exc_info.value)
+
+    @pytest.mark.asyncio
+    async def test_finance_rate_limit_is_not_reported_as_missing_scope(self):
+        """429 при проверке токена просит повторить позже, а не менять права токена."""
+        client = MagicMock()
+        client.ping = AsyncMock(return_value={"status": "ok"})
+        client.get_finance_sales_report_page = AsyncMock(
+            side_effect=self._http_error(429, '{"detail":"too many requests"}')
+        )
+
+        with pytest.raises(TokenValidationError) as exc_info:
+            await check_token_permissions(client)
+
+        assert exc_info.value.code == "WB_RATE_LIMIT"
+        assert "Подождите минуту" in str(exc_info.value)
+
+    @pytest.mark.asyncio
+    async def test_finance_permission_success(self):
+        """Успешный минимальный Finance-запрос подтверждает доступ."""
+        client = MagicMock()
+        client.ping = AsyncMock(return_value={"status": "ok"})
+        client.get_finance_sales_report_page = AsyncMock(return_value=[])
+
+        result = await check_token_permissions(client)
+
+        assert result["has_financial_access"] is True
+        assert "financial_reports" in result["permissions_checked"]
+
+    @pytest.mark.asyncio
+    async def test_unknown_finance_validation_error_blocks_account_creation(self):
+        """Если Finance API не проверен, токен нельзя принимать для точного PnL."""
+        client = MagicMock()
+        client.ping = AsyncMock(return_value={"status": "ok"})
+        client.get_finance_sales_report_page = AsyncMock(side_effect=RuntimeError("network error"))
+
+        with pytest.raises(TokenValidationError) as exc_info:
+            await check_token_permissions(client)
+
+        assert exc_info.value.code == "FINANCE_VALIDATION_UNAVAILABLE"
 
 
 class TestTokenValidationError:

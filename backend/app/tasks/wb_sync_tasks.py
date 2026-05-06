@@ -45,6 +45,34 @@ def get_db() -> Session:
         pass  # Сессия будет закрыта после использования
 
 
+def _pick(item: dict, *keys: str):
+    for key in keys:
+        value = item.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _to_float(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _parse_report_date(item: dict, default: date) -> date:
+    raw_value = _pick(item, "rrDate", "saleDt", "date_from", "dateFrom", "rr_dt")
+    if not raw_value:
+        return default
+    try:
+        return datetime.fromisoformat(str(raw_value).replace("Z", "+00:00")).date()
+    except (TypeError, ValueError):
+        try:
+            return datetime.strptime(str(raw_value)[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return default
+
+
 def _sync_shop_stats_impl(shop_id: int, task_self=None):
     """
     Внутренняя реализация синхронизации данных магазина из Wildberries API
@@ -131,7 +159,7 @@ def _sync_shop_stats_impl(shop_id: int, task_self=None):
                         date_from=date_from_str,
                         date_to=date_to_str,
                         limit=limit,
-                        rrd_id=int(rrd_id) if rrd_id else 0
+                        rrdid=int(rrd_id) if rrd_id else 0
                     )
                     
                     if not sales_data:
@@ -140,40 +168,31 @@ def _sync_shop_stats_impl(shop_id: int, task_self=None):
                     # Подготовка данных для Bulk Insert
                     batch_params = []
                     for item in sales_data:
-                        rrd_id_value = str(item.get("rrd_id", ""))
+                        rrd_id_value = str(_pick(item, "rrdId", "rrd_id") or "")
                         if not rrd_id_value:
                             continue
                         
-                        # Парсим даты
-                        date_from_parsed = date_from
-                        if item.get("date_from"):
-                            try:
-                                date_from_parsed = datetime.fromisoformat(item["date_from"].replace("Z", "+00:00")).date()
-                            except:
-                                pass
-                        
-                        date_to_parsed = date_to
-                        if item.get("date_to"):
-                            try:
-                                date_to_parsed = datetime.fromisoformat(item["date_to"].replace("Z", "+00:00")).date()
-                            except:
-                                pass
+                        report_date = _parse_report_date(item, date_from)
                         
                         batch_params.append({
                             "rrd_id": rrd_id_value,
                             "shop_id": shop_id,
-                            "realizationreport_id": item.get("realizationreport_id"),
-                            "date_from": date_from_parsed,
-                            "date_to": date_to_parsed,
-                            "nm_id": str(item.get("nm_id", "")),
-                            "sa_name": item.get("sa_name"),
-                            "barcode": item.get("barcode"),
-                            "doc_type_name": item.get("doc_type_name"),
-                            "retail_amount": float(item.get("retail_amount", 0) or 0),
-                            "ppvz_for_pay": float(item.get("ppvz_for_pay", 0) or 0),
-                            "delivery_rub": float(item.get("delivery_rub", 0) or 0),
-                            "penalty": float(item.get("penalty", 0) or 0),
-                            "commission_percent": float(item.get("commission_percent", 0) or 0) if item.get("commission_percent") else None,
+                            "realizationreport_id": _pick(item, "realizationreport_id", "realizationReportId"),
+                            "date_from": report_date,
+                            "date_to": report_date,
+                            "nm_id": str(_pick(item, "nmId", "nm_id") or ""),
+                            "sa_name": _pick(item, "vendorCode", "sa_name", "saName", "supplierArticle"),
+                            "barcode": _pick(item, "barcode"),
+                            "doc_type_name": _pick(item, "docTypeName", "doc_type_name"),
+                            "retail_amount": _to_float(_pick(item, "retailAmount", "retail_amount")),
+                            "ppvz_for_pay": _to_float(_pick(item, "forPay", "ppvz_for_pay")),
+                            "delivery_rub": _to_float(_pick(item, "deliveryService", "delivery_rub")),
+                            "penalty": _to_float(_pick(item, "penalty")),
+                            "commission_percent": (
+                                _to_float(_pick(item, "commissionPercent", "commission_percent"))
+                                if _pick(item, "commissionPercent", "commission_percent") is not None
+                                else None
+                            ),
                         })
 
                     # Выполняем массовую вставку батчами по 1000 записей
@@ -190,7 +209,7 @@ def _sync_shop_stats_impl(shop_id: int, task_self=None):
                     
                     # Обновляем rrd_id
                     if sales_data:
-                        last_rrd_id = sales_data[-1].get("rrd_id")
+                        last_rrd_id = _pick(sales_data[-1], "rrdId", "rrd_id")
                         if last_rrd_id:
                             try:
                                 new_rrd_id = int(last_rrd_id)
@@ -331,4 +350,3 @@ def sync_all_shops():
         }
     finally:
         db.close()
-

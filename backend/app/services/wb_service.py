@@ -34,11 +34,11 @@ class WBService:
         db: Session, user_id: int, api_key: str, seller_id: Optional[str] = None
     ):
         """
-        Создание аккаунта Wildberries
+        Создание аккаунта Wildberries с обязательной проверкой прав Finance API
 
-        Перенаправляется в WBAccountsService.create_account
+        Перенаправляется в WBAccountsService.create_account_v2
         """
-        return await WBAccountsService.create_account(db, user_id, api_key, seller_id)
+        return await WBAccountsService.create_account_v2(db, user_id, api_key, seller_id)
 
     @staticmethod
     async def create_account_v2(

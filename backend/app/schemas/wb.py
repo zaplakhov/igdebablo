@@ -52,10 +52,16 @@ class SalesDataResponse(BaseModel):
     commission: Decimal
     logistics: Decimal
     delivery_rub: Decimal
+    delivery_service: Decimal = Decimal(0)  # Доставка из Finance API
+    paid_acceptance: Decimal = Decimal(0)  # Платная приемка из Finance API
     storage_fee: Decimal = Decimal(0)  # Хранение на складе WB
+    deduction: Decimal = Decimal(0)  # Удержания
     penalty: Decimal = Decimal(0)  # Штрафы
     acquiring_fee: Decimal = Decimal(0)  # Эквайринг
     advertising: Decimal = Decimal(0)  # Реклама
+    additional_payment: Decimal = Decimal(0)  # Доплаты/компенсации
+    cashback_commission_change: Decimal = Decimal(0)  # Компенсация скидки
+    retail_amount: Decimal = Decimal(0)  # Сумма строки отчета WB
     cost_price: Optional[Decimal] = None
     profit: Optional[Decimal] = None
     roi: Optional[Decimal] = None
@@ -73,9 +79,47 @@ class SalesDataResponse(BaseModel):
     for_pay_amount: Decimal = Decimal(0)
     expense_types: Optional[str] = None
     operation_type: Optional[str] = None
+    wb_rrd_id: Optional[str] = None
+    raw_operation_name: Optional[str] = None
+    raw_doc_type: Optional[str] = None
+    source_api: Optional[str] = None
+    classification_confidence: Decimal = Decimal(0)
+    classification_reason: Optional[str] = None
+    is_pnl_included: bool = True
+    needs_classification_review: bool = False
 
     class Config:
         from_attributes = True
+
+
+class WBClassificationAuditExample(BaseModel):
+    id: int
+    sale_dt: date
+    nm_id: str
+    sku: Optional[str] = None
+    operation_type: Optional[str] = None
+    payment_reason: Optional[str] = None
+    document_type: Optional[str] = None
+    wb_rrd_id: Optional[str] = None
+    srid: Optional[str] = None
+    money_value: str
+    classification_reason: Optional[str] = None
+
+
+class WBClassificationAuditResponse(BaseModel):
+    status: str
+    total_rows: int
+    classified_rows: int
+    sale_inferred_rows: int
+    unclassified_money_flow_rows: int
+    other_rows: int
+    other_money_rows: int
+    needs_review_rows: int
+    money_outside_pnl: str
+    source_api_distribution: Dict[str, int] = Field(default_factory=dict)
+    reconciliation_status: str
+    reconciliation_details: Dict[str, str] = Field(default_factory=dict)
+    examples: List[WBClassificationAuditExample] = Field(default_factory=list)
 
 
 class DashboardSegmentOption(BaseModel):

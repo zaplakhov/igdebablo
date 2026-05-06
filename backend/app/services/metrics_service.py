@@ -102,7 +102,7 @@ class MetricsService:
             # Строго считаем продажами только sale/Продажа.
             # Fallback по reason+doc_type нужен для старых строк без operation_type.
             is_sale = (
-                op_type == "sale"
+                op_type in {"sale", "sale_inferred"}
                 or (payment_reason == "Продажа" and document_type == "Продажа")
                 or (not op_type and (sale.quantity or 0) > 0)
             )
@@ -219,12 +219,12 @@ class MetricsService:
             document_type = str(getattr(sale, "document_type", "") or "")
             quantity_raw = getattr(sale, "quantity", 0) or 0
             is_sale_for_cost = (
-                op_type == "sale"
+                op_type in {"sale", "sale_inferred"}
                 or (payment_reason == "Продажа" and document_type == "Продажа")
                 or (not op_type and quantity_raw >= 0)
             )
             is_sale = (
-                op_type == "sale"
+                op_type in {"sale", "sale_inferred"}
                 or (payment_reason == "Продажа" and document_type == "Продажа")
                 or (not op_type and quantity_raw > 0)
             )
@@ -294,6 +294,12 @@ class MetricsService:
             elif sale.operation_type in MetricsService.PENALTY_TYPES:
                 if sale.price:
                     expenses["penalty"] += abs(Decimal(str(sale.price)))
+
+            if getattr(sale, "is_pnl_included", True) and op_type not in {"", "other", "unknown", "unclassified_money_flow"}:
+                if hasattr(sale, 'deduction') and sale.deduction:
+                    expenses["penalty"] += abs(Decimal(str(sale.deduction)))
+                if hasattr(sale, 'additional_payment') and sale.additional_payment:
+                    expenses["penalty"] -= Decimal(str(sale.additional_payment))
             
             # Реклама (если она есть в самой записи SalesData)
             if hasattr(sale, 'advertising') and sale.advertising:
@@ -373,7 +379,7 @@ class MetricsService:
             quantity = abs(getattr(sale, "quantity", 0) or 1)
 
             is_sale = (
-                op_type == "sale"
+                op_type in {"sale", "sale_inferred"}
                 or (payment_reason == "Продажа" and document_type == "Продажа")
                 or (not op_type and (getattr(sale, "quantity", 0) or 0) > 0)
             )

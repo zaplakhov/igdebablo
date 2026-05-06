@@ -2,8 +2,8 @@
 Синхронный клиент для работы с Wildberries Statistics API
 Используется для Celery задач (синхронный код)
 
-Примечание: Для работы с API Wildberries Statistics используется версия v5
-https://statistics-api.wildberries.ru/api/v5/supplier/reportDetailByPeriod
+Примечание: финансовый PnL загружается через Finance API
+https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed
 
 Документация: https://dev.wildberries.ru/openapi/financial-reports-and-accounting
 """
@@ -135,6 +135,7 @@ class WBStatsClient:
 
     BASE_URL = "https://statistics-api.wildberries.ru"
     BASE_URL_SANDBOX = "https://statistics-api-sandbox.wildberries.ru"
+    FINANCE_API_URL = "https://finance-api.wildberries.ru"
     DEFAULT_INTERVAL_SECONDS = 2
 
     def __init__(self, api_key: str):
@@ -210,34 +211,35 @@ class WBStatsClient:
     ) -> List[Dict]:
         """
         Получение детального отчета о продажах за период
-        Метод /api/v5/supplier/reportDetailByPeriod
+        Метод /api/finance/v1/sales-reports/detailed
 
-        Поддерживает пагинацию через параметр rrdid
+        Поддерживает пагинацию через параметр rrdId
 
         Args:
             date_from: Дата начала периода (формат: YYYY-MM-DD)
             date_to: Дата окончания периода (формат: YYYY-MM-DD)
             limit: Лимит записей (максимум 100000)
-            rrdid: ID для пагинации (0 для начала)
+            rrdid: ID строки отчета для пагинации (0 для начала)
 
         Returns:
             Список записей отчета
         """
-        endpoint = f"{self.base_url}/api/v5/supplier/reportDetailByPeriod"
-        params = {
+        endpoint = f"{self.FINANCE_API_URL}/api/finance/v1/sales-reports/detailed"
+        payload = {
             "dateFrom": date_from,
             "dateTo": date_to,
             "limit": limit,
-            "rrdid": rrdid,
+            "rrdId": rrdid,
+            "period": "daily",
         }
 
         logger.info(f"[WB API] Запрос: {endpoint}")
-        logger.info(f"[WB API] Параметры: {params}")
-        logger.info(f"[WB API] Base URL: {self.base_url}")
+        logger.info(f"[WB API] Параметры: {payload}")
+        logger.info(f"[WB API] Base URL: {self.FINANCE_API_URL}")
         logger.info(f"[WB API] Токен (первые 10 символов): {self.api_key[:10]}...")
 
         self._wait_for_rate_limit_slot()
-        response = self.session.get(endpoint, params=params, timeout=30)
+        response = self.session.post(endpoint, json=payload, timeout=30)
         self._remember_rate_limit(response)
 
         logger.info(f"[WB API] Статус код: {response.status_code}")
@@ -245,6 +247,13 @@ class WBStatsClient:
 
         if response.status_code == 429:
             raise requests.exceptions.HTTPError("429 Too Many Requests", response=response)
+
+        if response.status_code in (401, 403) and "token scope not allowed" in response.text.lower():
+            raise requests.exceptions.HTTPError(
+                "WB Finance API: у токена нет доступа к финансовым отчётам. "
+                "Подключите токен Wildberries с категорией 'Финансы'.",
+                response=response,
+            )
 
         response.raise_for_status()
 
