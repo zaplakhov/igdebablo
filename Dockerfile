@@ -7,7 +7,11 @@ WORKDIR /app
 
 # Сначала зависимости, чтобы Docker кэшировал npm ci отдельно от исходников
 COPY package.json package-lock.json* ./
-RUN npm ci --no-audit --no-fund
+RUN node --version \
+    && npm --version \
+    && ls -la package*.json \
+    && (npm ci --no-audit --no-fund --ignore-scripts --loglevel=warn \
+        || (status=$?; echo "npm ci failed with exit code ${status}; printing npm debug log and falling back to npm install"; cat /root/.npm/_logs/*-debug-0.log 2>/dev/null || true; npm install --no-audit --no-fund --ignore-scripts --loglevel=warn))
 
 COPY . .
 RUN mkdir -p public
