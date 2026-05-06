@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Iterable, Optional
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.sales_data import SalesData
@@ -26,6 +26,7 @@ from app.schemas.dashboard import (
 from app.services.dashboard_formulas_service import DashboardFormulasService
 from app.services.dashboard_thresholds_service import DashboardThresholdsService
 from app.services.wb_classification_audit_service import WBClassificationAuditService
+from app.services.wb_finance_ledger import FINANCE_SOURCE_API
 
 
 @dataclass
@@ -155,6 +156,13 @@ class DashboardKpiFacade:
         if delivery_type:
             sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
 
+        sales_query = cls.apply_canonical_pnl_filter(
+            db,
+            sales_query,
+            account_ids=account_ids,
+            period_from=period_from,
+            period_to=period_to,
+        )
         sales_rows = sales_query.all()
         sold = Decimal("0")
         returns = Decimal("0")
@@ -298,6 +306,54 @@ class DashboardKpiFacade:
     @staticmethod
     def _row_operation_type(row: SalesData) -> str:
         return str(getattr(row, "operation_type", "") or "").lower()
+
+    @classmethod
+    def apply_canonical_pnl_filter(
+        cls,
+        db: Session,
+        sales_query: Any,
+        *,
+        account_ids: list[int],
+        period_from: date,
+        period_to: date,
+    ) -> Any:
+        """Оставляет один канонический источник PnL для каждой даты аккаунта.
+
+        После перехода на Finance API в БД могут временно сосуществовать старые
+        legacy-строки и новые finance-строки за тот же день. Если за день есть
+        Finance API ledger, PnL должен считать только его.
+        """
+        finance_dates = (
+            db.query(
+                SalesData.wb_account_id.label("finance_wb_account_id"),
+                SalesData.sale_dt.label("finance_sale_dt"),
+            )
+            .filter(
+                SalesData.wb_account_id.in_(account_ids),
+                SalesData.sale_dt >= period_from,
+                SalesData.sale_dt <= period_to,
+                SalesData.source_api == FINANCE_SOURCE_API,
+            )
+            .distinct()
+            .subquery()
+        )
+
+        return (
+            sales_query.outerjoin(
+                finance_dates,
+                and_(
+                    SalesData.wb_account_id == finance_dates.c.finance_wb_account_id,
+                    SalesData.sale_dt == finance_dates.c.finance_sale_dt,
+                ),
+            )
+            .filter(SalesData.is_pnl_included.is_(True))
+            .filter(
+                or_(
+                    finance_dates.c.finance_wb_account_id.is_(None),
+                    SalesData.source_api == FINANCE_SOURCE_API,
+                )
+            )
+        )
 
     @staticmethod
     def _row_for_pay_value(row: SalesData, gross_value: Decimal) -> Decimal:

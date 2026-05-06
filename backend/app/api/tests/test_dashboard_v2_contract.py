@@ -194,6 +194,101 @@ def test_dashboard_kpi_summary_returns_expected_contract(client, db_session) -> 
     assert payload["classification_audit"]["total_rows"] == 1
 
 
+def test_dashboard_kpi_summary_prefers_finance_rows_over_legacy_duplicates(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-finance", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="1001",
+                sku="SKU-1001",
+                sale_dt=date(2026, 3, 10),
+                price=9000,
+                quantity=1,
+                commission=0,
+                logistics=0,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=0,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+                source_api="legacy_report_detail_by_period",
+                wb_rrd_id="legacy-1001",
+                is_pnl_included=True,
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="1001",
+                sku="SKU-1001",
+                sale_dt=date(2026, 3, 10),
+                price=1000,
+                quantity=1,
+                commission=100,
+                logistics=50,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=500,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+                source_api="finance_v1_sales_reports_detailed",
+                wb_rrd_id="finance-1001",
+                is_pnl_included=True,
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="1002",
+                sku="SKU-1002",
+                sale_dt=date(2026, 3, 11),
+                price=400,
+                quantity=1,
+                commission=40,
+                logistics=10,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=0,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=100,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+                source_api="legacy_report_detail_by_period",
+                wb_rrd_id="legacy-1002",
+                is_pnl_included=True,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/dashboard/kpi-summary",
+        headers=_auth_headers(user),
+        json={"period": {"from": "2026-03-10", "to": "2026-03-11"}, "compare": "previous_period"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["hero_summary"]["gross_profit"] == "600.00"
+    assert payload["cards"][0]["current"] == "600.00"
+
+
 def test_dashboard_profit_waterfall_returns_balanced_response(client, db_session) -> None:
     user = _create_user(db_session)
     wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-2", is_active=True)

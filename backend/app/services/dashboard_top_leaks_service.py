@@ -92,6 +92,13 @@ class DashboardTopLeaksService:
         if delivery_type:
             sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
 
+        sales_query = DashboardKpiFacade.apply_canonical_pnl_filter(
+            db,
+            sales_query,
+            account_ids=account_ids,
+            period_from=period_from,
+            period_to=period_to,
+        )
         sales_rows = sales_query.all()
         buckets: dict[str, LeakBucket] = {}
 

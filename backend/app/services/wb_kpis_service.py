@@ -11,6 +11,7 @@ from app.models.sales_data import SalesData
 from app.models.order_data import OrderData
 from app.models.kpi_thresholds import KPIThresholds
 from app.repositories.wb_repository import WBRepository
+from app.services.dashboard_kpi_facade import DashboardKpiFacade
 from app.services.metrics_service import MetricsService
 from app.services.wb_query_service import WBQueryService
 from app.utils.cache import get_cached_kpi, cache_kpi
@@ -179,6 +180,13 @@ class WBKPIsService:
         )
         if effective_delivery_type:
             sales_query = sales_query.filter(SalesData.delivery_type == effective_delivery_type)
+        sales_query = DashboardKpiFacade.apply_canonical_pnl_filter(
+            db,
+            sales_query,
+            account_ids=wb_account_ids,
+            period_from=date_from,
+            period_to=date_to,
+        )
 
         sales_data = sales_query.all()
         logger.info(f"WB KPI v2: Получено {len(sales_data)} записей продаж")
