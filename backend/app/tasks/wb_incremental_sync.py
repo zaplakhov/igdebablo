@@ -357,6 +357,7 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
             )
         except Exception as e:
             logger.warning(f"[sync_wb_incremental] Ошибка при синхронизации рекламных расходов (не критично): {e}", exc_info=True)
+            db.rollback()
             enrichment_ready = False
             # Не прерываем процесс, если синхронизация рекламы не удалась
 

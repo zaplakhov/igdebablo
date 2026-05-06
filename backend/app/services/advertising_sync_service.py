@@ -60,6 +60,7 @@ class AdvertisingSyncService:
                 "records_saved": 0,
                 "records_created": 0,
                 "records_updated": 0,
+                "records_deleted": 0,
                 "total_advertising": Decimal(0),
             }
 
@@ -80,6 +81,7 @@ class AdvertisingSyncService:
                 "records_saved": 0,
                 "records_created": 0,
                 "records_updated": 0,
+                "records_deleted": 0,
                 "total_advertising": Decimal(0),
             }
 
@@ -113,6 +115,7 @@ class AdvertisingSyncService:
                 total_stats["records_saved"] += int(chunk_stats.get("records_saved") or 0)
                 total_stats["records_created"] += int(chunk_stats.get("records_created") or 0)
                 total_stats["records_updated"] += int(chunk_stats.get("records_updated") or 0)
+                total_stats["records_deleted"] += int(chunk_stats.get("records_deleted") or 0)
                 total_stats["total_advertising"] += Decimal(str(chunk_stats.get("total_advertising") or 0))
 
                 current_date = chunk_end + timedelta(days=1)
@@ -129,6 +132,7 @@ class AdvertisingSyncService:
             "records_saved": 0,
             "records_created": 0,
             "records_updated": 0,
+            "records_deleted": 0,
             "total_advertising": Decimal(0),
         }
         
@@ -304,6 +308,7 @@ class AdvertisingSyncService:
         """
         created_count = 0
         updated_count = 0
+        deleted_count = 0
         
         # Создаем словарь для быстрого поиска названий кампаний
         campaign_names = {}
@@ -514,6 +519,13 @@ class AdvertisingSyncService:
         
         records_to_insert = list(records_by_key.values())
 
+        deleted_count = db.query(WBAdvertStats).filter(
+            WBAdvertStats.user_id == wb_account.user_id,
+            WBAdvertStats.wb_account_id == wb_account.id,
+            WBAdvertStats.date >= date_from,
+            WBAdvertStats.date <= date_to,
+        ).delete(synchronize_session=False)
+
         # Сохраняем записи в БД
         if records_to_insert:
             logger.info(f"Adv Sync: Подготовлено {len(records_to_insert)} записей для сохранения")
@@ -542,17 +554,19 @@ class AdvertisingSyncService:
                     new_record = WBAdvertStats(**record)
                     db.add(new_record)
                     created_count += 1
-            
-            db.commit()
-            logger.info(
-                "Adv Sync: Записано %s записей рекламной статистики (создано=%s, обновлено=%s)",
-                created_count + updated_count,
-                created_count,
-                updated_count,
-            )
+
+        db.commit()
+        logger.info(
+            "Adv Sync: Записано %s записей рекламной статистики (удалено=%s, создано=%s, обновлено=%s)",
+            created_count + updated_count,
+            deleted_count,
+            created_count,
+            updated_count,
+        )
         
         return {
             "records_saved": created_count + updated_count,
             "records_created": created_count,
             "records_updated": updated_count,
+            "records_deleted": deleted_count,
         }
