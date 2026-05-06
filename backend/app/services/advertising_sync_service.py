@@ -2,9 +2,8 @@
 Сервис для синхронизации рекламных расходов из Adv API Wildberries
 """
 from sqlalchemy.orm import Session
-from sqlalchemy.dialects.postgresql import insert
 from datetime import date, datetime, timedelta
-from typing import List, Dict, Optional
+from typing import Dict, List
 from decimal import Decimal
 import logging
 
@@ -27,7 +26,7 @@ class AdvertisingSyncService:
         wb_account: WBAccount,
         date_from: date,
         date_to: date,
-    ) -> Dict[str, int]:
+    ) -> Dict[str, object]:
         """
         Синхронизация рекламных расходов из Adv API и связывание с продажами
         
@@ -42,6 +41,8 @@ class AdvertisingSyncService:
                 "campaigns_found": int,
                 "stats_records": int,
                 "records_saved": int,
+                "records_created": int,
+                "records_updated": int,
                 "total_advertising": Decimal
             }
         """
@@ -55,6 +56,8 @@ class AdvertisingSyncService:
                 "campaigns_found": 0,
                 "stats_records": 0,
                 "records_saved": 0,
+                "records_created": 0,
+                "records_updated": 0,
                 "total_advertising": Decimal(0),
             }
 
@@ -73,6 +76,8 @@ class AdvertisingSyncService:
                 "campaigns_found": 0,
                 "stats_records": 0,
                 "records_saved": 0,
+                "records_created": 0,
+                "records_updated": 0,
                 "total_advertising": Decimal(0),
             }
 
@@ -104,6 +109,8 @@ class AdvertisingSyncService:
                 )
                 total_stats["stats_records"] += int(chunk_stats.get("stats_records") or 0)
                 total_stats["records_saved"] += int(chunk_stats.get("records_saved") or 0)
+                total_stats["records_created"] += int(chunk_stats.get("records_created") or 0)
+                total_stats["records_updated"] += int(chunk_stats.get("records_updated") or 0)
                 total_stats["total_advertising"] += Decimal(str(chunk_stats.get("total_advertising") or 0))
 
                 current_date = chunk_end + timedelta(days=1)
@@ -118,6 +125,8 @@ class AdvertisingSyncService:
             "campaigns_found": 0,
             "stats_records": 0,
             "records_saved": 0,
+            "records_created": 0,
+            "records_updated": 0,
             "total_advertising": Decimal(0),
         }
         
@@ -240,7 +249,7 @@ class AdvertisingSyncService:
                 logger.info(f"Adv Sync: Получено {len(advertising_stats)} записей статистики")
                 
                 # 4. Сохраняем статистику в таблицу WBAdvertStats
-                saved_count = await AdvertisingSyncService._save_advertising_stats(
+                save_stats = await AdvertisingSyncService._save_advertising_stats(
                     db=db,
                     wb_account=wb_account,
                     advertising_stats=advertising_stats,
@@ -250,8 +259,13 @@ class AdvertisingSyncService:
                     stats=stats
                 )
                 
-                stats["records_saved"] = saved_count
-                logger.info(f"Adv Sync: Сохранено {saved_count} записей рекламной статистики")
+                stats.update(save_stats)
+                logger.info(
+                    "Adv Sync: Записано рекламной статистики: всего=%s, создано=%s, обновлено=%s",
+                    save_stats["records_saved"],
+                    save_stats["records_created"],
+                    save_stats["records_updated"],
+                )
                 
         except Exception as e:
             logger.error(f"Adv Sync: Ошибка при синхронизации рекламных расходов: {e}", exc_info=True)
@@ -268,7 +282,7 @@ class AdvertisingSyncService:
         date_from: date,
         date_to: date,
         stats: Dict,
-    ) -> int:
+    ) -> Dict[str, int]:
         """
         Сохранение рекламной статистики в таблицу WBAdvertStats
         
@@ -284,9 +298,10 @@ class AdvertisingSyncService:
             stats: Словарь для статистики (обновляется внутри)
             
         Returns:
-            Количество сохраненных записей
+            Статистика записи: всего записано, создано, обновлено
         """
-        saved_count = 0
+        created_count = 0
+        updated_count = 0
         
         # Создаем словарь для быстрого поиска названий кампаний
         campaign_names = {}
@@ -305,9 +320,76 @@ class AdvertisingSyncService:
             if advert_id:
                 campaign_names[int(advert_id)] = campaign_name
         
-        # Парсим вложенную структуру: campaign -> days -> apps
-        records_to_insert = []
+        records_by_key = {}
+
+        def _to_int(value, default: int = 0) -> int:
+            try:
+                return int(value or default)
+            except (TypeError, ValueError):
+                return default
+
+        def _to_decimal(value) -> Decimal:
+            try:
+                return Decimal(str(value or 0))
+            except Exception:
+                return Decimal(0)
+
+        def _append_record(
+            *,
+            advert_id: int,
+            campaign_name: str,
+            stat_date: date,
+            nm_id,
+            views,
+            clicks,
+            ctr,
+            spend,
+        ) -> None:
+            spend_value = _to_decimal(spend)
+            if spend_value <= 0:
+                return
+
+            try:
+                normalized_nm_id = int(nm_id) if nm_id not in (None, "") else None
+            except (TypeError, ValueError):
+                normalized_nm_id = None
+
+            record = {
+                "user_id": wb_account.user_id,
+                "wb_account_id": wb_account.id,
+                "advert_id": advert_id,
+                "campaign_name": campaign_name,
+                "date": stat_date,
+                "nm_id": normalized_nm_id,
+                "views": _to_int(views),
+                "clicks": _to_int(clicks),
+                "ctr": _to_decimal(ctr) if ctr is not None else None,
+                "spend": spend_value,
+            }
+
+            key = (
+                record["user_id"],
+                record["wb_account_id"],
+                record["advert_id"],
+                record["date"],
+                record["nm_id"],
+            )
+            existing_record = records_by_key.get(key)
+            if existing_record:
+                existing_record["views"] += record["views"]
+                existing_record["clicks"] += record["clicks"]
+                existing_record["spend"] += record["spend"]
+                existing_record["campaign_name"] = record["campaign_name"]
+                if existing_record["views"] > 0:
+                    existing_record["ctr"] = (
+                        Decimal(existing_record["clicks"]) / Decimal(existing_record["views"]) * Decimal(100)
+                    )
+            else:
+                records_by_key[key] = record
+
+            stats["total_advertising"] += spend_value
         
+        # Парсим вложенную структуру: campaign -> days -> apps -> nm.
         for campaign_stat in advertising_stats:
             # Извлекаем ID кампании
             advert_id = (
@@ -358,50 +440,67 @@ class AdvertisingSyncService:
                 if apps:
                     # Есть разбивка по артикулам
                     for app in apps:
-                        nm_id = app.get("nmId") or app.get("nm_id") or app.get("nmID")
-                        
-                        # Извлекаем метрики
-                        views = int(app.get("views") or app.get("Views") or 0)
-                        clicks = int(app.get("clicks") or app.get("Clicks") or 0)
-                        ctr = app.get("ctr") or app.get("CTR")
-                        spend = Decimal(str(app.get("spend") or app.get("Spend") or app.get("sum") or app.get("Sum") or 0))
-                        
-                        if spend > 0:
-                            records_to_insert.append({
-                                "user_id": wb_account.user_id,
-                                "wb_account_id": wb_account.id,
-                                "advert_id": advert_id,
-                                "campaign_name": campaign_name,
-                                "date": stat_date,
-                                "nm_id": int(nm_id) if nm_id else None,
-                                "views": views,
-                                "clicks": clicks,
-                                "ctr": Decimal(str(ctr)) if ctr is not None else None,
-                                "spend": spend,
-                            })
-                            stats["total_advertising"] += spend
+                        nm_rows = (
+                            app.get("nm")
+                            or app.get("nms")
+                            or app.get("Nm")
+                            or app.get("Nms")
+                            or []
+                        )
+
+                        if nm_rows:
+                            for nm_row in nm_rows:
+                                _append_record(
+                                    advert_id=advert_id,
+                                    campaign_name=campaign_name,
+                                    stat_date=stat_date,
+                                    nm_id=nm_row.get("nmId") or nm_row.get("nm_id") or nm_row.get("nmID"),
+                                    views=nm_row.get("views") or nm_row.get("Views") or app.get("views") or app.get("Views"),
+                                    clicks=nm_row.get("clicks") or nm_row.get("Clicks") or app.get("clicks") or app.get("Clicks"),
+                                    ctr=nm_row.get("ctr") or nm_row.get("CTR") or app.get("ctr") or app.get("CTR"),
+                                    spend=(
+                                        nm_row.get("spend")
+                                        or nm_row.get("Spend")
+                                        or nm_row.get("sum")
+                                        or nm_row.get("Sum")
+                                    ),
+                                )
+                        else:
+                            _append_record(
+                                advert_id=advert_id,
+                                campaign_name=campaign_name,
+                                stat_date=stat_date,
+                                nm_id=app.get("nmId") or app.get("nm_id") or app.get("nmID"),
+                                views=app.get("views") or app.get("Views"),
+                                clicks=app.get("clicks") or app.get("Clicks"),
+                                ctr=app.get("ctr") or app.get("CTR"),
+                                spend=(
+                                    app.get("spend")
+                                    or app.get("Spend")
+                                    or app.get("sum")
+                                    or app.get("Sum")
+                                ),
+                            )
                 else:
                     # Нет разбивки по артикулам - общие расходы на кампанию за день
-                    views = int(day_stat.get("views") or day_stat.get("Views") or 0)
-                    clicks = int(day_stat.get("clicks") or day_stat.get("Clicks") or 0)
-                    ctr = day_stat.get("ctr") or day_stat.get("CTR")
-                    spend = Decimal(str(day_stat.get("spend") or day_stat.get("Spend") or day_stat.get("sum") or day_stat.get("Sum") or 0))
-                    
-                    if spend > 0:
-                        records_to_insert.append({
-                            "user_id": wb_account.user_id,
-                            "wb_account_id": wb_account.id,
-                            "advert_id": advert_id,
-                            "campaign_name": campaign_name,
-                            "date": stat_date,
-                            "nm_id": None,  # Общие расходы без привязки к артикулу
-                            "views": views,
-                            "clicks": clicks,
-                            "ctr": Decimal(str(ctr)) if ctr is not None else None,
-                            "spend": spend,
-                        })
-                        stats["total_advertising"] += spend
+                    _append_record(
+                        advert_id=advert_id,
+                        campaign_name=campaign_name,
+                        stat_date=stat_date,
+                        nm_id=None,
+                        views=day_stat.get("views") or day_stat.get("Views"),
+                        clicks=day_stat.get("clicks") or day_stat.get("Clicks"),
+                        ctr=day_stat.get("ctr") or day_stat.get("CTR"),
+                        spend=(
+                            day_stat.get("spend")
+                            or day_stat.get("Spend")
+                            or day_stat.get("sum")
+                            or day_stat.get("Sum")
+                        ),
+                    )
         
+        records_to_insert = list(records_by_key.values())
+
         # Сохраняем записи в БД
         if records_to_insert:
             logger.info(f"Adv Sync: Подготовлено {len(records_to_insert)} записей для сохранения")
@@ -424,13 +523,23 @@ class AdvertisingSyncService:
                     existing.clicks = record["clicks"]
                     existing.ctr = record["ctr"]
                     existing.campaign_name = record["campaign_name"]
+                    updated_count += 1
                 else:
                     # Создаем новую запись
                     new_record = WBAdvertStats(**record)
                     db.add(new_record)
-                    saved_count += 1
+                    created_count += 1
             
             db.commit()
-            logger.info(f"Adv Sync: Сохранено {saved_count} записей рекламной статистики")
+            logger.info(
+                "Adv Sync: Записано %s записей рекламной статистики (создано=%s, обновлено=%s)",
+                created_count + updated_count,
+                created_count,
+                updated_count,
+            )
         
-        return saved_count
+        return {
+            "records_saved": created_count + updated_count,
+            "records_created": created_count,
+            "records_updated": updated_count,
+        }

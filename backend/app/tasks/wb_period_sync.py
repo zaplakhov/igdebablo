@@ -184,6 +184,8 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             "campaigns_found": 0,
             "stats_records": 0,
             "records_saved": 0,
+            "records_created": 0,
+            "records_updated": 0,
             "total_advertising": Decimal(0),
         }
         try:
@@ -292,6 +294,8 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
                     "campaigns_found": int(advertising_stats.get("campaigns_found") or 0),
                     "stats_records": int(advertising_stats.get("stats_records") or 0),
                     "records_saved": int(advertising_stats.get("records_saved") or 0),
+                    "records_created": int(advertising_stats.get("records_created") or 0),
+                    "records_updated": int(advertising_stats.get("records_updated") or 0),
                     "total_advertising": str(advertising_stats.get("total_advertising") or 0),
                 },
             },
@@ -307,7 +311,9 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             sync_task.error_message = None
             sync_task.message = (
                 f"Синхронизация завершена. Загружено/обновлено строк: {count}; "
-                f"реклама: {advertising_stats.get('records_saved') or 0} записей."
+                f"реклама: {advertising_stats.get('records_saved') or 0} записей "
+                f"(создано {advertising_stats.get('records_created') or 0}, "
+                f"обновлено {advertising_stats.get('records_updated') or 0})."
             )
             sync_task.completed_at = datetime.now()
             db.commit()
