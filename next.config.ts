@@ -3,6 +3,7 @@ import type {NextConfig} from 'next';
 const nextConfig: NextConfig = {
   /* config options here */
   output: 'standalone', // Для Docker
+  outputFileTracingRoot: process.cwd(), // Не даём Next искать workspace root выше проекта
   eslint: {
     ignoreDuringBuilds: true,
   },

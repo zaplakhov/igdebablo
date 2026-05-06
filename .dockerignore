@@ -5,17 +5,21 @@
 
 # Python
 __pycache__
+**/__pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
 env/
 venv/
+**/venv/
 ENV/
 .venv
+**/.venv/
 pip-log.txt
 pip-delete-this-directory.txt
 .pytest_cache
+**/.pytest_cache/
 .coverage
 htmlcov/
 *.egg-info/
@@ -41,12 +45,18 @@ logs/
 
 # Node
 node_modules/
+**/node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .next/
+**/.next/
 out/
 build/
+
+# Backend не нужен при сборке frontend-образа из корня.
+# Backend-сервисы собираются отдельным Docker context: ./backend.
+backend/
 
 # OS
 .DS_Store
