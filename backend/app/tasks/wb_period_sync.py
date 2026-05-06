@@ -12,6 +12,7 @@ from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.models.sync_task import SyncTask
+from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.wb_service import WBService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
@@ -43,7 +44,7 @@ def get_sync_db() -> Session:
 
 
 @shared_task
-def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: date):
+def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: date, force: bool = False):
     """
     Синхронизация данных за конкретный период с идемпотентностью
 
@@ -52,8 +53,9 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
         wb_account_id: ID аккаунта WB
         date_from: Дата начала периода
         date_to: Дата окончания периода
+        force: Принудительно обновить уже завершенный период
     """
-    logger.info(f"[sync_wb_period] Начало синхронизации периода {date_from} - {date_to}")
+    logger.info(f"[sync_wb_period] Начало синхронизации периода {date_from} - {date_to}, force={force}")
 
     db = get_sync_db()
     lock = get_distributed_lock()
@@ -106,16 +108,19 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
 
         if is_duplicate:
             if existing_record.status == "completed":
-                logger.info(f"[sync_wb_period] Операция уже выполнена (идемпотентность)")
-                if sync_task:
-                    sync_task.status = "completed"
-                    sync_task.progress = 100
-                    sync_task.records_imported = existing_record.records_imported
-                    sync_task.total_records = existing_record.records_processed
-                    sync_task.message = "Операция уже выполнена ранее"
-                    sync_task.completed_at = datetime.now()
-                    db.commit()
-                return
+                if force:
+                    logger.info(f"[sync_wb_period] Операция уже выполнена, но force=True — обновляем заново")
+                else:
+                    logger.info(f"[sync_wb_period] Операция уже выполнена (идемпотентность)")
+                    if sync_task:
+                        sync_task.status = "completed"
+                        sync_task.progress = 100
+                        sync_task.records_imported = existing_record.records_imported
+                        sync_task.total_records = existing_record.records_processed
+                        sync_task.message = "Операция уже выполнена ранее"
+                        sync_task.completed_at = datetime.now()
+                        db.commit()
+                    return
             elif existing_record.status == "in_progress":
                 logger.info(f"[sync_wb_period] Операция уже выполняется другим процессом")
                 if sync_task:
@@ -129,7 +134,7 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             db, task_type, wb_account_id, date_from, date_to
         )
 
-        if not is_new and idempotency_record.status == "completed":
+        if not is_new and idempotency_record.status == "completed" and not force:
             logger.info(f"[sync_wb_period] Операция пропущена (идемпотентность)")
             if sync_task:
                 sync_task.status = "completed"
@@ -140,6 +145,12 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
                 sync_task.completed_at = datetime.now()
                 db.commit()
             return
+        if not is_new and force:
+            idempotency_record.status = "in_progress"
+            idempotency_record.started_at = datetime.now()
+            idempotency_record.completed_at = None
+            idempotency_record.error_message = None
+            db.commit()
 
         # Получаем distributed lock
         # Не допускаем параллельные sync-задачи одного аккаунта.
@@ -168,6 +179,32 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
         ))
 
         logger.info(f"[sync_wb_period] Синхронизация завершена. Загружено {count} записей")
+
+        advertising_stats = {
+            "campaigns_found": 0,
+            "stats_records": 0,
+            "records_saved": 0,
+            "total_advertising": Decimal(0),
+        }
+        try:
+            logger.info(f"[sync_wb_period] Начало синхронизации рекламы за период {date_from} - {date_to}")
+            advertising_stats = asyncio.run(
+                AdvertisingSyncService.sync_advertising_expenses(
+                    db=db,
+                    wb_account=wb_account,
+                    date_from=date_from,
+                    date_to=date_to,
+                )
+            )
+            logger.info(
+                "[sync_wb_period] Реклама синхронизирована: кампаний=%s, записей=%s, сохранено=%s, сумма=%s",
+                advertising_stats["campaigns_found"],
+                advertising_stats["stats_records"],
+                advertising_stats["records_saved"],
+                advertising_stats["total_advertising"],
+            )
+        except Exception as e:
+            logger.warning(f"[sync_wb_period] Ошибка при синхронизации рекламы (не критично): {e}", exc_info=True)
 
         # Автоматическая проверка данных после загрузки
         sales_data = db.query(SalesData).filter(
@@ -250,7 +287,13 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             db, idempotency_record.idempotency_key,
             "completed",
             {
-                "records_imported": count
+                "records_imported": count,
+                "advertising": {
+                    "campaigns_found": int(advertising_stats.get("campaigns_found") or 0),
+                    "stats_records": int(advertising_stats.get("stats_records") or 0),
+                    "records_saved": int(advertising_stats.get("records_saved") or 0),
+                    "total_advertising": str(advertising_stats.get("total_advertising") or 0),
+                },
             },
             count,
             count
@@ -262,7 +305,10 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             sync_task.records_imported = count
             sync_task.total_records = count
             sync_task.error_message = None
-            sync_task.message = f"Синхронизация завершена. Загружено/обновлено строк: {count}"
+            sync_task.message = (
+                f"Синхронизация завершена. Загружено/обновлено строк: {count}; "
+                f"реклама: {advertising_stats.get('records_saved') or 0} записей."
+            )
             sync_task.completed_at = datetime.now()
             db.commit()
 
