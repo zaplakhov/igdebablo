@@ -60,11 +60,30 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
     lock_token = None
     idempotency_record = None
     wb_account = None
+    sync_task = None
 
     try:
+        if task_id:
+            sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
+            if sync_task:
+                sync_task.status = "running"
+                sync_task.progress = 0
+                sync_task.date_from = date_from
+                sync_task.date_to = date_to
+                sync_task.error_message = None
+                sync_task.message = f"Синхронизация WB за период {date_from} - {date_to}"
+                sync_task.started_at = datetime.now()
+                db.commit()
+
         wb_account = db.query(WBAccount).filter(WBAccount.id == wb_account_id).first()
         if not wb_account:
             logger.error(f"[sync_wb_period] Аккаунт не найден: {wb_account_id}")
+            if sync_task:
+                sync_task.status = "failed"
+                sync_task.error_message = f"Аккаунт не найден: {wb_account_id}"
+                sync_task.message = "Аккаунт Wildberries не найден"
+                sync_task.completed_at = datetime.now()
+                db.commit()
             return
 
         seller_cooldown_seconds = _get_seller_cooldown_seconds(wb_account)
@@ -74,11 +93,9 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
                 wb_account_id,
                 seller_cooldown_seconds,
             )
-            if task_id:
-                sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
-                if sync_task:
-                    _mark_task_pending_with_cooldown(sync_task, seller_cooldown_seconds)
-                    db.commit()
+            if sync_task:
+                _mark_task_pending_with_cooldown(sync_task, seller_cooldown_seconds)
+                db.commit()
             return
 
         # Проверка идемпотентности
@@ -90,9 +107,21 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
         if is_duplicate:
             if existing_record.status == "completed":
                 logger.info(f"[sync_wb_period] Операция уже выполнена (идемпотентность)")
+                if sync_task:
+                    sync_task.status = "completed"
+                    sync_task.progress = 100
+                    sync_task.records_imported = existing_record.records_imported
+                    sync_task.total_records = existing_record.records_processed
+                    sync_task.message = "Операция уже выполнена ранее"
+                    sync_task.completed_at = datetime.now()
+                    db.commit()
                 return
             elif existing_record.status == "in_progress":
                 logger.info(f"[sync_wb_period] Операция уже выполняется другим процессом")
+                if sync_task:
+                    sync_task.status = "pending"
+                    sync_task.message = "Операция уже выполняется другим процессом"
+                    db.commit()
                 return
 
         # Создаем запись идемпотентности
@@ -102,6 +131,14 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
 
         if not is_new and idempotency_record.status == "completed":
             logger.info(f"[sync_wb_period] Операция пропущена (идемпотентность)")
+            if sync_task:
+                sync_task.status = "completed"
+                sync_task.progress = 100
+                sync_task.records_imported = idempotency_record.records_imported
+                sync_task.total_records = idempotency_record.records_processed
+                sync_task.message = "Операция уже выполнена ранее"
+                sync_task.completed_at = datetime.now()
+                db.commit()
             return
 
         # Получаем distributed lock
@@ -117,6 +154,10 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
                 )
                 if not lock_token:
                     logger.warning(f"[sync_wb_period] Не удалось получить блокировку")
+                    if sync_task:
+                        sync_task.status = "pending"
+                        sync_task.message = "Не удалось получить блокировку, синхронизация уже выполняется"
+                        db.commit()
                     return
                 logger.info(f"[sync_wb_period] Блокировка получена")
             except Exception as e:
@@ -215,6 +256,16 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             count
         )
 
+        if sync_task:
+            sync_task.status = "completed"
+            sync_task.progress = 100
+            sync_task.records_imported = count
+            sync_task.total_records = count
+            sync_task.error_message = None
+            sync_task.message = f"Синхронизация завершена. Загружено/обновлено строк: {count}"
+            sync_task.completed_at = datetime.now()
+            db.commit()
+
     except Exception as e:
         logger.error(f"[sync_wb_period] Ошибка при синхронизации: {e}", exc_info=True)
         db.rollback()
@@ -225,10 +276,16 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
         else:
             retry_in_seconds = DEFAULT_COOLDOWN_SECONDS
 
-        if task_id and ("429" in error_text or "Too Many Requests" in error_text):
+        if task_id:
             sync_task = db.query(SyncTask).filter(SyncTask.id == task_id).first()
             if sync_task:
-                _mark_task_pending_with_cooldown(sync_task, retry_in_seconds)
+                if "429" in error_text or "Too Many Requests" in error_text:
+                    _mark_task_pending_with_cooldown(sync_task, retry_in_seconds)
+                else:
+                    sync_task.status = "failed"
+                    sync_task.error_message = error_text
+                    sync_task.message = "Ошибка при синхронизации периода WB"
+                    sync_task.completed_at = datetime.now()
                 db.commit()
 
         # Обновляем запись идемпотентности при ошибке
