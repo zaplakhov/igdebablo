@@ -207,6 +207,7 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             )
         except Exception as e:
             logger.warning(f"[sync_wb_period] Ошибка при синхронизации рекламы (не критично): {e}", exc_info=True)
+            db.rollback()
 
         # Автоматическая проверка данных после загрузки
         sales_data = db.query(SalesData).filter(

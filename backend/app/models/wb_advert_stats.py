@@ -25,7 +25,7 @@ class WBAdvertStats(Base):
     # Статистика
     views = Column(Integer, default=0)  # Просмотры
     clicks = Column(Integer, default=0)  # Клики
-    ctr = Column(Numeric(5, 2), nullable=True)  # CTR (Click-Through Rate)
+    ctr = Column(Numeric(10, 4), nullable=True)  # CTR (Click-Through Rate)
     spend = Column(Numeric(10, 2), nullable=False, default=0)  # Расход в рублях
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -45,4 +45,3 @@ class WBAdvertStats(Base):
     # Связи
     user = relationship("User", back_populates="wb_advert_stats")
     wb_account = relationship("WBAccount", back_populates="wb_advert_stats")
-

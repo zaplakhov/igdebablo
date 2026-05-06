@@ -19,6 +19,8 @@ class AdvertisingSyncService:
     """Сервис для синхронизации рекламных расходов"""
 
     ADV_MAX_RANGE_DAYS = 30
+    CTR_QUANT = Decimal("0.0001")
+    CTR_ABS_LIMIT = Decimal("1000000")
 
     @staticmethod
     async def sync_advertising_expenses(
@@ -334,6 +336,17 @@ class AdvertisingSyncService:
             except Exception:
                 return Decimal(0)
 
+        def _to_ctr(value) -> Decimal | None:
+            if value in (None, ""):
+                return None
+
+            ctr_value = _to_decimal(value)
+            if abs(ctr_value) >= AdvertisingSyncService.CTR_ABS_LIMIT:
+                logger.warning("Adv Sync: CTR слишком большой для сохранения, значение пропущено: %s", value)
+                return None
+
+            return ctr_value.quantize(AdvertisingSyncService.CTR_QUANT)
+
         def _append_record(
             *,
             advert_id: int,
@@ -363,7 +376,7 @@ class AdvertisingSyncService:
                 "nm_id": normalized_nm_id,
                 "views": _to_int(views),
                 "clicks": _to_int(clicks),
-                "ctr": _to_decimal(ctr) if ctr is not None else None,
+                "ctr": _to_ctr(ctr),
                 "spend": spend_value,
             }
 
@@ -383,7 +396,7 @@ class AdvertisingSyncService:
                 if existing_record["views"] > 0:
                     existing_record["ctr"] = (
                         Decimal(existing_record["clicks"]) / Decimal(existing_record["views"]) * Decimal(100)
-                    )
+                    ).quantize(AdvertisingSyncService.CTR_QUANT)
             else:
                 records_by_key[key] = record
 
