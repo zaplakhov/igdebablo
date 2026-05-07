@@ -8,7 +8,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from app.schemas.wb import WBClassificationAuditResponse
+from app.schemas.wb import DashboardSegmentationMetadata, WBClassificationAuditResponse
 
 
 MetricStatus = Literal["ok", "warn", "critical"]
@@ -89,6 +89,7 @@ class DashboardKpiSummaryResponse(BaseModel):
     what_changed: DashboardWhatChanged
     priority_actions: List[DashboardPriorityAction] = Field(default_factory=list)
     cards: List[DashboardKpiCard] = Field(default_factory=list)
+    segmentation: DashboardSegmentationMetadata
     classification_audit: WBClassificationAuditResponse
     ssot_version: str = "kpi-v2-slice-1"
 

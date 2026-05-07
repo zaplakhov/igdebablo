@@ -4,7 +4,6 @@
 
 import type {
   AuthLogoutResponse,
-  DashboardKPIs,
   DashboardExpenseStructureV2,
   DashboardAdsMiniPnlV2,
   DashboardKpiSummaryV2,
@@ -20,7 +19,6 @@ import type {
   NotificationSettingsUpdate,
   NotificationTestResponse,
   NotificationUnreadSummaryResponse,
-  SalesData,
   SyncTask,
   UserGroup,
   User,
@@ -30,7 +28,6 @@ import type {
 } from '@/types/api-contract';
 export type {
   AuthLogoutResponse,
-  DashboardKPIs,
   DashboardExpenseStructureV2,
   DashboardAdsMiniPnlV2,
   DashboardKpiSummaryV2,
@@ -46,7 +43,6 @@ export type {
   NotificationSettingsUpdate,
   NotificationTestResponse,
   NotificationUnreadSummaryResponse,
-  SalesData,
   SyncTask,
   UserGroup,
   User,
@@ -278,33 +274,6 @@ export const api = {
       });
     },
 
-    async getSales(params: {
-      date_from?: string;
-      date_to?: string;
-      category?: string;
-      sku?: string;
-      wb_account_id?: number;
-      dateFrom?: string;
-      dateTo?: string;
-      accountId?: number;
-      deliveryType?: string;
-    }): Promise<SalesData[]> {
-      const queryParams = new URLSearchParams();
-      // Поддержка обоих форматов параметров (snake_case и camelCase)
-      const dateFrom = params.date_from || params.dateFrom;
-      const dateTo = params.date_to || params.dateTo;
-      const accountId = params.wb_account_id || params.accountId;
-
-      if (dateFrom) queryParams.append('date_from', dateFrom);
-      if (dateTo) queryParams.append('date_to', dateTo);
-      if (params.category) queryParams.append('category', params.category);
-      if (params.sku) queryParams.append('sku', params.sku);
-      if (accountId) queryParams.append('wb_account_id', accountId.toString());
-      if (params.deliveryType) queryParams.append('delivery_type', params.deliveryType);
-
-      return request<SalesData[]>(`/api/wb/sales?${queryParams.toString()}`);
-    },
-
     async getClassificationAudit(params: {
       date_from?: string;
       date_to?: string;
@@ -323,21 +292,6 @@ export const api = {
       if (accountId) queryParams.append('wb_account_id', accountId.toString());
 
       return request<WBClassificationAuditResponse>(`/api/v1/wb/classification-audit?${queryParams.toString()}`);
-    },
-
-    async getDashboardKPIs(
-      dateFrom: string,
-      dateTo: string,
-      accountId?: number,
-      deliveryType?: string
-    ): Promise<DashboardKPIs> {
-      const queryParams = new URLSearchParams();
-      queryParams.append('date_from', dateFrom);
-      queryParams.append('date_to', dateTo);
-      if (accountId) queryParams.append('wb_account_id', accountId.toString());
-      if (deliveryType) queryParams.append('delivery_type', deliveryType);
-
-      return request<DashboardKPIs>(`/api/wb/dashboard?${queryParams.toString()}`);
     },
 
     async getSyncTasks(): Promise<SyncTask[]> {

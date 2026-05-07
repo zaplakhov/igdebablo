@@ -189,6 +189,7 @@ export interface DashboardKpiSummaryV2 {
   what_changed: DashboardWhatChanged;
   priority_actions: DashboardPriorityAction[];
   cards: DashboardKpiV2Card[];
+  segmentation: DashboardSegmentationMetadata;
   classification_audit: WBClassificationAuditResponse;
   ssot_version: string;
 }

@@ -49,7 +49,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { api, DashboardKPIs, WBAccount } from "@/lib/api"
+import { api, WBAccount } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { useDashboardV2 } from "@/hooks/use-dashboard-v2"
@@ -59,6 +59,7 @@ import type {
   DashboardKpiV2Card,
   DashboardPriorityAction,
   DashboardSalesDynamicsV2,
+  DashboardSegmentationMetadata,
   DashboardTopLeaksItem,
   DashboardWaterfallFactor,
 } from "@/types/api-contract"
@@ -364,13 +365,11 @@ function KpiCard({ item }: { item: DashboardKpiV2Card }) {
 }
 
 function HeroCard({
-  kpis,
   summary,
 }: {
-  kpis: DashboardKPIs | null
   summary: ReturnType<typeof useDashboardV2>["summary"]
 }) {
-  const grossProfit = summary ? parseAmount(summary.hero_summary.gross_profit) : Number(kpis?.gross_profit ?? 0)
+  const grossProfit = parseAmount(summary?.hero_summary.gross_profit)
   const delta = summary?.hero_summary.delta_abs
   const deltaAmount = parseAmount(delta)
 
@@ -1039,7 +1038,7 @@ export default function DashboardPage() {
   const [selectedSegment, setSelectedSegment] = React.useState("all")
   const [aggregation, setAggregation] = React.useState<Aggregation>("day")
   const [accounts, setAccounts] = React.useState<WBAccount[]>([])
-  const [kpis, setKpis] = React.useState<DashboardKPIs | null>(null)
+  const [dashboardSegmentation, setDashboardSegmentation] = React.useState<DashboardSegmentationMetadata | null>(null)
   const [salesDynamics, setSalesDynamics] = React.useState<DashboardSalesDynamicsV2 | null>(null)
   const [isLoading, setIsLoading] = React.useState(false)
   const [refreshKey, setRefreshKey] = React.useState(0)
@@ -1053,7 +1052,7 @@ export default function DashboardPage() {
     }
   }, [aggregation, rangeDays])
 
-  const canApplySegmentFilter = Boolean(kpis?.segmentation?.supports_global_segment_filter)
+  const canApplySegmentFilter = Boolean(dashboardSegmentation?.supports_global_segment_filter)
   const activeSegment = canApplySegmentFilter ? selectedSegment : "all"
   const dashboardV2 = useDashboardV2({
     date,
@@ -1062,6 +1061,18 @@ export default function DashboardPage() {
     canApplySegmentFilter,
     refreshKey,
   })
+
+  React.useEffect(() => {
+    if (dashboardV2.summary?.segmentation) {
+      setDashboardSegmentation(dashboardV2.summary.segmentation)
+    }
+  }, [dashboardV2.summary?.segmentation])
+
+  React.useEffect(() => {
+    if (!canApplySegmentFilter && selectedSegment !== "all") {
+      setSelectedSegment("all")
+    }
+  }, [canApplySegmentFilter, selectedSegment])
 
   React.useEffect(() => {
     api.wb.getAccounts().then(setAccounts).catch(() => setAccounts([]))
@@ -1078,16 +1089,12 @@ export default function DashboardPage() {
       const deliveryType = activeSegment !== "all" ? activeSegment : undefined
 
       try {
-        const [kpiResult, salesDynamicsResult] = await Promise.all([
-          api.wb.getDashboardKPIs(dateFrom, dateTo, accountId, deliveryType),
-          api.dashboard.getSalesDynamics({
-            period: { from: dateFrom, to: dateTo },
-            account_id: accountId,
-            delivery_type: deliveryType,
-            bucket: effectiveAggregation,
-          }),
-        ])
-        setKpis(kpiResult)
+        const salesDynamicsResult = await api.dashboard.getSalesDynamics({
+          period: { from: dateFrom, to: dateTo },
+          account_id: accountId,
+          delivery_type: deliveryType,
+          bucket: effectiveAggregation,
+        })
         setSalesDynamics(salesDynamicsResult)
       } catch (error: any) {
         toast({
@@ -1144,7 +1151,7 @@ export default function DashboardPage() {
     setIsCalendarOpen(false)
   }, [])
 
-  const segmentOptions = kpis?.segmentation?.available_segments ?? []
+  const segmentOptions = dashboardSegmentation?.available_segments ?? []
   const isBusy = isLoading || dashboardV2.isLoading
 
   return (
@@ -1250,7 +1257,7 @@ export default function DashboardPage() {
       ) : null}
 
       <section className="grid gap-4 xl:grid-cols-[1.4fr_0.9fr]">
-        <HeroCard kpis={kpis} summary={dashboardV2.summary} />
+        <HeroCard summary={dashboardV2.summary} />
         <PriorityActions actions={dashboardV2.summary?.priority_actions ?? []} />
       </section>
 

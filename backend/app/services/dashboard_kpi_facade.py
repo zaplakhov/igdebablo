@@ -27,6 +27,7 @@ from app.services.dashboard_formulas_service import DashboardFormulasService
 from app.services.dashboard_thresholds_service import DashboardThresholdsService
 from app.services.wb_classification_audit_service import WBClassificationAuditService
 from app.services.wb_finance_ledger import FINANCE_SOURCE_API
+from app.services.wb_query_service import WBQueryService
 
 
 @dataclass
@@ -95,6 +96,14 @@ class DashboardKpiFacade:
         hero_summary = cls._build_hero_summary(current=current, previous=previous, cards=cards)
         what_changed = cls._build_what_changed(cards)
         priority_actions = cls._build_priority_actions(cards)
+        segmentation = WBQueryService.get_dashboard_segmentation_metadata(
+            db=db,
+            user_id=user_id,
+            date_from=period_from,
+            date_to=period_to,
+            wb_account_id=wb_account_id,
+            requested_segment=delivery_type,
+        )
         classification_audit = WBClassificationAuditService.build_audit(
             db,
             user_id=user_id,
@@ -110,6 +119,7 @@ class DashboardKpiFacade:
             what_changed=what_changed,
             priority_actions=priority_actions,
             cards=cards,
+            segmentation=segmentation,
             classification_audit=classification_audit,
         )
 

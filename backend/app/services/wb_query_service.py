@@ -2,7 +2,6 @@
 Сервис для запросов данных о продажах Wildberries
 """
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 from datetime import date
 from typing import List, Optional, Dict, Any
 
@@ -120,40 +119,13 @@ class WBQueryService:
         if delivery_type:
             query = query.filter(SalesData.delivery_type == delivery_type)
 
-        # Логирование для диагностики
-        import sys
-        sys.stderr.write(f"[GET_SALES_DEBUG] Fetching sales for user_id={user_id}, from={date_from}, to={date_to}\n")
-
         result = query.order_by(SalesData.sale_dt.desc()).all()
-        sys.stderr.write(f"[GET_SALES_DEBUG] Found {len(result)} records\n")
-
-        if len(result) > 0:
-            sys.stderr.write(f"[GET_SALES_DEBUG] First record: {result[0].sku} - {result[0].price}\n")
-        sys.stderr.flush()
-
-        # Проверяем, есть ли данные в БД для этого пользователя и аккаунта
-        total_count = db.query(SalesData).filter(SalesData.user_id == user_id).count()
-        if wb_account_id:
-            account_count = db.query(SalesData).filter(
-                SalesData.user_id == user_id,
-                SalesData.wb_account_id == wb_account_id
-            ).count()
-        else:
-            account_count = total_count
-
-        # Проверяем диапазон дат в БД
-        if total_count > 0:
-            min_date = db.query(func.min(SalesData.sale_dt)).filter(
-                SalesData.user_id == user_id
-            ).scalar()
-            max_date = db.query(func.max(SalesData.sale_dt)).filter(
-                SalesData.user_id == user_id
-            ).scalar()
-            logger.info(f"WB get_sales_data: Запрос для периода {date_from} - {date_to}, "
-                       f"найдено {len(result)} записей. "
-                       f"Всего в БД: {total_count} записей (для аккаунта: {account_count}), "
-                       f"диапазон дат в БД: {min_date} - {max_date}")
-        else:
-            logger.warning(f"WB get_sales_data: В БД нет данных для пользователя {user_id}")
+        logger.debug(
+            "WB get_sales_data: найдено %s записей для user_id=%s, период %s - %s",
+            len(result),
+            user_id,
+            date_from,
+            date_to,
+        )
 
         return result

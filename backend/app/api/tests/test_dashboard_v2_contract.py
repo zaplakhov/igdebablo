@@ -175,6 +175,7 @@ def test_dashboard_kpi_summary_returns_expected_contract(client, db_session) -> 
         "what_changed",
         "priority_actions",
         "cards",
+        "segmentation",
         "classification_audit",
         "ssot_version",
     }

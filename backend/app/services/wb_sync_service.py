@@ -52,13 +52,19 @@ class WBSyncService:
         # Расшифровываем API ключ перед использованием
         decrypted_api_key = decrypt_token(wb_account.api_key)
 
-        print(f"[WB SYNC DEBUG] Starting sync for account {wb_account_id}, user {wb_account.user_id}, period {date_from} - {date_to}")
+        logger.debug(
+            "WB Sync: старт синхронизации account_id=%s, user_id=%s, период %s - %s",
+            wb_account_id,
+            wb_account.user_id,
+            date_from,
+            date_to,
+        )
         async with WildberriesClient(decrypted_api_key) as client:
             sales = await client.get_finance_sales_report(
                 date_from.isoformat(), date_to.isoformat()
             )
 
-        print(f"[WB SYNC DEBUG] Received {len(sales)} sales from API")
+        logger.debug("WB Sync: API вернуло %s строк продаж", len(sales))
         logger.info(f"WB Sync: Получено {len(sales)} продаж от API для периода {date_from} - {date_to}")
 
         # Проверяем наличие возвратов в данных от API
@@ -134,7 +140,7 @@ class WBSyncService:
             SalesData.sale_dt >= date_from,
             SalesData.sale_dt <= date_to,
         ).count()
-        print(f"[WB SYNC DEBUG] Existing records in DB: {existing_count}")
+        logger.debug("WB Sync: в БД уже есть %s записей для периода", existing_count)
         logger.info(f"WB Sync: В БД уже есть {existing_count} записей для периода {date_from} - {date_to}")
 
         # Получаем существующие srid для быстрой проверки (оптимизация)
@@ -301,7 +307,6 @@ class WBSyncService:
                    f"Возвратов в API: {len(returns_in_api)}, возвратов сохранено: {returns_saved}. "
                    f"Суммарные расходы: commission={total_commission:.2f}, logistics={total_logistics:.2f}")
 
-        print(f"[WB SYNC DEBUG] FINISHED: processed={len(sales)}, saved={count}, updated={updated_existing}, skipped={skipped_existing}, invalid={skipped_invalid}")
         return count + updated_existing
 
     @staticmethod
