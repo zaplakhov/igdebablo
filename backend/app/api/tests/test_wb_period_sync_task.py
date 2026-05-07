@@ -103,7 +103,7 @@ def test_period_sync_rolls_back_after_noncritical_advertising_db_failure(tmp_pat
         db.add(WBAdvertStats(**duplicate))
         db.commit()
 
-    monkeypatch.setattr(wb_period_sync.WBService, "sync_sales_data", fake_sync_sales_data)
+    monkeypatch.setattr(wb_period_sync.WBSyncService, "sync_sales_data", fake_sync_sales_data)
     monkeypatch.setattr(
         wb_period_sync.AdvertisingSyncService,
         "sync_advertising_expenses",

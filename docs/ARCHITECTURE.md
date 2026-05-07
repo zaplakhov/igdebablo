@@ -28,10 +28,16 @@ graph TB
     
     subgraph "Business Logic"
         Services[Services Layer]
-        WBService[WB Service]
+        WBAccountsService[WB Accounts Service]
+        WBSyncService[WB Sync Service]
+        WBQueryService[WB Query Service]
+        WBKPIsService[WB KPIs Service]
         AuthService[Auth Service]
         SyncService[Sync Service]
-        Services --> WBService
+        Services --> WBAccountsService
+        Services --> WBSyncService
+        Services --> WBQueryService
+        Services --> WBKPIsService
         Services --> AuthService
         Services --> SyncService
     end
@@ -253,4 +259,3 @@ sequenceDiagram
 - Вертикальное масштабирование: увеличение пула соединений БД
 - Кэширование: Redis для снижения нагрузки на БД
 - Асинхронность: Celery для фоновых задач
-

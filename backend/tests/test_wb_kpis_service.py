@@ -1,10 +1,8 @@
-"""
-Тесты для WBService
-"""
+"""Тесты для WBKPIsService."""
 import pytest
 from datetime import date, timedelta
 from decimal import Decimal
-from app.services.wb_service import WBService
+from app.services.wb_kpis_service import WBKPIsService
 from app.models.wb_account import WBAccount
 from app.models.user import User
 from app.utils.auth import get_password_hash
@@ -45,7 +43,7 @@ def test_get_dashboard_kpis_empty(db_session, test_user):
     date_from = date.today() - timedelta(days=30)
     date_to = date.today()
     
-    kpis = WBService.get_dashboard_kpis(
+    kpis = WBKPIsService.get_dashboard_kpis(
         db_session,
         test_user.id,
         date_from,
@@ -64,7 +62,7 @@ def test_get_dashboard_kpis_caching(db_session, test_user):
     date_to = date.today()
     
     # Первый запрос
-    kpis1 = WBService.get_dashboard_kpis(
+    kpis1 = WBKPIsService.get_dashboard_kpis(
         db_session,
         test_user.id,
         date_from,
@@ -72,7 +70,7 @@ def test_get_dashboard_kpis_caching(db_session, test_user):
     )
     
     # Второй запрос (должен быть из кэша)
-    kpis2 = WBService.get_dashboard_kpis(
+    kpis2 = WBKPIsService.get_dashboard_kpis(
         db_session,
         test_user.id,
         date_from,
@@ -80,4 +78,3 @@ def test_get_dashboard_kpis_caching(db_session, test_user):
     )
     
     assert kpis1 == kpis2
-

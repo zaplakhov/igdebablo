@@ -10,7 +10,8 @@ from app.database import get_db
 from app.models.user import User
 from app.api.dependencies import get_current_active_user
 from app.schemas.wb import SalesDataResponse, DashboardKPIs
-from app.services.wb_service import WBService
+from app.services.wb_kpis_service import WBKPIsService
+from app.services.wb_query_service import WBQueryService
 
 router = APIRouter()
 
@@ -27,7 +28,7 @@ async def get_sales(
     db: Session = Depends(get_db),
 ):
     """Получение данных о продажах с фильтрами"""
-    sales = WBService.get_sales_data(
+    sales = WBQueryService.get_sales_data(
         db, current_user.id, date_from, date_to, category, sku, wb_account_id, delivery_type
     )
     return sales
@@ -43,7 +44,7 @@ async def get_dashboard_kpis(
     db: Session = Depends(get_db),
 ):
     """Получение KPI для дашборда"""
-    kpis = WBService.get_dashboard_kpis(
+    kpis = WBKPIsService.get_dashboard_kpis(
         db, current_user.id, date_from, date_to, wb_account_id, delivery_type
     )
     return kpis

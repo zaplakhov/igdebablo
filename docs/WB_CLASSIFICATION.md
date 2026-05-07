@@ -154,12 +154,11 @@ ORDER BY cnt DESC;
 
 ## Источники данных
 
-- **WB API v5:** `/api/v5/supplier/reportDetailByPeriod`
-  - Поле `doc_type_name` → `document_type`
-  - Поле `supplier_oper_name` → `payment_reason`
-  - Поле `odid`/`rrd_id` → `srid`
-
-- **WB API v1:** `/api/v1/supplier/reportDetailByPeriod` (fallback)
+- **WB Finance API:** `POST /api/finance/v1/sales-reports/detailed`
+  - Поле `docTypeName` → `document_type`
+  - Поле `sellerOperName` → `payment_reason`
+  - Поле `rrdId` → `wb_rrd_id`
+  - Денежные поля (`retailAmount`, `forPay`, `deliveryService`, `paidStorage`, `deduction`, `penalty`, `additionalPayment`) используются для PnL и аудита сверки.
 
 ## Примечания
 

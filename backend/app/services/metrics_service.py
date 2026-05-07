@@ -309,7 +309,7 @@ class MetricsService:
             # В структуре расходов это обычно идет как отрицательная комиссия или отдельный пункт
             if include_commission and hasattr(sale, 'cashback_commission_change') and sale.cashback_commission_change:
                 # Добавляем к комиссии со знаком минус или как отдельный пункт
-                # Согласно WBService это часть расходов, но она может быть отрицательной
+                # Это часть расходов WB, но она может быть отрицательной
                 expenses["commission"] += Decimal(str(sale.cashback_commission_change))
         
         # Общая сумма расходов

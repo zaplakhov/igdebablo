@@ -57,8 +57,8 @@ python scripts/migrate_tokens_encryption.py
 - **Алгоритм**: Fernet (симметричное шифрование)
 - **Библиотека**: `cryptography` (уже в requirements.txt)
 - **Формат ключа**: Base64, 32 байта
-- **Автоматическое шифрование**: В `WBService.create_account()`
-- **Автоматическая расшифровка**: В `WBService.sync_sales_data()` и `SyncService.sync_sales_data()`
+- **Автоматическое шифрование**: В `WBAccountsService.create_account_v2()`
+- **Автоматическая расшифровка**: В `WBSyncService.sync_sales_data()` и `SyncService.sync_sales_data()`
 
 ## Проверка работы
 
@@ -79,7 +79,6 @@ python scripts/migrate_tokens_encryption.py
 - Ограничение доступа к БД
 - Регулярные бэкапы БД
 - Мониторинг доступа к БД
-
 
 
 

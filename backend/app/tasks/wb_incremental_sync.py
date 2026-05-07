@@ -13,7 +13,7 @@ from app.models.wb_account import WBAccount
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.models.sync_task import SyncTask
-from app.services.wb_service import WBService
+from app.services.wb_sync_service import WBSyncService
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
@@ -298,13 +298,13 @@ def sync_wb_incremental(task_id: int, wb_account_id: int, date_from: date = None
         logger.info(f"[sync_wb_incremental] Количество записей до обновления: {count_before}")
 
         # Синхронизируем данные
-        count_new = asyncio.run(WBService.sync_sales_data(
+        count_new = asyncio.run(WBSyncService.sync_sales_data(
             db, wb_account_id, date_from, date_to
         ))
 
         # Синхронизируем заказы за тот же период.
         # Нужно для корректного KPI "Заказано" на дашборде.
-        orders_new = asyncio.run(WBService.sync_orders_data(
+        orders_new = asyncio.run(WBSyncService.sync_orders_data(
             db, wb_account_id, date_from, date_to
         ))
 
@@ -568,7 +568,7 @@ def sync_wb_check_corrections(wb_account_id: int, days_back: int = 7):
         logger.info(f"[sync_wb_check_corrections] Количество записей до проверки: {count_before}")
 
         # Синхронизируем данные
-        count_new = asyncio.run(WBService.sync_sales_data(
+        count_new = asyncio.run(WBSyncService.sync_sales_data(
             db, wb_account_id, date_from, date_to
         ))
 

@@ -274,31 +274,32 @@ Authorization: Bearer <token>
 
 ---
 
-#### Синхронизация данных из Wildberries
+#### Инкрементальная синхронизация данных из Wildberries
 
-**POST** `/api/wb/sync`
+**POST** `/api/wb/sync/incremental`
 
-Синхронизация данных о продажах из Wildberries API.
+Запуск фоновой инкрементальной синхронизации через Celery. Полная синхронизация истории запускается автоматически при подключении аккаунта через `POST /api/wb/accounts`.
 
 **Headers:**
 ```
 Authorization: Bearer <token>
 ```
 
-**Request Body:**
-```json
-{
-  "date_from": "2024-01-01",
-  "date_to": "2024-01-31",
-  "account_id": 1
-}
-```
+**Query parameters:**
+- `wb_account_id` — опциональный ID аккаунта WB. Если не указан, синхронизируются все аккаунты пользователя.
+- `date_from` — опциональная дата начала. Если не указана, backend выбирает дату автоматически.
 
 **Response:** `200 OK`
 ```json
 {
-  "message": "Синхронизировано записей: 150",
-  "count": 150
+  "message": "Запущена инкрементная синхронизация для 1 аккаунтов",
+  "tasks": [
+    {
+      "wb_account_id": 1,
+      "task_id": 42
+    }
+  ],
+  "date_from": "2024-01-01"
 }
 ```
 
@@ -660,4 +661,3 @@ Authorization: Bearer <token>
 Интерактивная документация API доступна по адресу:
 - **Swagger UI:** http://localhost:8000/docs
 - **ReDoc:** http://localhost:8000/redoc
-

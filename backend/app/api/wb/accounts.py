@@ -14,7 +14,7 @@ from app.schemas.wb import (
     WBAccountResponse,
     WBAccountCreateResponse,
 )
-from app.services.wb_service import WBService
+from app.services.wb_accounts_service import WBAccountsService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ async def create_wb_account_with_sync(
     from app.tasks.wb_history_sync import sync_wb_full_history
     from app.repositories.wb_repository import WBRepository
 
-    wb_account = await WBService.create_account(
+    wb_account = await WBAccountsService.create_account_v2(
         db, current_user.id, account_data.api_key, account_data.seller_id
     )
 
@@ -71,5 +71,5 @@ async def delete_wb_account(
     db: Session = Depends(get_db),
 ):
     """Отключение аккаунта WB"""
-    WBService.delete_account(db, current_user.id, account_id)
+    WBAccountsService.delete_account(db, current_user.id, account_id)
     return None

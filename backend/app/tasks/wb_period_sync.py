@@ -13,7 +13,7 @@ from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
 from app.models.sync_task import SyncTask
 from app.services.advertising_sync_service import AdvertisingSyncService
-from app.services.wb_service import WBService
+from app.services.wb_sync_service import WBSyncService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
 from app.tasks.wb_incremental_sync import (
@@ -174,7 +174,7 @@ def sync_wb_period(task_id: int, wb_account_id: int, date_from: date, date_to: d
             except Exception as e:
                 logger.warning(f"[sync_wb_period] Ошибка при получении блокировки: {e}")
         # Синхронизируем данные
-        count = asyncio.run(WBService.sync_sales_data(
+        count = asyncio.run(WBSyncService.sync_sales_data(
             db, wb_account_id, date_from, date_to
         ))
 

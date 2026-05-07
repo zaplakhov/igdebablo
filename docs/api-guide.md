@@ -96,26 +96,26 @@ DELETE /api/wb/accounts/{account_id}
 Authorization: Bearer <token>
 ```
 
-### Синхронизация данных
+### Инкрементальная синхронизация данных
 
 ```http
-POST /api/wb/sync
+POST /api/wb/sync/incremental?wb_account_id=1&date_from=2024-01-01
 Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "account_id": 1,  // опционально
-  "date_from": "2024-01-01",  // опционально
-  "date_to": "2024-01-31"  // опционально
-}
 ```
+
+`wb_account_id` и `date_from` опциональны. Если `date_from` не задан, backend сам выберет дату от последней сохраненной строки или последние 7 дней. При подключении нового аккаунта через `POST /api/wb/accounts` полная синхронизация запускается автоматически.
 
 **Ответ:**
 ```json
 {
-  "message": "Синхронизация завершена",
-  "synced_count": 150,
-  "account_id": 1
+  "message": "Запущена инкрементная синхронизация для 1 аккаунтов",
+  "tasks": [
+    {
+      "wb_account_id": 1,
+      "task_id": 42
+    }
+  ],
+  "date_from": "2024-01-01"
 }
 ```
 
@@ -218,11 +218,11 @@ response = httpx.post(
     json={"api_key": "your-wb-token"}
 )
 
-# Синхронизация данных
+# Инкрементальная синхронизация данных
 response = httpx.post(
-    f"{BASE_URL}/api/wb/sync",
+    f"{BASE_URL}/api/wb/sync/incremental",
     headers=headers,
-    json={"date_from": "2024-01-01", "date_to": "2024-01-31"}
+    params={"date_from": "2024-01-01"}
 )
 
 # Получение данных
@@ -498,4 +498,3 @@ Authorization: Bearer <token>
 Интерактивная документация доступна по адресу:
 - Swagger UI: http://localhost:8000/docs
 - ReDoc: http://localhost:8000/redoc
-

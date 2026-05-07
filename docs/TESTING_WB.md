@@ -141,28 +141,16 @@ python test_wb_connection.py
 
 ### Через Swagger UI
 
-1. Endpoint: `POST /api/wb/sync`
-2. Request body:
-   ```json
-   {
-     "date_from": "2024-01-01",
-     "date_to": "2024-12-31",
-     "account_id": 1
-   }
-   ```
+1. Endpoint: `POST /api/wb/sync/incremental`
+2. Query parameters: `wb_account_id` и `date_from` при необходимости
 3. Нажмите **"Execute"**
 
 ### Через cURL
 
 ```bash
-curl -X POST http://localhost:8000/api/wb/sync \
+curl -X POST "http://localhost:8000/api/wb/sync/incremental?wb_account_id=1&date_from=2024-01-01" \
   -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "date_from": "2024-01-01",
-    "date_to": "2024-12-31",
-    "account_id": 1
-  }'
+  -H "Content-Type: application/json"
 ```
 
 ## Загрузка себестоимости
@@ -233,13 +221,9 @@ curl -X GET http://localhost:8000/api/wb/accounts \
 
 ```bash
 # Синхронизация за последние 7 дней
-curl -X POST http://localhost:8000/api/wb/sync \
+curl -X POST "http://localhost:8000/api/wb/sync/incremental" \
   -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "date_from": "2024-12-16",
-    "date_to": "2024-12-23"
-  }'
+  -H "Content-Type: application/json"
 ```
 
 ### Тест 3: Проверка данных
@@ -295,4 +279,3 @@ curl -X GET "http://localhost:8000/api/wb/sales?date_from=2024-12-16&date_to=202
 2. Изучите unit economics: `GET /api/wb/unit-economics`
 3. Настройте уведомления: `PATCH /api/notifications/settings`
 4. Интегрируйте с фронтендом
-

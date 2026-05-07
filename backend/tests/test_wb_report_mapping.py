@@ -112,7 +112,7 @@ def test_dashboard_ordered_uses_wb_finished_price_and_return_quantity() -> None:
 
 
 @pytest.mark.asyncio
-async def test_deprecated_report_wrapper_uses_finance_api_and_keeps_unit_price(monkeypatch) -> None:
+async def test_wb_client_sales_uses_finance_api_and_keeps_unit_price(monkeypatch) -> None:
     client = WildberriesClient("test-token")
 
     async def fake_finance_report(date_from: str, date_to: str, **kwargs):
@@ -138,7 +138,7 @@ async def test_deprecated_report_wrapper_uses_finance_api_and_keeps_unit_price(m
     monkeypatch.setattr(client, "get_finance_sales_report", fake_finance_report)
 
     try:
-        rows = await client.get_sales_from_report("2026-04-01", "2026-04-30")
+        rows = await client.get_sales("2026-04-01", "2026-04-30")
     finally:
         await client.session.aclose()
         await client.adv_session.aclose()

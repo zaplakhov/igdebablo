@@ -278,17 +278,6 @@ export const api = {
       });
     },
 
-    async sync(dateFrom: string, dateTo: string, accountId?: number): Promise<{ message: string; count: number }> {
-      return request<{ message: string; count: number }>('/api/wb/sync', {
-        method: 'POST',
-        body: JSON.stringify({
-          date_from: dateFrom,
-          date_to: dateTo,
-          account_id: accountId,
-        }),
-      });
-    },
-
     async getSales(params: {
       date_from?: string;
       date_to?: string;

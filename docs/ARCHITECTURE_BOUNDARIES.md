@@ -87,11 +87,11 @@
 
 ✅ **Repository Seam введен:**
 - Создан `backend/app/repositories/wb_repository.py`
-- `WBRepository` используется в `WBService`
+- `WBRepository` используется в специализированных WB service-слоях, например `WBAccountsService`
 - Прямые ORM запросы заменены на вызовы репозитория
 
 ✅ **Boundary Compliance:**
-- `delete_wb_account` endpoint → использует `WBService.delete_account`
+- `delete_wb_account` endpoint → использует `WBAccountsService.delete_account`
 - API слой не содержит прямых ORM операций
 
 🔄 **Следующие шаги:**

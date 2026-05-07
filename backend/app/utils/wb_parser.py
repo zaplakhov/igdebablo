@@ -161,8 +161,7 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
         ""
     )
     
-    # Если финансовых данных нет, пытаемся рассчитать из доступных полей
-    # В /api/v1/supplier/sales есть поля: forPay, paymentSaleAmount, finishedPrice, priceWithDisc
+    # Если финансовых данных нет, пытаемся рассчитать из доступных полей отчета.
     if commission == 0 and logistics == 0:
         price_with_disc = Decimal(str(sale.get("priceWithDisc", 0) or sale.get("finishedPrice", 0) or 0))
         for_pay = Decimal(str(sale.get("forPay", 0) or sale.get("paymentSaleAmount", 0) or 0))
@@ -172,15 +171,13 @@ def normalize_sales_data(sale: Dict, cost_price: Optional[Decimal] = None) -> Di
             calculated_commission = price_with_disc - for_pay
             if calculated_commission > 0:
                 commission = calculated_commission
-                # Логистика обычно не видна в /api/v1/supplier/sales, оставляем 0
+                # Логистику нельзя надежно восстановить из этих полей, оставляем 0
     
     # delivery_rub - отдельное поле для совместимости, но оно дублирует logistics
     # В расчете расходов используем только logistics, чтобы избежать двойного подсчета
     delivery_rub = Decimal(str(sale.get("deliveryRub", 0)))
     
-    # Если logistics включает storage_fee и penalty (из старого кода wb_client),
-    # то вычитаем их для получения чистой логистики
-    # Но обычно в новом коде они приходят отдельно
+    # Если logistics уже включает storage_fee и penalty, вычитаем их для получения чистой логистики.
     
     # Расчет прибыли и ROI если известна себестоимость
     profit = None

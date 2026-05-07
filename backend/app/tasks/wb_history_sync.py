@@ -8,7 +8,7 @@ from app.models.wb_account import WBAccount
 from app.models.sync_task import SyncTask
 from app.models.sales_data import SalesData
 from app.models.cost_price import CostPrice
-from app.services.wb_service import WBService
+from app.services.wb_sync_service import WBSyncService
 from app.services.wb_stats_client import WBRateLimitError, WBStatsClient
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.idempotency_store import IdempotencyStore
@@ -418,7 +418,7 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
                 try:
                     import asyncio
                     chunk_orders = asyncio.run(
-                        WBService.sync_orders_data(
+                        WBSyncService.sync_orders_data(
                             db,
                             wb_account.id,
                             current_date,

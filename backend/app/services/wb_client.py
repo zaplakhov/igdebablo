@@ -270,7 +270,7 @@ class WildberriesClient:
         logger = logging.getLogger(__name__)
 
         logger.info(f"WB API: Получение финансовых строк через Finance API для {date_from} - {date_to}")
-        return await self.get_sales_from_finance_report(date_from, date_to)
+        return await self._get_sales_as_adapter_rows(date_from, date_to)
 
     async def get_finance_sales_report_page(
         self,
@@ -347,8 +347,8 @@ class WildberriesClient:
 
         return all_rows
 
-    async def get_sales_from_finance_report(self, date_from: str, date_to: str) -> List[Dict]:
-        """Совместимый формат продаж на базе Finance API для legacy-вызовов."""
+    async def _get_sales_as_adapter_rows(self, date_from: str, date_to: str) -> List[Dict]:
+        """Формат строк, который ожидает WildberriesAdapter."""
         from app.services.wb_finance_ledger import normalize_finance_report_row
 
         rows = await self.get_finance_sales_report(date_from, date_to)
@@ -463,18 +463,6 @@ class WildberriesClient:
             "dateTo": date_to,
         }
         return await self._make_request("GET", endpoint, params=params)
-
-    async def get_sales_from_report(
-        self, date_from: str, date_to: str
-    ) -> List[Dict]:
-        """Deprecated wrapper: возвращает совместимый формат продаж из Finance API."""
-        return await self.get_sales_from_finance_report(date_from, date_to)
-
-    async def get_report_detail_by_period(
-        self, date_from: str, date_to: str, limit: int = 100, rrdid: int = 0
-    ) -> List[Dict]:
-        """Deprecated wrapper: возвращает строки Finance API через старое имя метода."""
-        return await self.get_finance_sales_report(date_from, date_to, limit=limit)
 
     async def get_advertising_balance(self) -> Dict:
         """

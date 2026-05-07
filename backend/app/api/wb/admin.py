@@ -10,7 +10,7 @@ from app.database import get_db
 from app.models.user import User
 from app.api.dependencies import get_current_admin_user
 from app.schemas.wb import SalesAnalysisResponse
-from app.services.wb_service import WBService
+from app.services.wb_analytics_service import WBAnalyticsService
 
 router = APIRouter()
 
@@ -26,7 +26,7 @@ async def analyze_sales(
 ):
     """Детальный анализ данных о продажах (только для админа)"""
     target_user_id = user_id if user_id and current_user.is_admin else current_user.id
-    result = WBService.analyze_sales_data(
+    result = WBAnalyticsService.analyze_sales_data(
         db, target_user_id, date_from, date_to, wb_account_id
     )
     return result
