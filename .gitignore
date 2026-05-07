@@ -44,6 +44,7 @@ backend/celerybeat-schedule-wal
 tar/
 *.tar
 *.tar.*
+wb_xls/
 
 # Environment files (keep examples)
 .env
