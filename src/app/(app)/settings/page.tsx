@@ -274,20 +274,22 @@ export default function SettingsPage() {
   const [lastCostPriceUpload, setLastCostPriceUpload] = React.useState<Date | null>(null)
   const [lastCostPriceFileName, setLastCostPriceFileName] = React.useState<string | null>(null)
   const [syncTasks, setSyncTasks] = React.useState<Record<number, SyncTask>>({})
-  const [pollingIntervals, setPollingIntervals] = React.useState<Record<number, NodeJS.Timeout>>({})
-  const [primarySyncDates, setPrimarySyncDates] = React.useState<Record<number, string>>({})
+  const [primarySyncDates, setPrimarySyncDates] = React.useState<Record<number, string>>(() => {
+    if (typeof window === 'undefined') {
+      return {}
+    }
 
-  // Загрузка дат первичной синхронизации из localStorage
-  React.useEffect(() => {
-    const saved = localStorage.getItem('primarySyncDates')
+    const saved = window.localStorage.getItem('primarySyncDates')
     if (saved) {
       try {
-        setPrimarySyncDates(JSON.parse(saved))
+        return JSON.parse(saved)
       } catch (e) {
         console.error('Ошибка загрузки дат первичной синхронизации:', e)
       }
     }
-  }, [])
+
+    return {}
+  })
 
   // Сохранение в localStorage при изменении
   React.useEffect(() => {
@@ -339,6 +341,63 @@ export default function SettingsPage() {
   const telegramTarget = notificationSettings?.channel.telegram_target ?? user?.telegram_id ?? null
   const isNotificationRequestInFlightRef = React.useRef(false)
   const notificationRetryTimeoutRef = React.useRef<number | null>(null)
+  const hasLoadedKpiThresholdsRef = React.useRef(false)
+  const hasLoadedWbAccountsRef = React.useRef(false)
+  const hasLoadedCostPricesRef = React.useRef(false)
+  const syncPollingIntervalsRef = React.useRef<Record<number, number>>({})
+
+  const pollSyncTask = React.useCallback((accountId: number, taskId: number) => {
+    if (syncPollingIntervalsRef.current[taskId]) return
+
+    const pollInterval = window.setInterval(async () => {
+      try {
+        const task = await api.wb.getSyncTask(taskId)
+        setSyncTasks(prev => ({ ...prev, [accountId]: task }))
+
+        if (task.status === 'completed') {
+          window.clearInterval(pollInterval)
+          delete syncPollingIntervalsRef.current[taskId]
+
+          try {
+            const accounts = await api.wb.getAccounts()
+            setWbAccounts(accounts)
+          } catch (error) {
+            console.error('Ошибка при обновлении списка аккаунтов:', error)
+          }
+
+          toast({
+            title: t('common.success'),
+            description: `Загружено ${task.records_imported.toLocaleString()} записей истории продаж`,
+          })
+          setPrimarySyncDates(prev => ({
+            ...prev,
+            [accountId]: new Date().toISOString()
+          }))
+        } else if (task.status === 'failed') {
+          window.clearInterval(pollInterval)
+          delete syncPollingIntervalsRef.current[taskId]
+          toast({
+            title: t('common.error'),
+            description: task.error_message || 'Не удалось загрузить историю',
+            variant: "destructive",
+          })
+        }
+      } catch (error) {
+        console.error('Ошибка при проверке статуса задачи:', error)
+      }
+    }, 3000)
+
+    syncPollingIntervalsRef.current[taskId] = pollInterval
+  }, [t, toast])
+
+  React.useEffect(() => {
+    return () => {
+      Object.values(syncPollingIntervalsRef.current).forEach((intervalId) => {
+        window.clearInterval(intervalId)
+      })
+      syncPollingIntervalsRef.current = {}
+    }
+  }, [])
 
   const syncTabWithHash = React.useCallback(() => {
     if (typeof window === 'undefined') {
@@ -416,7 +475,9 @@ export default function SettingsPage() {
 
   React.useEffect(() => {
     const loadKpiThresholds = async () => {
-      if (!user) return
+      if (!user || activeTab !== 'profile' || hasLoadedKpiThresholdsRef.current) return
+
+      hasLoadedKpiThresholdsRef.current = true
 
       try {
         const result = await api.settings.getKPIThresholds()
@@ -436,11 +497,12 @@ export default function SettingsPage() {
           description: error.message || 'Не удалось загрузить пороги KPI',
           variant: 'destructive',
         })
+        hasLoadedKpiThresholdsRef.current = false
       }
     }
 
     void loadKpiThresholds()
-  }, [user, t, toast])
+  }, [activeTab, user, t, toast])
 
   const loadNotifications = React.useCallback(async (options?: { force?: boolean; showErrorToast?: boolean }) => {
     if (!options?.force) {
@@ -499,34 +561,39 @@ export default function SettingsPage() {
   }, [t, toast])
 
   React.useEffect(() => {
-    if (!user) return
+    if (!user || activeTab !== 'notifications') return
 
     void loadNotifications()
 
     return () => {
       if (notificationRetryTimeoutRef.current !== null) {
         window.clearTimeout(notificationRetryTimeoutRef.current)
+        notificationRetryTimeoutRef.current = null
       }
     }
-  }, [loadNotifications, user])
+  }, [activeTab, loadNotifications, user])
 
   // Загрузка аккаунтов WB
   React.useEffect(() => {
-    const loadAccounts = async () => {
-      // Проверяем, что пользователь авторизован
-      const isAuth = await checkAuth()
-      if (!isAuth) {
-        setIsLoadingAccounts(false)
-        return
+    if (!user || activeTab !== 'wildberries') return
+
+    let isCancelled = false
+
+    const loadAccounts = async (options?: { showLoading?: boolean }) => {
+      if (options?.showLoading) {
+        setIsLoadingAccounts(true)
       }
 
       try {
         const accounts = await api.wb.getAccounts()
+        if (isCancelled) return
         setWbAccounts(accounts)
+        hasLoadedWbAccountsRef.current = true
 
         // Загружаем задачи синхронизации
         try {
           const tasks = await api.wb.getSyncTasks()
+          if (isCancelled) return
           const tasksMap: Record<number, SyncTask> = {}
           tasks.forEach(task => {
             if (task.status === 'running' || task.status === 'pending') {
@@ -545,14 +612,17 @@ export default function SettingsPage() {
           router.push("/")
         }
       } finally {
-        setIsLoadingAccounts(false)
+        if (!isCancelled) {
+          setIsLoadingAccounts(false)
+        }
       }
     }
-    loadAccounts()
+    loadAccounts({ showLoading: !hasLoadedWbAccountsRef.current })
 
     // Периодическое обновление списка аккаунтов для отображения актуальной даты синхронизации
     // Обновляем каждые 30 секунд, чтобы видеть изменения после инкрементной синхронизации
     const intervalId = setInterval(() => {
+      if (document.hidden) return
       loadAccounts()
     }, 30000)
 
@@ -563,16 +633,18 @@ export default function SettingsPage() {
     window.addEventListener('focus', handleFocus)
 
     return () => {
+      isCancelled = true
       clearInterval(intervalId)
       window.removeEventListener('focus', handleFocus)
     }
-  }, [router])
+  }, [activeTab, pollSyncTask, router, user])
 
   // Загрузка информации о последней загрузке себестоимости
   React.useEffect(() => {
     const loadLastUploadDate = async () => {
-      const isAuth = await checkAuth()
-      if (!isAuth) return
+      if (!user || activeTab !== 'wildberries' || hasLoadedCostPricesRef.current) return
+
+      hasLoadedCostPricesRef.current = true
 
       try {
         const data = await api.costPrices.getLastUploadDate()
@@ -586,10 +658,11 @@ export default function SettingsPage() {
         }
       } catch (error: any) {
         console.error("Ошибка загрузки даты последней загрузки себестоимости:", error)
+        hasLoadedCostPricesRef.current = false
       }
     }
     loadLastUploadDate()
-  }, [])
+  }, [activeTab, user])
 
   const handleSaveProfile = async () => {
     if (password && password !== confirmPassword) {
@@ -700,58 +773,6 @@ export default function SettingsPage() {
     } finally {
       setIsLoading(false)
     }
-  }
-
-  const pollSyncTask = (accountId: number, taskId: number) => {
-    if (pollingIntervals[taskId]) return
-
-    const pollInterval = setInterval(async () => {
-      try {
-        const task = await api.wb.getSyncTask(taskId)
-        setSyncTasks(prev => ({ ...prev, [accountId]: task }))
-
-        if (task.status === 'completed') {
-          clearInterval(pollInterval)
-          setPollingIntervals(prev => {
-            const newIntervals = { ...prev }
-            delete newIntervals[taskId]
-            return newIntervals
-          })
-          // Обновляем список аккаунтов, чтобы получить актуальное значение last_sync_at
-          try {
-            const accounts = await api.wb.getAccounts()
-            setWbAccounts(accounts)
-          } catch (error) {
-            console.error('Ошибка при обновлении списка аккаунтов:', error)
-          }
-          toast({
-            title: t('common.success'),
-            description: `Загружено ${task.records_imported.toLocaleString()} записей истории продаж`,
-          })
-          // Сохраняем дату первичной синхронизации
-          setPrimarySyncDates(prev => ({
-            ...prev,
-            [accountId]: new Date().toISOString()
-          }))
-        } else if (task.status === 'failed') {
-          clearInterval(pollInterval)
-          setPollingIntervals(prev => {
-            const newIntervals = { ...prev }
-            delete newIntervals[taskId]
-            return newIntervals
-          })
-          toast({
-            title: t('common.error'),
-            description: task.error_message || 'Не удалось загрузить историю',
-            variant: "destructive",
-          })
-        }
-      } catch (error) {
-        console.error('Ошибка при проверке статуса задачи:', error)
-      }
-    }, 3000)
-
-    setPollingIntervals(prev => ({ ...prev, [taskId]: pollInterval }))
   }
 
   const handleUploadCSV = async () => {
@@ -1175,6 +1196,8 @@ export default function SettingsPage() {
 
         {/* Вкладка Профиль */}
         <TabsContent value="profile" className="space-y-4">
+          {activeTab === 'profile' ? (
+            <>
           <Card>
             <CardHeader>
               <CardTitle>{t('settings.profile')}</CardTitle>
@@ -1323,10 +1346,13 @@ export default function SettingsPage() {
             </CardFooter>
           </Card>
 
+            </>
+          ) : null}
         </TabsContent>
 
         <TabsContent value="notifications" className="space-y-4">
-          <Card id="notification-control-center" className="scroll-mt-24">
+          {activeTab === 'notifications' ? (
+            <Card id="notification-control-center" className="scroll-mt-24">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <BellRing className="h-5 w-5 text-primary" />
@@ -1682,10 +1708,13 @@ export default function SettingsPage() {
               </div>
             </CardContent>
           </Card>
+          ) : null}
         </TabsContent>
 
         {/* Вкладка Wildberries */}
         <TabsContent value="wildberries" className="!mt-4 space-y-4">
+          {activeTab === 'wildberries' ? (
+            <>
           <Card>
             <CardHeader>
               <CardTitle>{t('settings.wbApi')}</CardTitle>
@@ -1904,6 +1933,8 @@ export default function SettingsPage() {
               </Button>
             </CardFooter>
           </Card>
+            </>
+          ) : null}
         </TabsContent>
 
       </Tabs>
