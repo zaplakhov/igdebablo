@@ -246,3 +246,29 @@ class DashboardSalesDynamicsResponse(BaseModel):
     bucket: Literal["day", "week", "month"]
     series: List[DashboardSalesDynamicsSeriesItem] = Field(default_factory=list)
     ssot_version: str = "dashboard-v2-formulas"
+
+
+class DashboardOverviewTopLeaksRequest(BaseModel):
+    dimension: Literal["sku", "category"] = "sku"
+    limit: int = 5
+    offset: int = 0
+    sort: DashboardTopLeaksSort = Field(default_factory=DashboardTopLeaksSort)
+
+
+class DashboardOverviewRequest(BaseModel):
+    account_id: Optional[int] = None
+    delivery_type: Optional[str] = None
+    compare: Literal["previous_period"] = "previous_period"
+    period: DashboardPeriod
+    sales_bucket: Literal["day", "week", "month"] = "day"
+    ads_bucket: Literal["day", "week", "month"] = "week"
+    top_leaks: DashboardOverviewTopLeaksRequest = Field(default_factory=DashboardOverviewTopLeaksRequest)
+
+
+class DashboardOverviewResponse(BaseModel):
+    summary: DashboardKpiSummaryResponse
+    waterfall: DashboardProfitWaterfallResponse
+    expense_structure: DashboardExpenseStructureResponse
+    top_leaks: DashboardTopLeaksResponse
+    ads_mini_pnl: DashboardAdsMiniPnlResponse
+    sales_dynamics: DashboardSalesDynamicsResponse

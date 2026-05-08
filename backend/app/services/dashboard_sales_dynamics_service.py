@@ -10,6 +10,7 @@ from typing import Iterable, Literal, Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.sales_data import SalesData
 from app.models.wb_advert_stats import WBAdvertStats
 from app.schemas.dashboard import (
     DashboardSalesDynamicsResponse,
@@ -37,11 +38,6 @@ class DashboardSalesDynamicsService:
         delivery_type: Optional[str] = None,
         bucket: Bucket = "day",
     ) -> DashboardSalesDynamicsResponse:
-        bucket_ranges = list(cls._iter_buckets(period_from, period_to, bucket))
-        bucket_totals = {bucket_start: PeriodMetricTotals() for bucket_start, _bucket_end, _label in bucket_ranges}
-        bucket_ad_spend: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
-        day_to_bucket = cls._build_day_to_bucket_map(bucket_ranges, period_from, period_to)
-
         account_ids, sales_rows = DashboardKpiFacade.fetch_canonical_sales_rows(
             db,
             user_id=user_id,
@@ -50,11 +46,6 @@ class DashboardSalesDynamicsService:
             wb_account_id=wb_account_id,
             delivery_type=delivery_type,
         )
-        for row in sales_rows:
-            contribution = DashboardKpiFacade.build_sales_row_contribution(row)
-            bucket_start = day_to_bucket.get(contribution.row_date)
-            if bucket_start is not None:
-                bucket_totals[bucket_start].add_contribution(contribution)
 
         if account_ids:
             ad_rows = db.query(WBAdvertStats).filter(
@@ -63,10 +54,42 @@ class DashboardSalesDynamicsService:
                 WBAdvertStats.date >= period_from,
                 WBAdvertStats.date <= period_to,
             ).all()
-            for row in ad_rows:
-                bucket_start = day_to_bucket.get(row.date)
-                if bucket_start is not None:
-                    bucket_ad_spend[bucket_start] += DashboardFormulasService.to_decimal(getattr(row, "spend", None))
+        else:
+            ad_rows = []
+
+        return cls.build_dynamics_from_rows(
+            sales_rows=sales_rows,
+            ad_rows=ad_rows,
+            period_from=period_from,
+            period_to=period_to,
+            bucket=bucket,
+        )
+
+    @classmethod
+    def build_dynamics_from_rows(
+        cls,
+        *,
+        sales_rows: list[SalesData],
+        ad_rows: list[WBAdvertStats],
+        period_from: date,
+        period_to: date,
+        bucket: Bucket,
+    ) -> DashboardSalesDynamicsResponse:
+        bucket_ranges = list(cls._iter_buckets(period_from, period_to, bucket))
+        bucket_totals = {bucket_start: PeriodMetricTotals() for bucket_start, _bucket_end, _label in bucket_ranges}
+        bucket_ad_spend: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+        day_to_bucket = cls._build_day_to_bucket_map(bucket_ranges, period_from, period_to)
+
+        for row in sales_rows:
+            contribution = DashboardKpiFacade.build_sales_row_contribution(row)
+            bucket_start = day_to_bucket.get(contribution.row_date)
+            if bucket_start is not None:
+                bucket_totals[bucket_start].add_contribution(contribution)
+
+        for row in ad_rows:
+            bucket_start = day_to_bucket.get(row.date)
+            if bucket_start is not None:
+                bucket_ad_spend[bucket_start] += DashboardFormulasService.to_decimal(getattr(row, "spend", None))
 
         series: list[DashboardSalesDynamicsSeriesItem] = []
 

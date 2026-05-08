@@ -305,6 +305,15 @@ export interface DashboardSalesDynamicsV2 {
   ssot_version: string;
 }
 
+export interface DashboardOverviewV2 {
+  summary: DashboardKpiSummaryV2;
+  waterfall: DashboardProfitWaterfallV2;
+  expense_structure: DashboardExpenseStructureV2;
+  top_leaks: DashboardTopLeaksV2;
+  ads_mini_pnl: DashboardAdsMiniPnlV2;
+  sales_dynamics: DashboardSalesDynamicsV2;
+}
+
 export interface KPIThresholds {
   id: number;
   user_id: number;

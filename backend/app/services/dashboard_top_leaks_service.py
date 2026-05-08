@@ -82,6 +82,42 @@ class DashboardTopLeaksService:
         if not account_ids:
             return DashboardTopLeaksResponse(dimension=dimension, total=0, not_enough_data=True, items=[])
 
+        ad_rows = db.query(WBAdvertStats).filter(
+            WBAdvertStats.user_id == user_id,
+            WBAdvertStats.wb_account_id.in_(account_ids),
+            WBAdvertStats.date >= period_from,
+            WBAdvertStats.date <= period_to,
+        ).all()
+        threshold_config = DashboardThresholdsService.get_config(db, user_id)
+
+        return cls.build_top_leaks_from_rows(
+            sales_rows=sales_rows,
+            ad_rows=ad_rows,
+            threshold_config=threshold_config,
+            period_from=period_from,
+            period_to=period_to,
+            dimension=dimension,
+            limit=limit,
+            offset=offset,
+            sort_field=sort_field,
+            sort_direction=sort_direction,
+        )
+
+    @classmethod
+    def build_top_leaks_from_rows(
+        cls,
+        *,
+        sales_rows: list[SalesData],
+        ad_rows: list[WBAdvertStats],
+        threshold_config,
+        period_from: date,
+        period_to: date,
+        dimension: str,
+        limit: int,
+        offset: int,
+        sort_field: str,
+        sort_direction: str,
+    ) -> DashboardTopLeaksResponse:
         buckets: dict[str, LeakBucket] = {}
         advert_bucket_id_by_nm_id: dict[str, str] = {}
 
@@ -119,13 +155,7 @@ class DashboardTopLeaksService:
             bucket.logistics += contribution.logistics
             bucket.trend[contribution.row_date] += contribution.gross_profit
 
-        ad_query = db.query(WBAdvertStats).filter(
-            WBAdvertStats.user_id == user_id,
-            WBAdvertStats.wb_account_id.in_(account_ids),
-            WBAdvertStats.date >= period_from,
-            WBAdvertStats.date <= period_to,
-        )
-        for ad_row in ad_query.all():
+        for ad_row in ad_rows:
             if dimension == "category":
                 continue
             nm_id_key = str(getattr(ad_row, "nm_id", None) or "")
@@ -133,8 +163,6 @@ class DashboardTopLeaksService:
             spend = DashboardFormulasService.to_decimal(getattr(ad_row, "spend", None))
             if bucket_id in buckets:
                 buckets[bucket_id].ad_spend += spend
-
-        threshold_config = DashboardThresholdsService.get_config(db, user_id)
 
         leak_items: list[DashboardTopLeaksItem] = []
         for bucket in buckets.values():

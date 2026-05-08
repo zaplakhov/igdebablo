@@ -7,6 +7,7 @@ import type {
   DashboardExpenseStructureV2,
   DashboardAdsMiniPnlV2,
   DashboardKpiSummaryV2,
+  DashboardOverviewV2,
   DashboardProfitWaterfallV2,
   DashboardSalesDynamicsV2,
   DashboardTopLeaksV2,
@@ -31,6 +32,7 @@ export type {
   DashboardExpenseStructureV2,
   DashboardAdsMiniPnlV2,
   DashboardKpiSummaryV2,
+  DashboardOverviewV2,
   DashboardProfitWaterfallV2,
   DashboardSalesDynamicsV2,
   DashboardTopLeaksV2,
@@ -304,6 +306,26 @@ export const api = {
   },
 
   dashboard: {
+    async getOverview(data: {
+      period: { from: string; to: string };
+      compare?: 'previous_period';
+      account_id?: number;
+      delivery_type?: string;
+      sales_bucket?: 'day' | 'week' | 'month';
+      ads_bucket?: 'day' | 'week' | 'month';
+      top_leaks?: {
+        dimension?: 'sku' | 'category';
+        limit?: number;
+        offset?: number;
+        sort?: { field: 'gross_profit' | 'margin_pct' | 'drr_pct' | 'logistics_pct' | 'returns_pct' | 'revenue'; direction: 'asc' | 'desc' };
+      };
+    }): Promise<DashboardOverviewV2> {
+      return request<DashboardOverviewV2>('/api/v1/dashboard/overview', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
     async getKpiSummary(data: {
       period: { from: string; to: string };
       compare?: 'previous_period';

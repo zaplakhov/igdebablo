@@ -15,7 +15,7 @@ from app.schemas.dashboard import (
     DashboardExpenseStructureTotals,
 )
 from app.services.dashboard_formulas_service import DashboardFormulasService
-from app.services.dashboard_kpi_facade import DashboardKpiFacade
+from app.services.dashboard_kpi_facade import DashboardKpiFacade, PeriodMetrics
 from app.services.dashboard_thresholds_service import DashboardThresholdsService
 
 
@@ -60,6 +60,20 @@ class DashboardExpenseStructureService:
         )
         threshold_config = DashboardThresholdsService.get_config(db, user_id)
 
+        return cls.build_structure_from_metrics(
+            current=current,
+            previous=previous,
+            threshold_config=threshold_config,
+        )
+
+    @classmethod
+    def build_structure_from_metrics(
+        cls,
+        *,
+        current: PeriodMetrics,
+        previous: PeriodMetrics,
+        threshold_config,
+    ) -> DashboardExpenseStructureResponse:
         rows: list[DashboardExpenseStructureRow] = []
         for key, label in cls.ROWS:
             current_value = getattr(current, key)

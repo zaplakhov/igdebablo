@@ -10,6 +10,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.sales_data import SalesData
 from app.models.wb_advert_stats import WBAdvertStats
 from app.schemas.dashboard import (
     DashboardAdsMiniPnlResponse,
@@ -48,6 +49,38 @@ class DashboardAdsService:
                 series=[],
             )
 
+        ad_rows = db.query(WBAdvertStats).filter(
+            WBAdvertStats.user_id == user_id,
+            WBAdvertStats.wb_account_id.in_(account_ids),
+            WBAdvertStats.date >= period_from,
+            WBAdvertStats.date <= period_to,
+        ).all()
+
+        return cls.build_ads_mini_pnl_from_rows(
+            sales_rows=sales_rows,
+            ad_rows=ad_rows,
+            period_from=period_from,
+            period_to=period_to,
+            bucket=bucket,
+        )
+
+    @classmethod
+    def build_ads_mini_pnl_from_rows(
+        cls,
+        *,
+        sales_rows: list[SalesData],
+        ad_rows: list[WBAdvertStats],
+        period_from: date,
+        period_to: date,
+        bucket: str,
+    ) -> DashboardAdsMiniPnlResponse:
+        if not sales_rows and not ad_rows:
+            return DashboardAdsMiniPnlResponse(
+                has_data=False,
+                totals=DashboardAdsMiniPnlTotals(ad_spend="0", drr_pct=None, roas=None, profit_contribution="0"),
+                series=[],
+            )
+
         totals = PeriodMetricTotals()
         per_day_profit: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
         per_day_revenue: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
@@ -57,13 +90,6 @@ class DashboardAdsService:
             totals.add_contribution(contribution)
             per_day_revenue[contribution.row_date] += contribution.revenue
             per_day_profit[contribution.row_date] += contribution.gross_profit
-
-        ad_rows = db.query(WBAdvertStats).filter(
-            WBAdvertStats.user_id == user_id,
-            WBAdvertStats.wb_account_id.in_(account_ids),
-            WBAdvertStats.date >= period_from,
-            WBAdvertStats.date <= period_to,
-        ).all()
 
         ad_spend = Decimal("0")
         per_day_spend: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))

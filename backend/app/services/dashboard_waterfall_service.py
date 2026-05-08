@@ -15,7 +15,7 @@ from app.schemas.dashboard import (
     DashboardWaterfallFactor,
 )
 from app.services.dashboard_formulas_service import DashboardFormulasService
-from app.services.dashboard_kpi_facade import DashboardKpiFacade
+from app.services.dashboard_kpi_facade import DashboardKpiFacade, PeriodMetrics
 
 
 class DashboardWaterfallService:
@@ -48,6 +48,14 @@ class DashboardWaterfallService:
             delivery_type=delivery_type,
         )
 
+        return cls.build_waterfall_from_metrics(current=current, previous=previous)
+
+    @staticmethod
+    def build_waterfall_from_metrics(
+        *,
+        current: PeriodMetrics,
+        previous: PeriodMetrics,
+    ) -> DashboardProfitWaterfallResponse:
         delta_sold = current.sold - previous.sold
         delta_returns = current.returns - previous.returns
         delta_cost = current.cost - previous.cost

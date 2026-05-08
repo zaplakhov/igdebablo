@@ -13,6 +13,8 @@ from app.schemas.dashboard import (
     DashboardAdsMiniPnlResponse,
     DashboardExpenseStructureRequest,
     DashboardExpenseStructureResponse,
+    DashboardOverviewRequest,
+    DashboardOverviewResponse,
     DashboardProfitWaterfallRequest,
     DashboardProfitWaterfallResponse,
     DashboardSalesDynamicsRequest,
@@ -23,12 +25,36 @@ from app.schemas.dashboard import (
 from app.services.dashboard_ads_service import DashboardAdsService
 from app.services.dashboard_expense_structure_service import DashboardExpenseStructureService
 from app.services.dashboard_kpi_facade import DashboardKpiFacade
+from app.services.dashboard_overview_service import DashboardOverviewService
 from app.services.dashboard_sales_dynamics_service import DashboardSalesDynamicsService
 from app.services.dashboard_top_leaks_service import DashboardTopLeaksService
 from app.services.dashboard_waterfall_service import DashboardWaterfallService
 
 
 router = APIRouter()
+
+
+@router.post("/overview", response_model=DashboardOverviewResponse)
+async def get_dashboard_overview(
+    payload: DashboardOverviewRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> DashboardOverviewResponse:
+    return DashboardOverviewService.build_overview(
+        db,
+        user_id=current_user.id,
+        period_from=payload.period.from_date,
+        period_to=payload.period.to_date,
+        wb_account_id=payload.account_id,
+        delivery_type=payload.delivery_type,
+        sales_bucket=payload.sales_bucket,
+        ads_bucket=payload.ads_bucket,
+        top_leaks_dimension=payload.top_leaks.dimension,
+        top_leaks_limit=payload.top_leaks.limit,
+        top_leaks_offset=payload.top_leaks.offset,
+        top_leaks_sort_field=payload.top_leaks.sort.field,
+        top_leaks_sort_direction=payload.top_leaks.sort.direction,
+    )
 
 
 @router.post("/kpi-summary", response_model=DashboardKpiSummaryResponse)

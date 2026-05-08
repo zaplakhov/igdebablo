@@ -51,7 +51,6 @@ import {
 } from "@/components/ui/select"
 import { api, WBAccount } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { useToast } from "@/hooks/use-toast"
 import { useDashboardV2 } from "@/hooks/use-dashboard-v2"
 import type {
   DashboardChangeItem,
@@ -1026,7 +1025,6 @@ function PeriodReview({
 }
 
 export default function DashboardPage() {
-  const { toast } = useToast()
   const [date, setDate] = React.useState<DateRange | undefined>(() => ({
     from: new Date(new Date().setDate(new Date().getDate() - 30)),
     to: new Date(),
@@ -1039,8 +1037,6 @@ export default function DashboardPage() {
   const [aggregation, setAggregation] = React.useState<Aggregation>("day")
   const [accounts, setAccounts] = React.useState<WBAccount[]>([])
   const [dashboardSegmentation, setDashboardSegmentation] = React.useState<DashboardSegmentationMetadata | null>(null)
-  const [salesDynamics, setSalesDynamics] = React.useState<DashboardSalesDynamicsV2 | null>(null)
-  const [isLoading, setIsLoading] = React.useState(false)
   const [refreshKey, setRefreshKey] = React.useState(0)
   const rangeDays = React.useMemo(() => getRangeDays(date), [date])
   const aggregationOptions = React.useMemo(() => getAggregationOptions(rangeDays), [rangeDays])
@@ -1059,6 +1055,7 @@ export default function DashboardPage() {
     selectedAccount,
     selectedModel: activeSegment,
     canApplySegmentFilter,
+    salesBucket: effectiveAggregation,
     refreshKey,
   })
 
@@ -1078,39 +1075,10 @@ export default function DashboardPage() {
     api.wb.getAccounts().then(setAccounts).catch(() => setAccounts([]))
   }, [])
 
-  React.useEffect(() => {
-    if (!date?.from || !date.to) return
-
-    const loadData = async () => {
-      setIsLoading(true)
-      const dateFrom = format(date.from!, "yyyy-MM-dd")
-      const dateTo = format(date.to!, "yyyy-MM-dd")
-      const accountId = selectedAccount !== "all" ? Number(selectedAccount) : undefined
-      const deliveryType = activeSegment !== "all" ? activeSegment : undefined
-
-      try {
-        const salesDynamicsResult = await api.dashboard.getSalesDynamics({
-          period: { from: dateFrom, to: dateTo },
-          account_id: accountId,
-          delivery_type: deliveryType,
-          bucket: effectiveAggregation,
-        })
-        setSalesDynamics(salesDynamicsResult)
-      } catch (error: any) {
-        toast({
-          title: "Ошибка загрузки дашборда",
-          description: error.message || "Не удалось загрузить данные",
-          variant: "destructive",
-        })
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    loadData()
-  }, [activeSegment, date, effectiveAggregation, selectedAccount, refreshKey, toast])
-
-  const accrualData = React.useMemo(() => buildAccrualDataFromDynamics(salesDynamics), [salesDynamics])
+  const accrualData = React.useMemo(
+    () => buildAccrualDataFromDynamics(dashboardV2.salesDynamics),
+    [dashboardV2.salesDynamics],
+  )
 
   const handleRefresh = () => {
     setRefreshKey((current) => current + 1)
@@ -1152,7 +1120,7 @@ export default function DashboardPage() {
   }, [])
 
   const segmentOptions = dashboardSegmentation?.available_segments ?? []
-  const isBusy = isLoading || dashboardV2.isLoading
+  const isBusy = dashboardV2.isLoading
 
   return (
     <div className="space-y-5">

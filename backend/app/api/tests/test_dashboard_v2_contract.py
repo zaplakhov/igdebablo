@@ -196,6 +196,125 @@ def test_dashboard_kpi_summary_returns_expected_contract(client, db_session) -> 
     assert payload["classification_audit"]["total_rows"] == 1
 
 
+def test_dashboard_overview_returns_combined_payload_with_limited_queries(client, db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-overview", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            KPIThresholds(user_id=user.id),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="8801",
+                sku="SKU-8801",
+                sale_dt=date(2026, 4, 10),
+                price=1500,
+                quantity=1,
+                commission=150,
+                logistics=90,
+                storage_fee=15,
+                penalty=0,
+                acquiring_fee=12,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=1100,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="8801",
+                sku="SKU-8801",
+                sale_dt=date(2026, 4, 3),
+                price=1200,
+                quantity=1,
+                commission=130,
+                logistics=80,
+                storage_fee=10,
+                penalty=0,
+                acquiring_fee=10,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=600,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=8801,
+                campaign_name="Campaign overview",
+                date=date(2026, 4, 10),
+                nm_id=8801,
+                spend=90,
+            ),
+            WBAdvertStats(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                advert_id=8802,
+                campaign_name="Campaign overview prev",
+                date=date(2026, 4, 3),
+                nm_id=8801,
+                spend=40,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    select_statements: list[str] = []
+
+    def capture_select(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+        if statement.lstrip().lower().startswith("select"):
+            select_statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", capture_select)
+    try:
+        response = client.post(
+            "/api/v1/dashboard/overview",
+            headers=_auth_headers(user),
+            json={
+                "account_id": wb_account.id,
+                "period": {"from": "2026-04-10", "to": "2026-04-16"},
+                "compare": "previous_period",
+                "sales_bucket": "day",
+                "ads_bucket": "week",
+                "top_leaks": {
+                    "dimension": "sku",
+                    "limit": 5,
+                    "offset": 0,
+                    "sort": {"field": "gross_profit", "direction": "asc"},
+                },
+            },
+        )
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", capture_select)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {
+        "summary",
+        "waterfall",
+        "expense_structure",
+        "top_leaks",
+        "ads_mini_pnl",
+        "sales_dynamics",
+    }
+    assert payload["summary"]["hero_summary"]["gross_profit"] == "43.00"
+    assert payload["waterfall"]["balance_check"]["is_balanced"] is True
+    assert payload["expense_structure"]["totals"]["matches_kpi_expenses"] is True
+    assert payload["top_leaks"]["items"][0]["id"] == "SKU-8801"
+    assert payload["ads_mini_pnl"]["totals"]["ad_spend"] == "90.00"
+    assert len(payload["sales_dynamics"]["series"]) == 7
+    assert len(select_statements) <= 14
+
+
 def test_dashboard_kpi_summary_prefers_finance_rows_over_legacy_duplicates(client, db_session) -> None:
     user = _create_user(db_session)
     wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-finance", is_active=True)

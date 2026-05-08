@@ -171,10 +171,6 @@ class DashboardKpiFacade:
             delivery_type=delivery_type,
         )
         threshold_config = DashboardThresholdsService.get_config(db, user_id)
-        cards = cls._build_cards(current=current, previous=previous, threshold_config=threshold_config)
-        hero_summary = cls._build_hero_summary(current=current, previous=previous, cards=cards)
-        what_changed = cls._build_what_changed(cards)
-        priority_actions = cls._build_priority_actions(cards)
         segmentation = WBQueryService.get_dashboard_segmentation_metadata(
             db=db,
             user_id=user_id,
@@ -190,6 +186,35 @@ class DashboardKpiFacade:
             date_to=period_to,
             wb_account_id=wb_account_id,
         )
+
+        return cls.build_summary_from_metrics(
+            period_from=period_from,
+            period_to=period_to,
+            previous_period=previous_period,
+            current=current,
+            previous=previous,
+            threshold_config=threshold_config,
+            segmentation=segmentation,
+            classification_audit=classification_audit,
+        )
+
+    @classmethod
+    def build_summary_from_metrics(
+        cls,
+        *,
+        period_from: date,
+        period_to: date,
+        previous_period: DashboardPeriod,
+        current: PeriodMetrics,
+        previous: PeriodMetrics,
+        threshold_config: Any,
+        segmentation: Any,
+        classification_audit: Any,
+    ) -> DashboardKpiSummaryResponse:
+        cards = cls._build_cards(current=current, previous=previous, threshold_config=threshold_config)
+        hero_summary = cls._build_hero_summary(current=current, previous=previous, cards=cards)
+        what_changed = cls._build_what_changed(cards)
+        priority_actions = cls._build_priority_actions(cards)
 
         return DashboardKpiSummaryResponse(
             period=DashboardPeriod.model_validate({"from": period_from, "to": period_to}),
@@ -214,6 +239,10 @@ class DashboardKpiFacade:
         return cls._build_previous_period(period_from, period_to)
 
     @classmethod
+    def resolve_account_ids(cls, db: Session, user_id: int, wb_account_id: Optional[int]) -> list[int]:
+        return cls._get_account_ids(db, user_id, wb_account_id)
+
+    @classmethod
     def _get_account_ids(cls, db: Session, user_id: int, wb_account_id: Optional[int]) -> list[int]:
         query = db.query(WBAccount.id).filter(WBAccount.user_id == user_id)
         if wb_account_id is not None:
@@ -235,6 +264,26 @@ class DashboardKpiFacade:
         if not account_ids:
             return [], []
 
+        return account_ids, cls.fetch_canonical_sales_rows_for_accounts(
+            db,
+            user_id=user_id,
+            account_ids=account_ids,
+            period_from=period_from,
+            period_to=period_to,
+            delivery_type=delivery_type,
+        )
+
+    @classmethod
+    def fetch_canonical_sales_rows_for_accounts(
+        cls,
+        db: Session,
+        *,
+        user_id: int,
+        account_ids: list[int],
+        period_from: date,
+        period_to: date,
+        delivery_type: Optional[str],
+    ) -> list[SalesData]:
         sales_query = db.query(SalesData).filter(
             SalesData.user_id == user_id,
             SalesData.sale_dt >= period_from,
@@ -251,7 +300,7 @@ class DashboardKpiFacade:
             period_from=period_from,
             period_to=period_to,
         )
-        return account_ids, sales_query.all()
+        return sales_query.all()
 
     @classmethod
     def _calculate_period_metrics(
@@ -275,10 +324,6 @@ class DashboardKpiFacade:
         if not account_ids:
             return cls._empty_period_metrics()
 
-        totals = PeriodMetricTotals()
-        for row in sales_rows:
-            totals.add_contribution(cls.build_sales_row_contribution(row))
-
         advertising = DashboardFormulasService.to_decimal(
             db.query(func.sum(WBAdvertStats.spend)).filter(
                 WBAdvertStats.user_id == user_id,
@@ -287,6 +332,18 @@ class DashboardKpiFacade:
                 WBAdvertStats.date <= period_to,
             ).scalar()
         )
+
+        return cls.build_period_metrics_from_rows(sales_rows, advertising)
+
+    @classmethod
+    def build_period_metrics_from_rows(
+        cls,
+        sales_rows: Iterable[SalesData],
+        advertising: Decimal,
+    ) -> PeriodMetrics:
+        totals = PeriodMetricTotals()
+        for row in sales_rows:
+            totals.add_contribution(cls.build_sales_row_contribution(row))
 
         return totals.to_period_metrics(advertising)
 
