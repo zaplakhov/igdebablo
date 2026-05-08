@@ -3,17 +3,20 @@
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Iterable, Literal, Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.wb_advert_stats import WBAdvertStats
 from app.schemas.dashboard import (
     DashboardSalesDynamicsResponse,
     DashboardSalesDynamicsSeriesItem,
 )
 from app.services.dashboard_formulas_service import DashboardFormulasService
-from app.services.dashboard_kpi_facade import DashboardKpiFacade
+from app.services.dashboard_kpi_facade import DashboardKpiFacade, PeriodMetricTotals
 
 
 Bucket = Literal["day", "week", "month"]
@@ -34,19 +37,41 @@ class DashboardSalesDynamicsService:
         delivery_type: Optional[str] = None,
         bucket: Bucket = "day",
     ) -> DashboardSalesDynamicsResponse:
+        bucket_ranges = list(cls._iter_buckets(period_from, period_to, bucket))
+        bucket_totals = {bucket_start: PeriodMetricTotals() for bucket_start, _bucket_end, _label in bucket_ranges}
+        bucket_ad_spend: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+        day_to_bucket = cls._build_day_to_bucket_map(bucket_ranges, period_from, period_to)
+
+        account_ids, sales_rows = DashboardKpiFacade.fetch_canonical_sales_rows(
+            db,
+            user_id=user_id,
+            period_from=period_from,
+            period_to=period_to,
+            wb_account_id=wb_account_id,
+            delivery_type=delivery_type,
+        )
+        for row in sales_rows:
+            contribution = DashboardKpiFacade.build_sales_row_contribution(row)
+            bucket_start = day_to_bucket.get(contribution.row_date)
+            if bucket_start is not None:
+                bucket_totals[bucket_start].add_contribution(contribution)
+
+        if account_ids:
+            ad_rows = db.query(WBAdvertStats).filter(
+                WBAdvertStats.user_id == user_id,
+                WBAdvertStats.wb_account_id.in_(account_ids),
+                WBAdvertStats.date >= period_from,
+                WBAdvertStats.date <= period_to,
+            ).all()
+            for row in ad_rows:
+                bucket_start = day_to_bucket.get(row.date)
+                if bucket_start is not None:
+                    bucket_ad_spend[bucket_start] += DashboardFormulasService.to_decimal(getattr(row, "spend", None))
+
         series: list[DashboardSalesDynamicsSeriesItem] = []
 
-        for bucket_start, bucket_end, label in cls._iter_buckets(period_from, period_to, bucket):
-            metrics_from = max(bucket_start, period_from)
-            metrics_to = min(bucket_end, period_to)
-            metrics = DashboardKpiFacade.calculate_period_metrics(
-                db,
-                user_id=user_id,
-                period_from=metrics_from,
-                period_to=metrics_to,
-                wb_account_id=wb_account_id,
-                delivery_type=delivery_type,
-            )
+        for bucket_start, _bucket_end, label in bucket_ranges:
+            metrics = bucket_totals[bucket_start].to_period_metrics(bucket_ad_spend.get(bucket_start, Decimal("0")))
             series.append(
                 DashboardSalesDynamicsSeriesItem(
                     bucket_start=bucket_start.isoformat(),
@@ -61,6 +86,21 @@ class DashboardSalesDynamicsService:
             )
 
         return DashboardSalesDynamicsResponse(bucket=bucket, series=series)
+
+    @staticmethod
+    def _build_day_to_bucket_map(
+        bucket_ranges: list[tuple[date, date, str]],
+        period_from: date,
+        period_to: date,
+    ) -> dict[date, date]:
+        day_to_bucket: dict[date, date] = {}
+        for bucket_start, bucket_end, _label in bucket_ranges:
+            current = max(bucket_start, period_from)
+            last_day = min(bucket_end, period_to)
+            while current <= last_day:
+                day_to_bucket[current] = bucket_start
+                current += timedelta(days=1)
+        return day_to_bucket
 
     @classmethod
     def _iter_buckets(cls, period_from: date, period_to: date, bucket: Bucket) -> Iterable[tuple[date, date, str]]:

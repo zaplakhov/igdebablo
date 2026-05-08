@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.database import get_db
@@ -14,6 +14,7 @@ from app.models.user import User, UserGroup
 from app.models.wb_account import WBAccount
 from app.models.wb_advert_stats import WBAdvertStats
 from app.services.auth_service import AuthService
+from app.services.dashboard_sales_dynamics_service import DashboardSalesDynamicsService
 from app.utils.auth import get_password_hash
 
 
@@ -482,6 +483,7 @@ def test_dashboard_top_leaks_returns_items(client, db_session) -> None:
     assert set(payload.keys()) == {"dimension", "total", "not_enough_data", "items"}
     assert payload["dimension"] == "sku"
     assert len(payload["items"]) >= 1
+    assert payload["items"][0]["drr_pct"] == "12.00"
 
 
 def test_dashboard_top_leaks_ignores_unattributed_and_zero_sku_rows(client, db_session) -> None:
@@ -823,6 +825,84 @@ def test_dashboard_sales_dynamics_uses_backend_ssot_and_returns_empty_days(clien
     }
 
 
+def test_dashboard_sales_dynamics_reads_period_once_for_daily_buckets(db_session) -> None:
+    user = _create_user(db_session)
+    wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-dynamics-query-count", is_active=True)
+    db_session.add(wb_account)
+    db_session.commit()
+    db_session.refresh(wb_account)
+
+    db_session.add_all(
+        [
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7101",
+                sku="SKU-7101",
+                sale_dt=date(2026, 4, 10),
+                price=1000,
+                quantity=1,
+                commission=100,
+                logistics=80,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=10,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=500,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+            SalesData(
+                user_id=user.id,
+                wb_account_id=wb_account.id,
+                nm_id="7102",
+                sku="SKU-7102",
+                sale_dt=date(2026, 4, 11),
+                price=700,
+                quantity=1,
+                commission=70,
+                logistics=50,
+                storage_fee=0,
+                penalty=0,
+                acquiring_fee=7,
+                advertising=0,
+                cashback_commission_change=0,
+                cost_price=300,
+                operation_type="sale",
+                payment_reason="Продажа",
+                document_type="Продажа",
+            ),
+        ]
+    )
+    db_session.commit()
+    user_id = user.id
+    wb_account_id = wb_account.id
+
+    select_statements: list[str] = []
+
+    def capture_select(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+        if statement.lstrip().lower().startswith("select"):
+            select_statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", capture_select)
+    try:
+        response = DashboardSalesDynamicsService.build_dynamics(
+            db_session,
+            user_id=user_id,
+            period_from=date(2026, 4, 10),
+            period_to=date(2026, 4, 12),
+            wb_account_id=wb_account_id,
+            bucket="day",
+        )
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", capture_select)
+
+    assert len(response.series) == 3
+    assert len(select_statements) <= 4
+
+
 def test_dashboard_ads_mini_pnl_returns_totals_and_series(client, db_session) -> None:
     user = _create_user(db_session)
     wb_account = WBAccount(user_id=user.id, api_key="secret", seller_id="seller-5", is_active=True)
@@ -880,3 +960,6 @@ def test_dashboard_ads_mini_pnl_returns_totals_and_series(client, db_session) ->
     assert set(payload.keys()) == {"source", "has_data", "totals", "series"}
     assert payload["source"] == "WBAdvertStats"
     assert isinstance(payload["series"], list)
+    assert payload["totals"]["profit_contribution"] == "335.00"
+    assert payload["series"][1]["bucket_start"] == "2026-03-08"
+    assert payload["series"][1]["gross_profit"] == "335.00"

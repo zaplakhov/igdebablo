@@ -12,7 +12,6 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.sales_data import SalesData
-from app.models.wb_account import WBAccount
 from app.models.wb_advert_stats import WBAdvertStats
 from app.schemas.dashboard import DashboardTopLeaksItem, DashboardTopLeaksResponse, DashboardTrend
 from app.services.dashboard_formulas_service import DashboardFormulasService
@@ -34,13 +33,6 @@ class LeakBucket:
 
 class DashboardTopLeaksService:
     INVALID_SKU_KEYS = {"", "none", "null", "unknown", "nan", "0", "unknown-sku"}
-
-    @classmethod
-    def _get_account_ids(cls, db: Session, user_id: int, wb_account_id: Optional[int]) -> list[int]:
-        query = db.query(WBAccount.id).filter(WBAccount.user_id == user_id)
-        if wb_account_id is not None:
-            query = query.filter(WBAccount.id == wb_account_id)
-        return [account_id for (account_id,) in query.all()]
 
     @classmethod
     def _sku_bucket_key(cls, row: SalesData) -> Optional[str]:
@@ -79,28 +71,19 @@ class DashboardTopLeaksService:
         wb_account_id: Optional[int] = None,
         delivery_type: Optional[str] = None,
     ) -> DashboardTopLeaksResponse:
-        account_ids = cls._get_account_ids(db, user_id, wb_account_id)
+        account_ids, sales_rows = DashboardKpiFacade.fetch_canonical_sales_rows(
+            db,
+            user_id=user_id,
+            period_from=period_from,
+            period_to=period_to,
+            wb_account_id=wb_account_id,
+            delivery_type=delivery_type,
+        )
         if not account_ids:
             return DashboardTopLeaksResponse(dimension=dimension, total=0, not_enough_data=True, items=[])
 
-        sales_query = db.query(SalesData).filter(
-            SalesData.user_id == user_id,
-            SalesData.sale_dt >= period_from,
-            SalesData.sale_dt <= period_to,
-            SalesData.wb_account_id.in_(account_ids),
-        )
-        if delivery_type:
-            sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
-
-        sales_query = DashboardKpiFacade.apply_canonical_pnl_filter(
-            db,
-            sales_query,
-            account_ids=account_ids,
-            period_from=period_from,
-            period_to=period_to,
-        )
-        sales_rows = sales_query.all()
         buckets: dict[str, LeakBucket] = {}
+        advert_bucket_id_by_nm_id: dict[str, str] = {}
 
         for row in sales_rows:
             if dimension == "category":
@@ -111,6 +94,9 @@ class DashboardTopLeaksService:
                 if bucket_id is None:
                     continue
                 bucket_name = bucket_id
+                nm_id_key = str(getattr(row, "nm_id", None) or "").strip()
+                if nm_id_key:
+                    advert_bucket_id_by_nm_id[nm_id_key] = bucket_id
 
             if bucket_id not in buckets:
                 buckets[bucket_id] = LeakBucket(
@@ -125,42 +111,13 @@ class DashboardTopLeaksService:
                 )
 
             bucket = buckets[bucket_id]
-            row_date = row.sale_dt
-            price = DashboardFormulasService.to_decimal(getattr(row, "price", None))
-            quantity = abs(int(getattr(row, "quantity", 0) or 0)) or 1
-            op_type = DashboardKpiFacade._row_operation_type(row)
-            payment_reason = str(getattr(row, "payment_reason", "") or "")
-            document_type = str(getattr(row, "document_type", "") or "")
-            is_sale = DashboardKpiFacade._is_sale_row(op_type, payment_reason, document_type, row)
-            is_return = DashboardKpiFacade._is_return_row(op_type, payment_reason, document_type, row)
+            contribution = DashboardKpiFacade.build_sales_row_contribution(row)
 
-            gross_value = price * quantity
-            sale_value = gross_value if is_sale else Decimal("0")
-            return_value = gross_value if is_return else Decimal("0")
-            revenue = sale_value - return_value
-
-            cost = DashboardFormulasService.to_decimal(getattr(row, "cost_price", None)) if is_sale else Decimal("0")
-            commission = Decimal("0")
-            if is_sale or is_return:
-                sign = Decimal("-1") if is_return else Decimal("1")
-                commission += sign * DashboardKpiFacade._row_marketplace_commission_value(row, gross_value)
-            elif DashboardKpiFacade._is_commission_row(op_type, is_sale, is_return):
-                commission += DashboardFormulasService.to_decimal(getattr(row, "commission", None))
-            if not (is_sale or is_return) and DashboardKpiFacade._is_commission_adjustment_row(op_type):
-                commission += DashboardFormulasService.to_decimal(getattr(row, "cashback_commission_change", None))
-            logistics = DashboardFormulasService.to_decimal(getattr(row, "logistics", None)) if DashboardKpiFacade._is_logistics_row(op_type, is_sale, is_return) else Decimal("0")
-            storage = DashboardFormulasService.to_decimal(getattr(row, "storage_fee", None)) if DashboardKpiFacade._is_storage_row(op_type) else Decimal("0")
-            acquiring = DashboardFormulasService.to_decimal(getattr(row, "acquiring_fee", None)) if DashboardKpiFacade._is_acquiring_row(op_type, is_sale, is_return) else Decimal("0")
-            if is_return:
-                acquiring = -abs(acquiring)
-            penalty = abs(DashboardFormulasService.to_decimal(getattr(row, "penalty", None))) if DashboardKpiFacade._is_penalty_row(op_type) else Decimal("0")
-            gross_profit = revenue - (cost + commission + logistics + storage + acquiring + penalty)
-
-            bucket.revenue += revenue
-            bucket.gross_profit += gross_profit
-            bucket.returns += return_value
-            bucket.logistics += logistics
-            bucket.trend[row_date] += gross_profit
+            bucket.revenue += contribution.revenue
+            bucket.gross_profit += contribution.gross_profit
+            bucket.returns += contribution.return_value
+            bucket.logistics += contribution.logistics
+            bucket.trend[contribution.row_date] += contribution.gross_profit
 
         ad_query = db.query(WBAdvertStats).filter(
             WBAdvertStats.user_id == user_id,
@@ -172,9 +129,10 @@ class DashboardTopLeaksService:
             if dimension == "category":
                 continue
             nm_id_key = str(getattr(ad_row, "nm_id", None) or "")
+            bucket_id = advert_bucket_id_by_nm_id.get(nm_id_key, nm_id_key)
             spend = DashboardFormulasService.to_decimal(getattr(ad_row, "spend", None))
-            if nm_id_key in buckets:
-                buckets[nm_id_key].ad_spend += spend
+            if bucket_id in buckets:
+                buckets[bucket_id].ad_spend += spend
 
         threshold_config = DashboardThresholdsService.get_config(db, user_id)
 

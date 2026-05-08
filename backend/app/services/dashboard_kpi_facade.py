@@ -3,7 +3,7 @@ Facade для summary-first Dashboard v2 Slice 1.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Iterable, Optional
@@ -30,6 +30,10 @@ from app.services.wb_finance_ledger import FINANCE_SOURCE_API
 from app.services.wb_query_service import WBQueryService
 
 
+def _zero_decimal() -> Decimal:
+    return Decimal("0")
+
+
 @dataclass
 class PeriodMetrics:
     sold: Decimal
@@ -49,6 +53,81 @@ class PeriodMetrics:
     drr_pct: Decimal | None
     logistics_pct: Decimal | None
     returns_pct: Decimal | None
+
+
+@dataclass(frozen=True)
+class SalesRowContribution:
+    row_date: date
+    sale_value: Decimal
+    return_value: Decimal
+    revenue: Decimal
+    cost: Decimal
+    commission: Decimal
+    logistics: Decimal
+    storage: Decimal
+    acquiring: Decimal
+    penalty: Decimal
+    gross_profit: Decimal
+
+
+@dataclass
+class PeriodMetricTotals:
+    sold: Decimal = field(default_factory=_zero_decimal)
+    returns: Decimal = field(default_factory=_zero_decimal)
+    cost: Decimal = field(default_factory=_zero_decimal)
+    commission: Decimal = field(default_factory=_zero_decimal)
+    logistics: Decimal = field(default_factory=_zero_decimal)
+    storage: Decimal = field(default_factory=_zero_decimal)
+    acquiring: Decimal = field(default_factory=_zero_decimal)
+    penalty: Decimal = field(default_factory=_zero_decimal)
+
+    def add_contribution(self, contribution: SalesRowContribution) -> None:
+        self.sold += contribution.sale_value
+        self.returns += contribution.return_value
+        self.cost += contribution.cost
+        self.commission += contribution.commission
+        self.logistics += contribution.logistics
+        self.storage += contribution.storage
+        self.acquiring += contribution.acquiring
+        self.penalty += contribution.penalty
+
+    def to_period_metrics(self, advertising: Decimal) -> PeriodMetrics:
+        revenue = DashboardFormulasService.revenue(self.sold, self.returns)
+        expenses = DashboardFormulasService.expenses(
+            cost=self.cost,
+            commission=self.commission,
+            logistics=self.logistics,
+            storage=self.storage,
+            advertising=advertising,
+            acquiring=self.acquiring,
+            penalty=self.penalty,
+        )
+        gross_profit = DashboardFormulasService.gross_profit(revenue, expenses)
+        margin_pct = DashboardFormulasService.ratio(gross_profit, revenue).value
+        roi_pct = DashboardFormulasService.ratio(gross_profit, self.cost).value
+        drr_pct = DashboardFormulasService.ratio(advertising, revenue).value
+        logistics_pct = DashboardFormulasService.ratio(self.logistics, revenue).value
+        returns_pct = DashboardFormulasService.ratio(self.returns, revenue).value
+
+        return PeriodMetrics(
+            sold=self.sold,
+            returns=self.returns,
+            revenue=revenue,
+            cost=self.cost,
+            commission=self.commission,
+            logistics=self.logistics,
+            storage=self.storage,
+            advertising=advertising,
+            acquiring=self.acquiring,
+            penalty=self.penalty,
+            expenses=expenses,
+            gross_profit=gross_profit,
+            margin_pct=margin_pct,
+            roi_pct=roi_pct,
+            drr_pct=drr_pct,
+            logistics_pct=logistics_pct,
+            returns_pct=returns_pct,
+        )
 
 
 class DashboardKpiFacade:
@@ -142,7 +221,7 @@ class DashboardKpiFacade:
         return [account_id for (account_id,) in query.all()]
 
     @classmethod
-    def _calculate_period_metrics(
+    def fetch_canonical_sales_rows(
         cls,
         db: Session,
         *,
@@ -151,10 +230,10 @@ class DashboardKpiFacade:
         period_to: date,
         wb_account_id: Optional[int],
         delivery_type: Optional[str],
-    ) -> PeriodMetrics:
+    ) -> tuple[list[int], list[SalesData]]:
         account_ids = cls._get_account_ids(db, user_id, wb_account_id)
         if not account_ids:
-            return cls._empty_period_metrics()
+            return [], []
 
         sales_query = db.query(SalesData).filter(
             SalesData.user_id == user_id,
@@ -162,7 +241,6 @@ class DashboardKpiFacade:
             SalesData.sale_dt <= period_to,
             SalesData.wb_account_id.in_(account_ids),
         )
-
         if delivery_type:
             sales_query = sales_query.filter(SalesData.delivery_type == delivery_type)
 
@@ -173,57 +251,33 @@ class DashboardKpiFacade:
             period_from=period_from,
             period_to=period_to,
         )
-        sales_rows = sales_query.all()
-        sold = Decimal("0")
-        returns = Decimal("0")
-        cost = Decimal("0")
-        commission = Decimal("0")
-        logistics = Decimal("0")
-        storage = Decimal("0")
-        acquiring = Decimal("0")
-        penalty = Decimal("0")
+        return account_ids, sales_query.all()
 
+    @classmethod
+    def _calculate_period_metrics(
+        cls,
+        db: Session,
+        *,
+        user_id: int,
+        period_from: date,
+        period_to: date,
+        wb_account_id: Optional[int],
+        delivery_type: Optional[str],
+    ) -> PeriodMetrics:
+        account_ids, sales_rows = cls.fetch_canonical_sales_rows(
+            db,
+            user_id=user_id,
+            period_from=period_from,
+            period_to=period_to,
+            wb_account_id=wb_account_id,
+            delivery_type=delivery_type,
+        )
+        if not account_ids:
+            return cls._empty_period_metrics()
+
+        totals = PeriodMetricTotals()
         for row in sales_rows:
-            op_type = cls._row_operation_type(row)
-            payment_reason = str(getattr(row, "payment_reason", "") or "")
-            document_type = str(getattr(row, "document_type", "") or "")
-            price = DashboardFormulasService.to_decimal(getattr(row, "price", None))
-            quantity = abs(int(getattr(row, "quantity", 0) or 0)) or 1
-
-            is_sale = cls._is_sale_row(op_type, payment_reason, document_type, row)
-            is_return = cls._is_return_row(op_type, payment_reason, document_type, row)
-
-            if is_sale:
-                sold += price * quantity
-            if is_return:
-                returns += price * quantity
-
-            if is_sale or is_return:
-                # В sales_data cost_price хранится как сумма по строке операции.
-                cost_value = DashboardFormulasService.to_decimal(getattr(row, "cost_price", None))
-                cost += -cost_value if is_return else cost_value
-
-            if is_sale or is_return:
-                sign = Decimal("-1") if is_return else Decimal("1")
-                commission += sign * cls._row_marketplace_commission_value(row, price * quantity)
-            elif cls._is_commission_row(op_type, is_sale, is_return):
-                commission += DashboardFormulasService.to_decimal(getattr(row, "commission", None))
-            if not (is_sale or is_return) and cls._is_commission_adjustment_row(op_type):
-                commission += DashboardFormulasService.to_decimal(getattr(row, "cashback_commission_change", None))
-
-            if cls._is_logistics_row(op_type, is_sale, is_return):
-                logistics += DashboardFormulasService.to_decimal(getattr(row, "logistics", None))
-            if cls._is_storage_row(op_type):
-                storage += DashboardFormulasService.to_decimal(getattr(row, "storage_fee", None))
-            if cls._is_acquiring_row(op_type, is_sale, is_return):
-                acquiring_value = DashboardFormulasService.to_decimal(getattr(row, "acquiring_fee", None))
-                acquiring += -abs(acquiring_value) if is_return else acquiring_value
-            if cls._is_penalty_row(op_type):
-                penalty += abs(DashboardFormulasService.to_decimal(getattr(row, "penalty", None)))
-            if cls._is_pnl_included(row) and cls._is_deduction_row(op_type):
-                penalty += abs(DashboardFormulasService.to_decimal(getattr(row, "deduction", None)))
-            if cls._is_pnl_included(row) and cls._is_additional_payment_row(op_type):
-                penalty -= DashboardFormulasService.to_decimal(getattr(row, "additional_payment", None))
+            totals.add_contribution(cls.build_sales_row_contribution(row))
 
         advertising = DashboardFormulasService.to_decimal(
             db.query(func.sum(WBAdvertStats.spend)).filter(
@@ -234,42 +288,7 @@ class DashboardKpiFacade:
             ).scalar()
         )
 
-        revenue = DashboardFormulasService.revenue(sold, returns)
-        expenses = DashboardFormulasService.expenses(
-            cost=cost,
-            commission=commission,
-            logistics=logistics,
-            storage=storage,
-            advertising=advertising,
-            acquiring=acquiring,
-            penalty=penalty,
-        )
-        gross_profit = DashboardFormulasService.gross_profit(revenue, expenses)
-        margin_pct = DashboardFormulasService.ratio(gross_profit, revenue).value
-        roi_pct = DashboardFormulasService.ratio(gross_profit, cost).value
-        drr_pct = DashboardFormulasService.ratio(advertising, revenue).value
-        logistics_pct = DashboardFormulasService.ratio(logistics, revenue).value
-        returns_pct = DashboardFormulasService.ratio(returns, revenue).value
-
-        return PeriodMetrics(
-            sold=sold,
-            returns=returns,
-            revenue=revenue,
-            cost=cost,
-            commission=commission,
-            logistics=logistics,
-            storage=storage,
-            advertising=advertising,
-            acquiring=acquiring,
-            penalty=penalty,
-            expenses=expenses,
-            gross_profit=gross_profit,
-            margin_pct=margin_pct,
-            roi_pct=roi_pct,
-            drr_pct=drr_pct,
-            logistics_pct=logistics_pct,
-            returns_pct=returns_pct,
-        )
+        return totals.to_period_metrics(advertising)
 
     @classmethod
     def calculate_period_metrics(
@@ -316,6 +335,69 @@ class DashboardKpiFacade:
     @staticmethod
     def _row_operation_type(row: SalesData) -> str:
         return str(getattr(row, "operation_type", "") or "").lower()
+
+    @classmethod
+    def build_sales_row_contribution(cls, row: SalesData) -> SalesRowContribution:
+        op_type = cls._row_operation_type(row)
+        payment_reason = str(getattr(row, "payment_reason", "") or "")
+        document_type = str(getattr(row, "document_type", "") or "")
+        price = DashboardFormulasService.to_decimal(getattr(row, "price", None))
+        quantity = abs(int(getattr(row, "quantity", 0) or 0)) or 1
+        gross_value = price * quantity
+
+        is_sale = cls._is_sale_row(op_type, payment_reason, document_type, row)
+        is_return = cls._is_return_row(op_type, payment_reason, document_type, row)
+
+        sale_value = gross_value if is_sale else Decimal("0")
+        return_value = gross_value if is_return else Decimal("0")
+        revenue = sale_value - return_value
+
+        cost = Decimal("0")
+        if is_sale or is_return:
+            # В sales_data cost_price хранится как сумма по строке операции.
+            cost_value = DashboardFormulasService.to_decimal(getattr(row, "cost_price", None))
+            cost = -cost_value if is_return else cost_value
+
+        commission = Decimal("0")
+        if is_sale or is_return:
+            sign = Decimal("-1") if is_return else Decimal("1")
+            commission += sign * cls._row_marketplace_commission_value(row, gross_value)
+        elif cls._is_commission_row(op_type, is_sale, is_return):
+            commission += DashboardFormulasService.to_decimal(getattr(row, "commission", None))
+        if not (is_sale or is_return) and cls._is_commission_adjustment_row(op_type):
+            commission += DashboardFormulasService.to_decimal(getattr(row, "cashback_commission_change", None))
+
+        logistics = (
+            DashboardFormulasService.to_decimal(getattr(row, "logistics", None))
+            if cls._is_logistics_row(op_type, is_sale, is_return)
+            else Decimal("0")
+        )
+        storage = DashboardFormulasService.to_decimal(getattr(row, "storage_fee", None)) if cls._is_storage_row(op_type) else Decimal("0")
+        acquiring = Decimal("0")
+        if cls._is_acquiring_row(op_type, is_sale, is_return):
+            acquiring_value = DashboardFormulasService.to_decimal(getattr(row, "acquiring_fee", None))
+            acquiring = -abs(acquiring_value) if is_return else acquiring_value
+
+        penalty = abs(DashboardFormulasService.to_decimal(getattr(row, "penalty", None))) if cls._is_penalty_row(op_type) else Decimal("0")
+        if cls._is_pnl_included(row) and cls._is_deduction_row(op_type):
+            penalty += abs(DashboardFormulasService.to_decimal(getattr(row, "deduction", None)))
+        if cls._is_pnl_included(row) and cls._is_additional_payment_row(op_type):
+            penalty -= DashboardFormulasService.to_decimal(getattr(row, "additional_payment", None))
+
+        gross_profit = revenue - (cost + commission + logistics + storage + acquiring + penalty)
+        return SalesRowContribution(
+            row_date=row.sale_dt,
+            sale_value=sale_value,
+            return_value=return_value,
+            revenue=revenue,
+            cost=cost,
+            commission=commission,
+            logistics=logistics,
+            storage=storage,
+            acquiring=acquiring,
+            penalty=penalty,
+            gross_profit=gross_profit,
+        )
 
     @classmethod
     def apply_canonical_pnl_filter(
