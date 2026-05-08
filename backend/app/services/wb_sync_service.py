@@ -3,15 +3,13 @@
 """
 from sqlalchemy.orm import Session
 from datetime import date, datetime
-from typing import List, Dict
 import logging
 
-from app.models.sales_data import SalesData
 from app.models.order_data import OrderData
-from app.models.cost_price import CostPrice
 from app.services.wb_client import WildberriesClient
 from app.utils.wb_parser import normalize_order_data
-from app.services.wb_finance_ledger import normalize_finance_report_row, record_finance_reconciliation
+from app.services.wb_finance_ledger import record_finance_reconciliation
+from app.services.wb_sales_importer import load_cost_price_map, upsert_finance_report_rows
 from app.utils.encryption import decrypt_token
 from app.repositories.wb_repository import WBRepository
 
@@ -116,160 +114,14 @@ class WBSyncService:
                              f"Возможно, у токена нет прав на финансовые данные. "
                              f"Поля первой записи: {list(first_sale.keys())}")
 
-        # Получаем себестоимость для всех SKU пользователя
-        cost_prices = {
-            cp.sku: cp.cost_price
-            for cp in db.query(CostPrice).filter(
-                CostPrice.user_id == wb_account.user_id
-            ).all()
-        }
-
-        # Сохраняем данные в БД с использованием bulk операций
-        count = 0
-        skipped_existing = 0
-        skipped_invalid = 0
-        updated_existing = 0
-        total_commission = 0
-        total_logistics = 0
-        returns_saved = 0
-
-        # Проверяем, сколько записей уже есть в БД для этого периода
-        existing_count = db.query(SalesData).filter(
-            SalesData.user_id == wb_account.user_id,
-            SalesData.wb_account_id == wb_account_id,
-            SalesData.sale_dt >= date_from,
-            SalesData.sale_dt <= date_to,
-        ).count()
-        logger.debug("WB Sync: в БД уже есть %s записей для периода", existing_count)
-        logger.info(f"WB Sync: В БД уже есть {existing_count} записей для периода {date_from} - {date_to}")
-
-        # Получаем существующие srid для быстрой проверки (оптимизация)
-        existing_wb_rrd_ids = set(
-            db.query(SalesData.wb_rrd_id).filter(
-                SalesData.user_id == wb_account.user_id,
-                SalesData.wb_account_id == wb_account_id,
-                SalesData.wb_rrd_id.isnot(None)
-            ).distinct().all()
+        cost_price_map = load_cost_price_map(db, wb_account.user_id)
+        result = upsert_finance_report_rows(
+            db,
+            wb_account=wb_account,
+            rows=sales,
+            cost_price_map=cost_price_map,
         )
-        existing_wb_rrd_ids = {s[0] for s in existing_wb_rrd_ids if s[0]}
-        logger.info(f"WB Sync: Найдено {len(existing_wb_rrd_ids)} существующих wb_rrd_id для быстрой проверки")
-
-        # Подготавливаем данные для bulk вставки
-        bulk_insert_data = []
-        BULK_BATCH_SIZE = 500  # Размер батча для bulk операций
-
-        for idx, sale in enumerate(sales):
-            try:
-                normalized = normalize_finance_report_row(
-                    sale,
-                    cost_prices.get(sale.get("vendorCode")) or cost_prices.get(str(sale.get("nmId") or "")),
-                )
-                operation_type = normalized.get("operation_type")
-
-                # Логируем первую нормализованную запись с типом операции (расширенное логирование)
-                if idx == 0:
-                    logger.info(f"WB Sync: Пример нормализованной записи: nm_id={normalized.get('nm_id')}, "
-                               f"sale_dt={normalized.get('sale_dt')}, price={normalized.get('price')}, "
-                               f"payment_reason={normalized.get('payment_reason')}, "
-                               f"document_type={normalized.get('document_type')}, "
-                               f"operation_type={operation_type}, "
-                               f"return_quantity={normalized.get('return_quantity')}, "
-                               f"srid={normalized.get('srid')}, "
-                               f"wb_rrd_id={normalized.get('wb_rrd_id')}")
-
-                # Проверяем, не существует ли уже такая запись
-                srid = normalized.get("srid")
-                wb_rrd_id = normalized.get("wb_rrd_id")
-                is_existing = False
-                existing = None
-
-                if wb_rrd_id and wb_rrd_id in existing_wb_rrd_ids:
-                    # Проверяем точно через запрос только если wb_rrd_id найден в set
-                    existing = db.query(SalesData).filter(
-                        SalesData.user_id == wb_account.user_id,
-                        SalesData.wb_account_id == wb_account_id,
-                        SalesData.wb_rrd_id == wb_rrd_id
-                    ).first()
-                    if existing:
-                        is_existing = True
-                elif not wb_rrd_id:
-                    # Fallback на старую логику если нет srid
-                    existing = db.query(SalesData).filter(
-                        SalesData.user_id == wb_account.user_id,
-                        SalesData.wb_account_id == wb_account_id,
-                        SalesData.nm_id == normalized["nm_id"],
-                        SalesData.sale_dt == normalized["sale_dt"],
-                    ).first()
-                    if existing:
-                        is_existing = True
-
-                if not is_existing:
-                    # Подготавливаем данные для bulk вставки
-                    insert_dict = {
-                        "user_id": wb_account.user_id,
-                        "wb_account_id": wb_account_id,
-                        **normalized
-                    }
-                    bulk_insert_data.append(insert_dict)
-                    count += 1
-                    # Суммируем для статистики
-                    total_commission += float(normalized.get("commission", 0))
-                    total_logistics += float(normalized.get("logistics", 0))
-
-                    # Добавляем srid в set для последующих проверок
-                    if wb_rrd_id:
-                        existing_wb_rrd_ids.add(wb_rrd_id)
-
-                    # Выполняем bulk вставку батчами
-                    if len(bulk_insert_data) >= BULK_BATCH_SIZE:
-                        try:
-                            db.bulk_insert_mappings(SalesData, bulk_insert_data)
-                            db.commit()
-                            logger.info(f"WB Sync: Bulk вставка {len(bulk_insert_data)} записей (всего обработано: {count})")
-                            bulk_insert_data = []
-                        except Exception as e:
-                            db.rollback()
-                            logger.error(f"WB Sync: Ошибка bulk вставки: {e}")
-                            # Fallback на обычную вставку при ошибке
-                            for item in bulk_insert_data:
-                                try:
-                                    sales_data = SalesData(**item)
-                                    db.add(sales_data)
-                                except:
-                                    pass
-                            db.commit()
-                            bulk_insert_data = []
-                else:
-                    if existing:
-                        for field_name, field_value in normalized.items():
-                            if field_name in {"cost_price", "profit", "roi", "margin"} and field_value is None:
-                                continue
-                            setattr(existing, field_name, field_value)
-                        existing.operation_type = operation_type
-                        updated_existing += 1
-                    skipped_existing += 1
-            except Exception as e:
-                skipped_invalid += 1
-                logger.warning(f"WB Sync: Ошибка обработки продажи {idx}: {e}, данные: {dict(list(sale.items())[:5])}")
-                continue
-
-        # Вставляем оставшиеся записи
-        if bulk_insert_data:
-            try:
-                db.bulk_insert_mappings(SalesData, bulk_insert_data)
-                db.commit()
-                logger.info(f"WB Sync: Финальная bulk вставка {len(bulk_insert_data)} записей")
-            except Exception as e:
-                db.rollback()
-                logger.error(f"WB Sync: Ошибка финальной bulk вставки: {e}")
-                # Fallback на обычную вставку
-                for item in bulk_insert_data:
-                    try:
-                        sales_data = SalesData(**item)
-                        db.add(sales_data)
-                    except:
-                        pass
-                db.commit()
+        db.commit()
 
         # Обновляем время последней синхронизации
         wb_account.last_sync_at = datetime.utcnow()
@@ -302,12 +154,12 @@ class WBSyncService:
             logger.warning(f"WB Sync: Ошибка инвалидации кэша (не критично): {e}")
 
         logger.info(f"WB Sync: Обработано {len(sales)} продаж. "
-                   f"Сохранено новых: {count}, обновлено существующих: {updated_existing}, пропущено (уже есть): {skipped_existing}, "
-                   f"пропущено (ошибка): {skipped_invalid}. "
-                   f"Возвратов в API: {len(returns_in_api)}, возвратов сохранено: {returns_saved}. "
-                   f"Суммарные расходы: commission={total_commission:.2f}, logistics={total_logistics:.2f}")
+                   f"Сохранено новых: {result.inserted}, обновлено существующих: {result.updated}, "
+                   f"пропущено (ошибка): {result.skipped_invalid}. "
+                   f"Возвратов в API: {len(returns_in_api)}. "
+                   f"Суммарные расходы: commission={result.total_commission:.2f}, logistics={result.total_logistics:.2f}")
 
-        return count + updated_existing
+        return result.inserted + result.updated
 
     @staticmethod
     async def sync_orders_data(

@@ -6,20 +6,19 @@ from sqlalchemy.orm import Session
 from celery import shared_task
 from app.models.wb_account import WBAccount
 from app.models.sync_task import SyncTask
-from app.models.sales_data import SalesData
-from app.models.cost_price import CostPrice
 from app.services.wb_sync_service import WBSyncService
 from app.services.wb_stats_client import WBRateLimitError, WBStatsClient
 from app.services.advertising_sync_service import AdvertisingSyncService
 from app.services.idempotency_store import IdempotencyStore
 from app.services.distributed_lock import DistributedLock
+from app.services.wb_sales_importer import apply_cost_prices_to_sales_period, upsert_finance_report_rows
 from app.tasks.wb_incremental_sync import (
     _get_seller_cooldown_seconds,
     _mark_task_pending_with_cooldown,
     _set_seller_cooldown_seconds,
 )
 from app.utils.encryption import decrypt_token
-from app.services.wb_finance_ledger import normalize_finance_report_row, record_finance_reconciliation
+from app.services.wb_finance_ledger import record_finance_reconciliation
 from app.utils.timezone import app_now
 from app.utils.cache import get_cache_client
 from decimal import Decimal
@@ -79,7 +78,6 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
     imported_count = 0
     rrdid = 0
     chunk_api_rows = []
-    BULK_BATCH_SIZE = 1000  # Размер батча для bulk вставки
 
     while True:
         try:
@@ -119,57 +117,21 @@ def sync_chunk(db: Session, client: WBStatsClient, wb_account: WBAccount,
                 len(sales_data),
             )
 
-            for item in sales_data:
-                normalized = normalize_finance_report_row(item)
-                wb_rrd_id = normalized.get("wb_rrd_id")
-                
-                # Finance API гарантирует уникальность строки отчета через rrdId.
-                if wb_rrd_id:
-                    existing = db.query(SalesData).filter(
-                        SalesData.user_id == wb_account.user_id,
-                        SalesData.wb_account_id == wb_account.id,
-                        SalesData.wb_rrd_id == wb_rrd_id
-                    ).first()
-                else:
-                    existing = db.query(SalesData).filter(
-                        SalesData.user_id == wb_account.user_id,
-                        SalesData.wb_account_id == wb_account.id,
-                        SalesData.nm_id == normalized["nm_id"],
-                        SalesData.sale_dt == normalized["sale_dt"],
-                    ).first()
-
-                if imported_count < 5:
-                    logger.info(f"[sync_chunk] Запись #{imported_count + 1}: "
-                               f"nm_id={normalized.get('nm_id')}, "
-                               f"wb_rrd_id={wb_rrd_id}, "
-                               f"srid={normalized.get('srid')}, "
-                               f"operation_type={normalized.get('operation_type')}, "
-                               f"price={normalized.get('price')}, "
-                               f"for_pay={normalized.get('for_pay_amount')}")
-
-                if not existing:
-                    new_sale = SalesData(
-                        user_id=wb_account.user_id,
-                        wb_account_id=wb_account.id,
-                        **normalized,
-                    )
-                    db.add(new_sale)
-                else:
-                    for field_name, field_value in normalized.items():
-                        if field_name in {"cost_price", "profit", "roi", "margin"} and field_value is None:
-                            continue
-                        setattr(existing, field_name, field_value)
-
-                imported_count += 1
-                
-                # Коммитим батчами для оптимизации (каждые BULK_BATCH_SIZE записей)
-                if imported_count % BULK_BATCH_SIZE == 0:
-                    db.commit()
-                    logger.info(f"[sync_chunk] Сохранено {imported_count} записей (батч)")
-
-            # Финальный коммит для оставшихся записей
+            result = upsert_finance_report_rows(
+                db,
+                wb_account=wb_account,
+                rows=sales_data,
+                batch_size=1000,
+            )
+            imported_count += result.processed
             db.commit()
-            logger.info(f"[sync_chunk] Всего сохранено {imported_count} записей за чанк {chunk_start} - {chunk_end}")
+            logger.info(
+                "[sync_chunk] Страница сохранена: новых=%s, обновлено=%s, ошибок=%s",
+                result.inserted,
+                result.updated,
+                result.skipped_invalid,
+            )
+            logger.info(f"[sync_chunk] Всего обработано {imported_count} записей за чанк {chunk_start} - {chunk_end}")
 
             rrdid = sales_data[-1].get('rrdId') or sales_data[-1].get('rrd_id') or 0
 
@@ -578,68 +540,24 @@ def sync_wb_full_history_impl(self, task_id: int, wb_account_id: int, date_from_
         # Применяем себестоимость к новым продажам после полной синхронизации
         try:
             logger.info(f"[sync_wb_full_history_impl] Начало применения себестоимости к новым продажам")
-            
-            # Получаем все себестоимости пользователя
-            cost_prices = db.query(CostPrice).filter(
-                CostPrice.user_id == wb_account.user_id
-            ).all()
-            
-            if cost_prices:
-                logger.info(f"[sync_wb_full_history_impl] Найдено {len(cost_prices)} записей себестоимости для применения")
-                
-                # Получаем период синхронизации из задачи
-                sync_date_from = task.date_from if task.date_from else WB_DATA_AVAILABLE_FROM
-                sync_date_to = task.date_to if task.date_to else date.today()
-                
-                # Получаем новые продажи за период (без себестоимости или с нулевой себестоимостью)
-                new_sales = db.query(SalesData).filter(
-                    SalesData.wb_account_id == wb_account_id,
-                    SalesData.sale_dt >= sync_date_from,
-                    SalesData.sale_dt <= sync_date_to,
-                    (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
-                ).all()
-                
-                logger.info(f"[sync_wb_full_history_impl] Найдено {len(new_sales)} новых продаж без себестоимости")
-                
-                # Применяем себестоимость только к продажам за период
-                updated_count = 0
-                for cp in cost_prices:
-                    # Ищем продажи за период с данным SKU
-                    sales_to_update = db.query(SalesData).filter(
-                        SalesData.wb_account_id == wb_account_id,
-                        SalesData.sale_dt >= sync_date_from,
-                        SalesData.sale_dt <= sync_date_to,
-                        ((SalesData.nm_id == cp.sku) | (SalesData.sku == cp.sku)),
-                        (SalesData.cost_price.is_(None)) | (SalesData.cost_price == 0)
-                    ).all()
-                    
-                    if sales_to_update:
-                        for sale in sales_to_update:
-                            sale.cost_price = cp.cost_price
-                            # Пересчитываем прибыль, ROI и маржу с использованием Decimal для точности
-                            quantity = abs(sale.quantity)
-                            cost_price_decimal = Decimal(str(cp.cost_price))
-                            total_cost = cost_price_decimal * quantity
-                            total_revenue = Decimal(str(sale.price)) * quantity
-                            total_expenses = (
-                                Decimal(str(sale.commission)) +
-                                Decimal(str(sale.logistics)) +
-                                Decimal(str(sale.storage_fee or 0)) +
-                                abs(Decimal(str(sale.penalty or 0))) +
-                                abs(Decimal(str(getattr(sale, "deduction", 0) or 0))) -
-                                Decimal(str(getattr(sale, "additional_payment", 0) or 0)) +
-                                Decimal(str(sale.acquiring_fee or 0)) +
-                                Decimal(str(sale.advertising or 0))
-                            )
-                            profit = total_revenue - total_cost - total_expenses
-                            sale.profit = float(profit)
-                            if total_cost > 0:
-                                sale.roi = float((profit / total_cost) * 100)
-                            if total_revenue > 0:
-                                sale.margin = float((profit / total_revenue) * 100)
-                            updated_count += 1
-                
-                logger.info(f"[sync_wb_full_history_impl] Применена себестоимость к {updated_count} новым продажам")
+            sync_date_from = task.date_from if task.date_from else WB_DATA_AVAILABLE_FROM
+            sync_date_to = task.date_to if task.date_to else date.today()
+            cost_result = apply_cost_prices_to_sales_period(
+                db,
+                user_id=wb_account.user_id,
+                wb_account_id=wb_account_id,
+                date_from=sync_date_from,
+                date_to=sync_date_to,
+                operation_types=None,
+            )
+            if cost_result.cost_prices_count:
+                logger.info(
+                    "[sync_wb_full_history_impl] Себестоимость применена к %s строкам, кандидатов=%s, совпадения nm_id=%s, sku=%s",
+                    cost_result.updated_count,
+                    cost_result.candidates_count,
+                    cost_result.matches_by_nm_id,
+                    cost_result.matches_by_sku,
+                )
             else:
                 logger.info(f"[sync_wb_full_history_impl] Нет загруженной себестоимости для применения")
         except Exception as e:
