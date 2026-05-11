@@ -17,10 +17,6 @@ This file contains guidelines for agentic coding tools working on this codebase.
  - `npm run lint` - Run ESLint
  - `npm run typecheck` - Run TypeScript type checking
 
- ### AI/Genkit
- - `npm run genkit:dev` - Start Genkit dev server
- - `npm run genkit:watch` - Start Genkit in watch mode
-
   ### Backend
   - `./start_all.sh` - Start ALL services (PostgreSQL, Redis, Backend, Celery) from project root
   - `./stop_all.sh` - Stop all services
@@ -48,9 +44,7 @@ This file contains guidelines for agentic coding tools working on this codebase.
  - **Styling:** Tailwind CSS with CSS variables, shadcn/ui components
  - **Icons:** Lucide React
  - **State:** React hooks, Context API (LanguageContext)
- - **Forms:** React Hook Form + Zod validation
  - **API:** Custom fetch wrapper with token-based auth
- - **AI:** Firebase Genkit (Google GenAI)
  - **Backend:** FastAPI, SQLAlchemy, Alembic
  - **Database:** PostgreSQL
  - **Queue:** Redis + Celery (for async tasks like WB data sync)
@@ -219,37 +213,13 @@ export async function GET() {
 }
 ```
 
-**Layouts:** Wrap children with providers
-```tsx
-// src/app/(app)/layout.tsx
-"use client"
-
-import { SidebarProvider } from "@/components/ui/sidebar"
-
-export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <SidebarProvider>
-      {/* ... */}
-      {children}
-    </SidebarProvider>
-  )
-}
-```
+**Layouts:** Protected routes use `src/app/(app)/layout.tsx`, with navigation and user actions implemented directly in the header.
 
 ## Project-Specific Patterns
-
-### Forms
-- Use React Hook Form with Zod schemas
-- Form components from `@/components/ui/form`
 
 ### Toast Notifications
 - Use `useToast()` hook from `@/hooks/use-toast`
 - Toast components in `@/components/ui/toast` and `@/components/ui/toaster`
-
-### Sidebar Layout
-- Protected routes use `@/components/ui/sidebar`
-- Sidebar navigation in `@/components/common/SidebarNav`
-- Layout in `src/app/(app)/layout.tsx`
 
 ### Backend Integration
 - Backend runs on port 8000 (configurable via `NEXT_PUBLIC_API_URL`)

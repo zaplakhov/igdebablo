@@ -159,15 +159,10 @@ CVE добавленные в allowlist ОБЯЗАТЕЛЬНО включают:
 
 | Advisory ID | Package | Owner | ETA | Rationale & Mitigation |
 |-------------|---------|-------|-----|------------------------|
-| GHSA-345p-7cg4-v4c7 | @modelcontextprotocol/sdk | @team-ai | 2026-08-01 | Transitive via genkit ecosystem. Requires major Genkit upgrade. Mitigation: Network isolation, rate limiting, input validation |
-| GHSA-43fc-jf86-j433 | axios | @team-ai | 2026-06-01 | Transitive in genkit/firebase-admin chain. Needs staged migration. Mitigation: Backend proxy, CORS restrictions, timeout limits |
-| GHSA-43p4-m455-4f4j | @trpc/server | @team-ai | 2026-07-01 | High severity in genkit ecosystem. Requires coordinated major upgrade. Mitigation: JWT auth, rate limiting, Zod validation |
-| GHSA-8r9q-7v3j-jr4g | @modelcontextprotocol/sdk | @team-ai | 2026-08-01 | Additional high in genkit MCP SDK. Part of transitive chain. Mitigation: Network isolation, rate limiting |
-| GHSA-w48q-cv73-mx4w | @modelcontextprotocol/sdk | @team-ai | 2026-08-01 | Additional high in genkit MCP SDK. Part of transitive chain. Mitigation: Network isolation, rate limiting |
+| Нет активных high/critical allowlist entries | - | - | - | Genkit/Firebase legacy-зависимости удалены; high/critical audit gate больше не требует исключений. |
 
 ---
 
 ## Заключение
 
 Код имеет хорошую базовую защиту от основных уязвимостей. Найденные проблемы были исправлены. Основные рекомендации касаются улучшения архитектуры безопасности (httpOnly cookies) и дополнительных мер защиты (CSRF, security headers).
-

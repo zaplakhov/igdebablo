@@ -392,31 +392,9 @@ class WBSyncService:
             raise
 ```
 
-### Frontend TypeScript
+### Frontend
 
-```typescript
-import { FeatureFlagName, executeWithFeatureFlag } from "@/lib/features";
-
-const syncWBData = async (userId: number, accountId: number) => {
-  return await executeWithFeatureFlag(
-    FeatureFlagName.SYNC_IDEMPOTENT_V2,
-    async () => {
-      // Новый путь с idempotency и lock
-      const response = await fetch(`/api/wb/sync/v2/${accountId}`, {
-        method: "POST",
-      });
-      return response.json();
-    },
-    async () => {
-      // Старый путь
-      const response = await fetch(`/api/wb/sync/${accountId}`, {
-        method: "POST",
-      });
-      return response.json();
-    }
-  );
-};
-```
+Frontend feature flags удалены из активного кода. Клиент использует стабильные API-контракты напрямую, а rollout/наблюдаемость feature flags остаются на backend/admin уровне.
 
 ---
 
@@ -426,7 +404,6 @@ const syncWBData = async (userId: number, accountId: number) => {
 - Admin API: `http://localhost:8000/api/admin/features/*` (admin only)
 - Rollout Playbook: `http://localhost:8000/api/admin/features/rollout/playbook`
 - Backend Feature Flags: `backend/app/features/README.md`
-- Frontend Feature Flags: `src/lib/features.ts`
 
 ---
 

@@ -101,13 +101,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# genkit
-.genkit/*
-
-# firebase
-firebase-debug.log
-firestore-debug.log
-
 # Session files (agent work logs)
 session-*.md
 
