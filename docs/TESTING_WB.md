@@ -1,5 +1,7 @@
 # Тестирование с реальным токеном Wildberries
 
+> Auth в текущей версии приложения работает через HttpOnly cookies. Для браузерной проверки достаточно выполнить `POST /api/auth/login` в Swagger/ReDoc или войти через frontend. Старые примеры с `Authorization: Bearer` остаются применимы только для ручных backend-запросов, если вы отдельно получили JWT; login endpoint больше не возвращает `access_token` в JSON.
+
 ## Получение API токена Wildberries
 
 ### Шаг 1: Вход в личный кабинет
@@ -35,12 +37,9 @@
 3. Зарегистрируйтесь или войдите:
    - `POST /api/auth/register` - регистрация
    - `POST /api/auth/login` - вход
-   - Скопируйте `access_token` из ответа
+   - backend выставит HttpOnly cookie
 
-4. Авторизуйтесь в Swagger:
-   - Нажмите кнопку **"Authorize"** вверху страницы
-   - Вставьте токен в формате: `Bearer <ваш_jwt_токен>`
-   - Нажмите **"Authorize"**
+4. Продолжайте выполнять защищенные endpoints в том же браузере/Swagger UI: cookie будет отправляться автоматически.
 
 5. Подключите аккаунт WB:
    - Endpoint: `POST /api/wb/accounts`
@@ -65,15 +64,15 @@ curl -X POST http://localhost:8000/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{"email": "test@example.com", "password": "password123"}'
 
-# 2. Вход и получение токена
-TOKEN=$(curl -X POST http://localhost:8000/api/auth/login \
+# 2. Вход и сохранение HttpOnly cookie
+COOKIE_JAR=/tmp/igdebablo.cookies
+curl -c "$COOKIE_JAR" -X POST http://localhost:8000/api/auth/login \
   -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "username=test@example.com&password=password123" \
-  | jq -r '.access_token')
+  -d "username=test@example.com&password=password123"
 
 # 3. Подключение аккаунта WB
 curl -X POST http://localhost:8000/api/wb/accounts \
-  -H "Authorization: Bearer $TOKEN" \
+  -b "$COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -d '{
     "api_key": "ваш_wb_api_токен",
@@ -82,7 +81,7 @@ curl -X POST http://localhost:8000/api/wb/accounts \
 
 # 4. Проверка подключенных аккаунтов
 curl -X GET http://localhost:8000/api/wb/accounts \
-  -H "Authorization: Bearer $TOKEN"
+  -b "$COOKIE_JAR"
 ```
 
 ### Вариант 3: Через Python скрипт
@@ -91,30 +90,27 @@ curl -X GET http://localhost:8000/api/wb/accounts \
 
 ```python
 import requests
-import json
 
 BASE_URL = "http://localhost:8000"
+session = requests.Session()
 
 # 1. Регистрация
-register_response = requests.post(
+register_response = session.post(
     f"{BASE_URL}/api/auth/register",
     json={"email": "test@example.com", "password": "password123"}
 )
 print("Регистрация:", register_response.json())
 
-# 2. Вход
-login_response = requests.post(
+# 2. Вход: cookie сохраняется в session
+login_response = session.post(
     f"{BASE_URL}/api/auth/login",
     data={"username": "test@example.com", "password": "password123"}
 )
-token = login_response.json()["access_token"]
-print("Токен получен")
+print("Вход:", login_response.json())
 
 # 3. Подключение WB аккаунта
-headers = {"Authorization": f"Bearer {token}"}
-wb_response = requests.post(
+wb_response = session.post(
     f"{BASE_URL}/api/wb/accounts",
-    headers=headers,
     json={
         "api_key": "ВАШ_WB_API_ТОКЕН",
         "seller_id": "ID_ПРОДАВЦА"
@@ -123,10 +119,7 @@ wb_response = requests.post(
 print("Подключение WB:", wb_response.json())
 
 # 4. Проверка аккаунтов
-accounts_response = requests.get(
-    f"{BASE_URL}/api/wb/accounts",
-    headers=headers
-)
+accounts_response = session.get(f"{BASE_URL}/api/wb/accounts")
 print("Аккаунты:", accounts_response.json())
 ```
 
@@ -148,8 +141,10 @@ python test_wb_connection.py
 ### Через cURL
 
 ```bash
+COOKIE_JAR=/tmp/igdebablo.cookies
+
 curl -X POST "http://localhost:8000/api/wb/sync/incremental?wb_account_id=1&date_from=2024-01-01" \
-  -H "Authorization: Bearer $TOKEN" \
+  -b "$COOKIE_JAR" \
   -H "Content-Type: application/json"
 ```
 
@@ -178,7 +173,7 @@ ART-003,1500.00
 
 ```bash
 curl -X POST http://localhost:8000/api/cost-prices/upload-csv \
-  -H "Authorization: Bearer $TOKEN" \
+  -b "$COOKIE_JAR" \
   -F "file=@cost_prices.csv"
 ```
 
@@ -186,25 +181,23 @@ curl -X POST http://localhost:8000/api/cost-prices/upload-csv \
 
 После синхронизации можно получить данные:
 
-### Продажи
+### Dashboard overview
 
 ```bash
-curl -X GET "http://localhost:8000/api/wb/sales?date_from=2024-01-01&date_to=2024-12-31" \
-  -H "Authorization: Bearer $TOKEN"
+curl -X POST http://localhost:8000/api/v1/dashboard/overview \
+  -b "$COOKIE_JAR" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "period": {"from": "2024-01-01", "to": "2024-12-31"},
+    "compare": "previous_period"
+  }'
 ```
 
-### Unit Economics
+### Sync tasks
 
 ```bash
-curl -X GET "http://localhost:8000/api/wb/unit-economics?date_from=2024-01-01&date_to=2024-12-31&group_by=sku" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-### KPI для дашборда
-
-```bash
-curl -X GET "http://localhost:8000/api/wb/dashboard?date_from=2024-01-01&date_to=2024-12-31" \
-  -H "Authorization: Bearer $TOKEN"
+curl -X GET http://localhost:8000/api/wb/sync-tasks \
+  -b "$COOKIE_JAR"
 ```
 
 ## Проверка работоспособности
@@ -214,7 +207,7 @@ curl -X GET "http://localhost:8000/api/wb/dashboard?date_from=2024-01-01&date_to
 ```bash
 # Должен вернуть список аккаунтов
 curl -X GET http://localhost:8000/api/wb/accounts \
-  -H "Authorization: Bearer $TOKEN"
+  -b "$COOKIE_JAR"
 ```
 
 ### Тест 2: Проверка синхронизации
@@ -222,16 +215,21 @@ curl -X GET http://localhost:8000/api/wb/accounts \
 ```bash
 # Синхронизация за последние 7 дней
 curl -X POST "http://localhost:8000/api/wb/sync/incremental" \
-  -H "Authorization: Bearer $TOKEN" \
+  -b "$COOKIE_JAR" \
   -H "Content-Type: application/json"
 ```
 
 ### Тест 3: Проверка данных
 
 ```bash
-# Получение продаж
-curl -X GET "http://localhost:8000/api/wb/sales?date_from=2024-12-16&date_to=2024-12-23" \
-  -H "Authorization: Bearer $TOKEN" | jq '. | length'
+# Получение dashboard overview
+curl -X POST http://localhost:8000/api/v1/dashboard/overview \
+  -b "$COOKIE_JAR" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "period": {"from": "2024-12-16", "to": "2024-12-23"},
+    "compare": "previous_period"
+  }' | jq '.summary.cards | length'
 ```
 
 ## Возможные ошибки
@@ -275,7 +273,7 @@ curl -X GET "http://localhost:8000/api/wb/sales?date_from=2024-12-16&date_to=202
 
 После успешного подключения и синхронизации:
 
-1. Проверьте данные в дашборде: `GET /api/wb/dashboard`
-2. Изучите unit economics: `GET /api/wb/unit-economics`
+1. Проверьте данные в дашборде: `POST /api/v1/dashboard/overview`
+2. Проверьте sync tasks: `GET /api/wb/sync-tasks`
 3. Настройте уведомления: `PATCH /api/notifications/settings`
-4. Интегрируйте с фронтендом
+4. Интегрируйте с фронтендом через `src/lib/api/*`

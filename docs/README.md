@@ -6,7 +6,7 @@
 
 1. Проверить текущее окружение: [QUICK_START.md](QUICK_START.md), затем [SCRIPTS.md](SCRIPTS.md).
 2. Если меняется код: [DEVELOPMENT.md](DEVELOPMENT.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ARCHITECTURE_BOUNDARIES.md](ARCHITECTURE_BOUNDARIES.md).
-3. Если меняется API: [API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md), [API_BREAKING_CHANGES_POLICY.md](API_BREAKING_CHANGES_POLICY.md), [API_CONTRACTS.md](API_CONTRACTS.md), [api.md](api.md).
+3. Если меняется API: [API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md), [API_BREAKING_CHANGES_POLICY.md](API_BREAKING_CHANGES_POLICY.md), [API_CONTRACTS.md](API_CONTRACTS.md), Swagger/ReDoc.
 4. Если задача про Wildberries: [WB_CLASSIFICATION.md](WB_CLASSIFICATION.md), [TESTING_WB.md](TESTING_WB.md), [WB_FINANCE_PROD_ROLLOUT.md](WB_FINANCE_PROD_ROLLOUT.md).
 5. Перед финальной проверкой: [TESTING.md](TESTING.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
@@ -14,8 +14,8 @@
 
 | Зона | Где код | Что читать |
 | --- | --- | --- |
-| Frontend | `src/app`, `src/components`, `src/lib/api.ts` | [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md), [api-guide.md](api-guide.md) |
-| Backend API | `backend/app/api` | [api.md](api.md), [API_CONTRACTS.md](API_CONTRACTS.md) |
+| Frontend | `src/app`, `src/components`, `src/lib/api.ts`, `src/lib/api/*`, `src/types/api/*` | [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md), [API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md) |
+| Backend API | `backend/app/api`, `backend/app/schemas` | [API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md), [API_CONTRACTS.md](API_CONTRACTS.md), Swagger/ReDoc |
 | WB accounts/sync/query/KPI | `backend/app/services/wb_*`, `backend/app/tasks/wb_*` | [WB_CLASSIFICATION.md](WB_CLASSIFICATION.md), [TESTING_WB.md](TESTING_WB.md) |
 | Database | `backend/app/models`, `backend/alembic` | [DATABASE_RECREATE.md](DATABASE_RECREATE.md), [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Async jobs | `backend/app/tasks`, `backend/app/celery_app.py` | [SETUP.md](SETUP.md), [SCRIPTS.md](SCRIPTS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
@@ -28,8 +28,8 @@
 | --- | --- | --- |
 | Запустить проект локально | [QUICK_START.md](QUICK_START.md) | [SETUP.md](SETUP.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Понять команды и логи | [SCRIPTS.md](SCRIPTS.md) | [TESTING.md](TESTING.md) |
-| Изменить публичный API | [API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md) | [API_BREAKING_CHANGES_POLICY.md](API_BREAKING_CHANGES_POLICY.md), [api.md](api.md) |
-| Обновить frontend API client | [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md) | [api-guide.md](api-guide.md), `src/lib/api.ts` |
+| Изменить публичный API | [API_CONTRACT_POLICY.md](API_CONTRACT_POLICY.md) | [API_BREAKING_CHANGES_POLICY.md](API_BREAKING_CHANGES_POLICY.md), Swagger/ReDoc |
+| Обновить frontend API client | [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md) | `npm run test:api-boundaries`, `src/lib/api/*`, `src/types/api/*` |
 | Изменить WB синхронизацию | [WB_CLASSIFICATION.md](WB_CLASSIFICATION.md) | [TESTING_WB.md](TESTING_WB.md), [WB_FINANCE_PROD_ROLLOUT.md](WB_FINANCE_PROD_ROLLOUT.md) |
 | Разобраться с Docker/Coolify | [DOCKER.md](DOCKER.md) | [DOCKER_QUICK_START.md](DOCKER_QUICK_START.md), [deployment.md](deployment.md) |
 | Пересоздать базу | [DATABASE_RECREATE.md](DATABASE_RECREATE.md) | [SETUP.md](SETUP.md) |
@@ -54,6 +54,7 @@ make stop
 
 npm run typecheck
 npm run lint
+npm run test:api-boundaries
 npm run test:unit-smoke
 ```
 

@@ -17,6 +17,13 @@
 - Любое расхождение между кодом endpoint'ов и OpenAPI фиксируется как contract drift.
 - При обнаружении drift релиз считается неготовым до устранения расхождения.
 
+## Frontend Type Mirror
+- TypeScript-типы в `src/types/api/*` — только frontend-зеркало OpenAPI/Pydantic схем.
+- Публичный frontend API facade: `src/lib/api.ts`.
+- Доменные клиенты: `src/lib/api/*`.
+- При изменении frontend API слоя нужно запускать `npm run test:api-boundaries`, чтобы transport-логика и ручные типы не вернулись в монолитные фасады.
+- Запрещено добавлять новые endpoint-level контракты только во frontend-типах без соответствующего backend schema/OpenAPI источника.
+
 ## Docs Index Gate
 - `docs/README.md` обязан содержать ссылки на governance-документы:
   - `API_CONTRACT_POLICY.md`

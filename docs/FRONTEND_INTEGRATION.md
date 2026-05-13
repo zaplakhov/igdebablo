@@ -1,153 +1,75 @@
 # Интеграция фронтенда с бэкендом
 
-## Обзор
-
-Фронтенд (Next.js) полностью интегрирован с бэкендом (FastAPI). Все страницы работают с реальными данными из API.
-
-## Структура интеграции
-
-### API Клиент
-
-Файл `src/lib/api.ts` содержит все методы для взаимодействия с бэкендом:
-
-- **Аутентификация**: `api.auth.*`
-- **Wildberries**: `api.wb.*`
-- **Себестоимость**: `api.costPrices.*`
-- **Уведомления**: `api.notifications.*`
-- **Пользователи (Admin)**: `api.users.*`
-
-### Утилиты аутентификации
-
-Файл `src/lib/auth.ts` содержит функции:
-- `isAuthenticated()` - проверка наличия токена
-- `checkAuth()` - проверка валидности токена
-- `requireAuth()` - редирект на страницу входа
-
-## Обновленные страницы
-
-### 1. Страница входа (`src/app/page.tsx`)
-
-- ✅ Реальная аутентификация через API
-- ✅ Сохранение JWT токена в localStorage
-- ✅ Редирект на dashboard после успешного входа
-- ✅ Обработка ошибок с уведомлениями
-
-### 2. Страница регистрации (`src/app/register/page.tsx`)
-
-- ✅ Реальная регистрация через API
-- ✅ Валидация паролей (совпадение)
-- ✅ Редирект на страницу входа после регистрации
-
-### 3. Dashboard (`src/app/(app)/dashboard/page.tsx`)
-
-- ✅ Загрузка реальных KPI из API
-- ✅ Фильтрация по датам
-- ✅ Отображение метрик: продажи, выручка, прибыль, расходы
-- ✅ Защита роута (требует аутентификации)
-
-### 4. Unit Economics (`src/app/(app)/unit-economics/page.tsx`)
-
-- ✅ Загрузка данных о продажах из API
-- ✅ Расчет unit economics на основе реальных данных
-- ✅ Фильтрация по категориям и SKU
-- ✅ Адаптация данных из API в формат компонента
-
-### 5. Settings (`src/app/(app)/settings/page.tsx`)
-
-- ✅ Подключение аккаунтов Wildberries
-- ✅ Просмотр подключенных аккаунтов
-- ✅ Отключение аккаунтов
-- ✅ Загрузка CSV файлов с себестоимостью
-- ✅ Обработка файлов через FormData
-
-### 6. Admin Panel (`src/app/(app)/admin/page.tsx`)
-
-- ✅ Загрузка списка пользователей
-- ✅ Блокировка/разблокировка пользователей
-- ✅ Проверка прав администратора
-- ✅ Защита от доступа не-админов
-
-### 7. Layout (`src/app/(app)/layout.tsx`)
-
-- ✅ Отображение информации о текущем пользователе
-- ✅ Кнопка выхода
-- ✅ Проверка аутентификации при загрузке
-
-## Переменные окружения
-
-Создайте файл `.env.local`:
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
-
-Для production измените на URL вашего бэкенда.
-
-## Защита роутов
-
-Все страницы в папке `(app)` защищены:
-
-1. **Middleware** (`src/middleware.ts`) - базовая проверка
-2. **checkAuth()** в компонентах - полная проверка токена
-3. **Автоматический редирект** на страницу входа при отсутствии токена
-
-## Обработка ошибок
-
-Все API запросы обрабатывают ошибки:
-
-- Показ уведомлений через `useToast()`
-- Автоматическое удаление невалидных токенов
-- Редирект на страницу входа при 401 ошибке
-
-## Примеры использования
-
-### Загрузка данных
+Фронтенд Next.js работает с FastAPI через доменный API-клиент. Публичный импорт для экранов остается стабильным:
 
 ```typescript
 import { api } from "@/lib/api"
-
-// В компоненте
-const [data, setData] = React.useState([])
-
-React.useEffect(() => {
-  const loadData = async () => {
-    try {
-      const sales = await api.wb.getSales({
-        date_from: "2024-12-01",
-        date_to: "2024-12-31",
-      })
-      setData(sales)
-    } catch (error) {
-      toast({
-        title: "Ошибка",
-        description: error.message,
-        variant: "destructive",
-      })
-    }
-  }
-  loadData()
-}, [])
 ```
 
-### Проверка аутентификации
+## Структура API-клиента
+
+| Слой | Файлы | Роль |
+| --- | --- | --- |
+| Публичный фасад | `src/lib/api.ts` | Совместимость для импортов `@/lib/api` |
+| Сборка клиента | `src/lib/api/index.ts` | Собирает `api.auth`, `api.wb`, `api.dashboard` и другие домены |
+| Transport | `src/lib/api/client.ts` | `fetch`, `credentials: 'include'`, `ApiError`, JSON parsing |
+| Доменные методы | `src/lib/api/*.ts` | Методы конкретных API зон без UI-логики |
+| Типы контрактов | `src/types/api/*.ts` | Request/response типы по доменам |
+| Совместимость типов | `src/types/api-contract.ts` | Реэкспорт доменных типов для старых импортов |
+
+## Домены
+
+- `api.auth.*` — login/register/me/logout/onboarding
+- `api.wb.*` — WB аккаунты, sync tasks, classification audit
+- `api.dashboard.*` — dashboard v2/overview endpoints
+- `api.costPrices.*` — справочник себестоимости и CSV upload
+- `api.telegram.*` — привязка Telegram
+- `api.notifications.*` — настройки, история, inbox действия
+- `api.users.*` — admin users и impersonation
+- `api.adminDashboard.*` — admin health summary
+- `api.settings.*` — KPI thresholds
+
+## Аутентификация
+
+Backend выставляет JWT в HttpOnly cookie. Frontend не читает и не хранит access token в `localStorage`.
+
+Правила клиента:
+
+- `src/lib/api/client.ts` всегда отправляет `credentials: 'include'`
+- `api.auth.login()` использует `application/x-www-form-urlencoded`, cookie выставляет backend
+- `checkAuth()` проверяет сессию через `api.auth.getMe()`
+- при 401/ошибке auth UI должен перенаправлять пользователя на страницу входа
+
+## Работа с контрактами
+
+Канонический контракт endpoint'ов — FastAPI/OpenAPI и Pydantic-схемы в `backend/app/schemas`. Frontend-типы в `src/types/api/*` являются ручным зеркалом для TypeScript и не должны становиться независимым источником истины.
+
+При изменении API:
+
+1. обновить backend schema/router/service
+2. обновить соответствующий файл в `src/types/api/*`
+3. обновить доменный клиент в `src/lib/api/*`
+4. проверить тонкие фасады командой `npm run test:api-boundaries`
+5. прогнать `npm run typecheck` и `npm run lint`
+
+## Пример
 
 ```typescript
-import { checkAuth } from "@/lib/auth"
-import { useRouter } from "next/navigation"
+import { api, type DashboardOverviewRequest } from "@/lib/api"
 
-React.useEffect(() => {
-  checkAuth().then((isAuth) => {
-    if (!isAuth) {
-      router.push("/")
-    }
-  })
-}, [router])
+const payload: DashboardOverviewRequest = {
+  period: { from: "2026-05-01", to: "2026-05-13" },
+  compare: "previous_period",
+}
+
+const overview = await api.dashboard.getOverview(payload)
 ```
 
-## Следующие шаги
+## Boundary test
 
-1. ✅ Интеграция завершена
-2. 🔄 Тестирование всех функций
-3. 🔄 Настройка уведомлений в Telegram
-4. 🔄 Добавление синхронизации данных через кнопку
+`npm run test:api-boundaries` проверяет, что:
 
+- `src/lib/api.ts` и `src/types/api-contract.ts` остаются тонкими фасадами
+- API-клиент разбит по доменам
+- transport-логика не возвращается в публичный фасад
+- старые frontend-типы `SalesData` и `DashboardKPIs` не возвращаются в ручной контракт

@@ -195,6 +195,7 @@ class WBAccountCreateResponse(BaseModel):
 class SyncTaskResponse(BaseModel):
     """Схема ответа для задачи синхронизации"""
     id: int
+    wb_account_id: int
     status: str
     progress: int
     message: Optional[str] = None

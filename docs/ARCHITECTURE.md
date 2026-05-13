@@ -195,7 +195,7 @@ sequenceDiagram
     participant Cache as Redis Cache
     participant DB as PostgreSQL
     
-    Frontend->>API: GET /api/wb/dashboard
+    Frontend->>API: POST /api/v1/dashboard/overview
     API->>Cache: Проверка кэша
     alt Кэш найден
         Cache-->>API: Данные из кэша

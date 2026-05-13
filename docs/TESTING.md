@@ -6,6 +6,7 @@
 
 - integration smoke scripts в `backend/tests/integration/`
 - unit tests backend через `pytest`
+- frontend static boundary checks через npm scripts
 
 ## Быстрый health-check
 
@@ -42,6 +43,7 @@ npm run test:unit-smoke
 ```bash
 npm run typecheck
 npm run lint
+npm run test:api-boundaries
 ```
 
 ## Ручная проверка через Swagger
@@ -49,12 +51,12 @@ npm run lint
 1. Поднимите локальную среду: `make start`
 2. Откройте `http://localhost:8000/docs`
 3. Зарегистрируйте или используйте существующего пользователя
-4. Получите JWT через `POST /api/auth/login`
+4. Выполните `POST /api/auth/login`; backend выставит HttpOnly cookie
 5. Проверьте основные endpoints:
    - `GET /api/auth/me`
    - `GET /api/wb/accounts`
-   - `GET /api/wb/dashboard`
-   - `GET /api/wb/sales`
+   - `POST /api/v1/dashboard/overview`
+   - `GET /api/wb/sync-tasks`
 
 ## Проверка WB-интеграции
 
@@ -68,6 +70,7 @@ npm run lint
 make health
 npm run typecheck
 npm run lint
+npm run test:api-boundaries
 cd backend && python -m pytest tests/unit -v
 ```
 

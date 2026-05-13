@@ -66,6 +66,7 @@ def _to_sync_task_response(task: SyncTask, db: Session) -> SyncTaskResponse:
 
     return SyncTaskResponse(
         id=task.id,
+        wb_account_id=task.wb_account_id,
         status=task.status,
         progress=task.progress,
         message=task.message,

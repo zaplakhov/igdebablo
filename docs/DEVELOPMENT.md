@@ -33,6 +33,7 @@ make status
 ```bash
 npm run typecheck
 npm run lint
+npm run test:api-boundaries
 cd backend && python -m pytest tests/unit -v
 ```
 
@@ -107,13 +108,17 @@ python backend/tests/integration/health_check.py
 - backend-роуты находятся в `backend/app/api/`
 - сервисная логика — в `backend/app/services/`
 - схемы — в `backend/app/schemas/`
-- документация API — `docs/api.md`
+- OpenAPI/Swagger/ReDoc — канонический источник endpoint-контрактов
+- frontend API facade — `src/lib/api.ts`
+- frontend domain clients — `src/lib/api/*`
+- frontend TypeScript contract mirror — `src/types/api/*`
 
 При добавлении endpoint:
 
 1. обновите schema/service/router
 2. подключите роут в `backend/app/main.py`
-3. обновите `docs/api.md`, если меняется публичное поведение
+3. обновите доменный frontend client/type mirror, если endpoint используется в UI
+4. прогоните `npm run test:api-boundaries`, если менялся frontend API слой
 
 ## Wildberries
 

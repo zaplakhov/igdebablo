@@ -44,7 +44,7 @@ This file contains guidelines for agentic coding tools working on this codebase.
  - **Styling:** Tailwind CSS with CSS variables, shadcn/ui components
  - **Icons:** Lucide React
  - **State:** React hooks, Context API (LanguageContext)
- - **API:** Custom fetch wrapper with token-based auth
+ - **API:** Custom fetch wrapper with HttpOnly cookie auth
  - **Backend:** FastAPI, SQLAlchemy, Alembic
  - **Database:** PostgreSQL
  - **Queue:** Redis + Celery (for async tasks like WB data sync)
@@ -150,7 +150,13 @@ const handleUpdate = (id: number, data: Partial<User>) => { ... }
 
 ### API Integration
 
-**API Client:** Located in `@/lib/api.ts`
+**API Client:** public facade is `@/lib/api.ts`
+
+**Internal structure:**
+- transport/shared errors: `src/lib/api/client.ts`
+- domain clients: `src/lib/api/*.ts`
+- domain response/request types: `src/types/api/*.ts`
+- compatibility type facade: `src/types/api-contract.ts`
 
 **Pattern:**
 ```tsx
@@ -161,10 +167,10 @@ const users = await api.users.getAll()
 ```
 
 **Authentication:**
-- Token stored in localStorage
+- JWT is stored in HttpOnly cookies set by backend
 - Use `checkAuth()` from `@/lib/auth` for auth checks
-- API wrapper automatically adds Bearer token
-- Protected routes: `/dashboard`, `/unit-economics`, `/settings`, `/admin`
+- API wrapper always sends `credentials: 'include'`
+- Protected routes: `/dashboard`, `/settings`, `/admin`, `/onboarding`
 
 ### Internationalization
 
@@ -223,7 +229,7 @@ export async function GET() {
 
 ### Backend Integration
 - Backend runs on port 8000 (configurable via `NEXT_PUBLIC_API_URL`)
-- REST API with token-based auth
+- REST API with HttpOnly cookie auth
 - CORS enabled
 
 ### Wildberries Data Sync
@@ -237,7 +243,7 @@ export async function GET() {
 ## Important Notes
 
 1. **Next.js Config:** TypeScript build errors and ESLint errors are ignored during builds (see `next.config.ts`). This is intentional for development speed.
-2. **No Tests:** Project has no test framework configured.
+2. **Tests:** Backend has pytest tests; frontend API boundaries are guarded by `npm run test:api-boundaries`.
 3. **Russian/English:** UI supports both languages via i18n system.
 4. **Admin Routes:** Check `user.is_admin` before showing admin features.
 5. **Docker:** Output mode is 'standalone' for Docker deployment.
@@ -249,5 +255,6 @@ export async function GET() {
 2. Use existing hooks from `@/hooks/`
 3. Follow the API client pattern in `@/lib/api.ts`
 4. Add translation keys to `LanguageContext` for user-facing text
-5. Run `npm run typecheck` after changes
-6. Run `npm run lint` to verify code style
+5. If changing frontend API client/types, run `npm run test:api-boundaries`
+6. Run `npm run typecheck` after changes
+7. Run `npm run lint` to verify code style

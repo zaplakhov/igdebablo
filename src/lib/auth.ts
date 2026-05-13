@@ -31,14 +31,9 @@ export async function checkAuth(): Promise<boolean> {
   try {
     await api.auth.getMe();
     return true;
-  } catch (error: any) {
-    // Удаляем токен только если это ошибка 401 (Unauthorized)
-    // Для других ошибок (сеть, сервер и т.д.) не удаляем токен
-    if (error?.message?.includes('401') || error?.message?.includes('Unauthorized')) {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('token');
-      }
-    }
+  } catch {
+    // HttpOnly cookie очищается бэкендом при logout или auth error response.
+    // На клиенте достаточно вернуть false и дать роуту отправить пользователя на вход.
     return false;
   }
 }
