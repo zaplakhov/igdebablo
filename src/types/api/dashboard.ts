@@ -3,6 +3,7 @@ import type { DashboardSegmentationMetadata, WBClassificationAuditResponse } fro
 
 export type DashboardMetricStatus = ApiMetricStatus;
 export type DashboardDeltaMeaning = 'improved' | 'worsened' | 'neutral';
+export type DashboardInsightConfidence = 'high' | 'medium' | 'low';
 
 export interface DashboardV2Period {
   from: string;
@@ -82,6 +83,16 @@ export interface DashboardPriorityAction {
   description: string;
   severity: DashboardMetricStatus;
   source_key: string;
+  evidence: DashboardPriorityEvidence[];
+  steps: string[];
+  impact: string | null;
+  confidence: DashboardInsightConfidence;
+}
+
+export interface DashboardPriorityEvidence {
+  label: string;
+  value: string;
+  tone: DashboardMetricStatus;
 }
 
 export interface DashboardWhatChanged {

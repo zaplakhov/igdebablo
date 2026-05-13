@@ -13,6 +13,7 @@ from app.schemas.wb import DashboardSegmentationMetadata, WBClassificationAuditR
 
 MetricStatus = Literal["ok", "warn", "critical"]
 DeltaMeaning = Literal["improved", "worsened", "neutral"]
+InsightConfidence = Literal["high", "medium", "low"]
 
 
 class DashboardPeriod(BaseModel):
@@ -69,11 +70,21 @@ class DashboardChangeItem(BaseModel):
     meaning: DeltaMeaning = "neutral"
 
 
+class DashboardPriorityEvidence(BaseModel):
+    label: str
+    value: str
+    tone: MetricStatus = "warn"
+
+
 class DashboardPriorityAction(BaseModel):
     title: str
     description: str
     severity: MetricStatus
     source_key: str
+    evidence: List[DashboardPriorityEvidence] = Field(default_factory=list)
+    steps: List[str] = Field(default_factory=list)
+    impact: Optional[str] = None
+    confidence: InsightConfidence = "medium"
 
 
 class DashboardWhatChanged(BaseModel):

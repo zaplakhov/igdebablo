@@ -14,6 +14,7 @@ from app.schemas.dashboard import DashboardOverviewResponse
 from app.services.dashboard_ads_service import DashboardAdsService
 from app.services.dashboard_expense_structure_service import DashboardExpenseStructureService
 from app.services.dashboard_formulas_service import DashboardFormulasService
+from app.services.dashboard_insights_service import DashboardInsightsService
 from app.services.dashboard_kpi_facade import DashboardKpiFacade
 from app.services.dashboard_sales_dynamics_service import DashboardSalesDynamicsService
 from app.services.dashboard_thresholds_service import DashboardThresholdsService
@@ -156,6 +157,14 @@ class DashboardOverviewService:
             period_from=period_from,
             period_to=period_to,
             bucket=sales_bucket,
+        )
+        summary.priority_actions = DashboardInsightsService.build_priority_actions(
+            summary=summary,
+            waterfall=waterfall,
+            expense_structure=expense_structure,
+            top_leaks=top_leaks,
+            ads_mini_pnl=ads_mini_pnl,
+            sales_dynamics=sales_dynamics,
         )
 
         return DashboardOverviewResponse(

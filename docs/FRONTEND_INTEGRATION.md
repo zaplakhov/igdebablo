@@ -65,6 +65,13 @@ const payload: DashboardOverviewRequest = {
 const overview = await api.dashboard.getOverview(payload)
 ```
 
+## Dashboard рекомендации
+
+`api.dashboard.getOverview()` возвращает рекомендации в `summary.priority_actions`.
+Они собираются на backend из уже рассчитанных KPI, waterfall, структуры расходов, top leaks, рекламы и динамики продаж.
+Frontend должен показывать не только заголовок и описание, но и доказательства, конкретные шаги и уровень уверенности.
+Если меняется форма рекомендаций, сначала обновите Pydantic schema, затем `src/types/api/dashboard.ts` и UI-компонент `src/components/dashboard/dashboard-summary-cards.tsx`.
+
 ## Boundary test
 
 `npm run test:api-boundaries` проверяет, что:

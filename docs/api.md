@@ -49,6 +49,8 @@ npm run lint
 
 Для UI dashboard основной агрегированный endpoint — `POST /api/v1/dashboard/overview`. Он заменяет россыпь старых dashboard-запросов на один payload: summary, waterfall, expenses, top leaks, ads mini PnL и sales dynamics.
 
+Рекомендации первого экрана живут в `summary.priority_actions` и строятся без AI-генерации: backend связывает просевшие KPI с top leaks, waterfall, расходами, рекламой и динамикой продаж. UI должен показывать рекомендации как диагноз с фактами и действиями, а не как общий список метрик для проверки.
+
 ## Wildberries sync
 
 Для WB сценариев используйте:

@@ -56,6 +56,8 @@ curl -b "$COOKIE_JAR" -X POST http://localhost:8000/api/v1/dashboard/overview \
   }'
 ```
 
+В dashboard UI рекомендации берутся из `summary.priority_actions`. Это не AI-текст: backend собирает их по расчетным правилам из KPI, top leaks, waterfall, расходов, рекламы и динамики продаж.
+
 ## Перед изменением API клиента
 
 ```bash

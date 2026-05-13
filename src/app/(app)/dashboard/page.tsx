@@ -151,18 +151,23 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
-      <section className="grid gap-4 xl:grid-cols-[1.4fr_0.9fr]">
-        <HeroCard summary={dashboardV2.summary} />
-        <PriorityActions actions={dashboardV2.summary?.priority_actions ?? []} />
+      <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(420px,0.78fr)] 2xl:grid-cols-[minmax(0,1.08fr)_minmax(440px,0.82fr)]">
+        <div className="contents xl:col-start-1 xl:block xl:space-y-4">
+          <HeroCard summary={dashboardV2.summary} className="order-1" />
+          {dashboardV2.summary ? (
+            <section className="order-3 grid gap-4 md:grid-cols-2">
+              {dashboardV2.summary.cards.slice(0, 4).map((item) => (
+                <KpiCard key={item.key} item={item} />
+              ))}
+            </section>
+          ) : null}
+        </div>
+        <PriorityActions
+          actions={dashboardV2.summary?.priority_actions ?? []}
+          hasSummary={Boolean(dashboardV2.summary)}
+          className="order-2 xl:col-start-2 xl:row-start-1"
+        />
       </section>
-
-      {dashboardV2.summary ? (
-        <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {dashboardV2.summary.cards.slice(0, 4).map((item) => (
-            <KpiCard key={item.key} item={item} />
-          ))}
-        </section>
-      ) : null}
 
       <AccrualsChart
         data={accrualData}

@@ -312,6 +312,17 @@ def test_dashboard_overview_returns_combined_payload_with_limited_queries(client
     assert payload["top_leaks"]["items"][0]["id"] == "SKU-8801"
     assert payload["ads_mini_pnl"]["totals"]["ad_spend"] == "90.00"
     assert len(payload["sales_dynamics"]["series"]) == 7
+    first_action = payload["summary"]["priority_actions"][0]
+    assert first_action["source_key"] == "margin_pct"
+    assert first_action["confidence"] in {"high", "medium"}
+    assert len(first_action["evidence"]) >= 3
+    assert len(first_action["steps"]) >= 2
+    assert "SKU-8801" in " ".join(
+        [first_action["title"], first_action["description"], first_action["impact"] or ""]
+        + [fact["value"] for fact in first_action["evidence"]]
+        + first_action["steps"]
+    )
+    assert "Оцените динамику метрики" not in first_action["description"]
     assert len(select_statements) <= 14
 
 
